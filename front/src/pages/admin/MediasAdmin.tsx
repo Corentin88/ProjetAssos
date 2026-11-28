@@ -92,7 +92,8 @@ export function MediasAdmin() {
 
   const item = details.data
   const usage = item?.usage
-  const used = Boolean(usage && (usage.articles.length || usage.avatars || usage.association || usage.trails || usage.categoryVisuals?.length))
+  const used = Boolean(usage && (usage.articles.length || usage.avatars || usage.association || usage.homeBanner
+    || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length))
 
   return <>
     <AdminPageHead titre="Médiathèque" description="Images, documents PDF et fichiers GPX réutilisables.">
@@ -145,6 +146,8 @@ export function MediasAdmin() {
                 item.usage.articles.length ? `Articles : ${item.usage.articles.join(', ')}` : '',
                 item.usage.categoryVisuals?.length ? `Visuels de catégorie : ${item.usage.categoryVisuals.join(', ')}` : '',
                 item.usage.association ? 'Page L’association' : '',
+                item.usage.homeBanner ? 'Bannière de la page d’accueil' : '',
+                item.usage.defaultArticleCover ? 'Image par défaut des articles' : '',
                 item.usage.avatars ? `${item.usage.avatars} avatar(s)` : '',
                 item.usage.trails ? `${item.usage.trails} référence(s) de randonnée` : '',
               ].filter(Boolean).join(' · ')}</dd>

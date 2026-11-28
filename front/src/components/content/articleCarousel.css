@@ -1,0 +1,22 @@
+.article-carousel-enter {
+  animation: article-carousel-fade 280ms ease-out both;
+}
+
+[data-paused] > * > .article-carousel-enter {
+  animation-play-state: paused;
+}
+
+[data-mouvements-reduits] .article-carousel-enter {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .article-carousel-enter {
+    animation: none;
+  }
+}
+
+@keyframes article-carousel-fade {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}

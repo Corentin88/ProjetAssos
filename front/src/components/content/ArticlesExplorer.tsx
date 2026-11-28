@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, RotateCcw, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
 import { useDb, useDbVersion } from '../../lib/db'
@@ -10,7 +10,7 @@ import { Pagination } from '../ui/nav'
 import { ArticleCard } from './ArticleCard'
 import { ArticleCategories, articleResultsHash } from './ArticleCategories'
 
-const PAR_PAGE = 6
+const PAR_PAGE = 12
 
 /** Recherche progressive intégrée à la page des actualités (§24, §25) :
  *  une barre de recherche toujours visible, un panneau de filtres dépliable
@@ -35,7 +35,9 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   const pageParam = Number(params.get('page'))
   const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1
   const nbFiltres = [annee, cat, tag, tri !== 'date', ordre !== 'decroissant'].filter(Boolean).length
-  const rechercheActive = Boolean(q) || nbFiltres > 0
+  const rechercheActive = Boolean(q.trim()) || nbFiltres > 0
+  const titreListe = useRef<HTMLHeadingElement>(null)
+  const pageDemandee = useRef<number>()
 
   const versResultats = hash === articleResultsHash
   const [panneauOuvert, setPanneauOuvert] = useState(
@@ -46,15 +48,6 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   useLayoutEffect(() => {
     if (versResultats) setPanneauOuvert(false)
   }, [key, versResultats])
-
-  // Les badges de tags et le lien de recherche avancée conservent leur ouverture explicite.
-  useEffect(() => {
-    if (!params.has('avancee') && !params.has('categorie')) return
-    if (params.has('avancee') && !versResultats) setPanneauOuvert(true)
-    const next = normaliserParametresArticles(params)
-    next.delete('avancee')
-    navigate({ search: next.toString(), hash }, { replace: true })
-  }, [params, navigate, hash, versResultats])
 
   const maj = (patch: Record<string, string | undefined>, replace = false) => {
     const next = normaliserParametresArticles(params)
@@ -82,6 +75,27 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   const totalPages = Math.max(1, Math.ceil(resultats.length / PAR_PAGE))
   const pageCourante = Math.min(page, totalPages)
   const visibles = resultats.slice((pageCourante - 1) * PAR_PAGE, pageCourante * PAR_PAGE)
+
+  // Les anciens liens restent valides. Une page hors plage est ramenée à celle affichée.
+  useEffect(() => {
+    const pageInvalide = params.has('page') && params.get('page') !== String(pageCourante)
+    if (!params.has('avancee') && !params.has('categorie') && !pageInvalide) return
+    if (params.has('avancee') && !versResultats) setPanneauOuvert(true)
+    const next = normaliserParametresArticles(params)
+    next.delete('avancee')
+    if (pageInvalide) {
+      if (pageCourante > 1) next.set('page', String(pageCourante))
+      else next.delete('page')
+    }
+    navigate({ search: next.toString(), hash }, { replace: true })
+  }, [params, navigate, hash, versResultats, pageCourante])
+
+  useEffect(() => {
+    if (pageDemandee.current !== pageCourante) return
+    pageDemandee.current = undefined
+    titreListe.current?.focus({ preventScroll: true })
+    titreListe.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [pageCourante])
 
   const annees = publishedYears()
 
@@ -273,8 +287,8 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         </div>
       </form>
 
-      <div className="mt-2"><ArticleCategories active={cat} filters={params} compact /></div>
-      <h2 className="mt-4 text-xl text-forest">
+      <div className="mt-2"><ArticleCategories active={cat} filters={params} /></div>
+      <h2 ref={titreListe} tabIndex={-1} className="mt-4 scroll-mt-24 text-xl text-forest">
         {titreResultats ?? (cat ? getCategory(cat)?.nom ?? 'Résultats' : 'Résultats')}
       </h2>
 
@@ -282,21 +296,21 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         <div className="mt-4">
           <EmptyState
             icon={SearchX}
-            title="Aucun article ne correspond à votre recherche"
-            description="Essayez avec d'autres mots-clés, ou retirez certains filtres pour élargir la recherche."
-            action={
+            title={rechercheActive ? 'Aucun article ne correspond à votre recherche' : 'Aucun article publié pour le moment'}
+            description={rechercheActive ? "Essayez avec d'autres mots-clés, ou retirez certains filtres pour élargir la recherche." : undefined}
+            action={rechercheActive ? (
               <Button variant="secondaire" onClick={reinitialiser}>
                 <RotateCcw aria-hidden="true" className="h-4 w-4" />
                 Réinitialiser les critères
               </Button>
-            }
+            ) : undefined}
           />
         </div>
       ) : (
         <>
           <ul className="mt-4 grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
             {visibles.map((a) => (
-              <li key={a.id} className="h-full">
+              <li key={a.id} className="h-full min-w-0">
                 <ArticleCard article={a} />
               </li>
             ))}
@@ -304,7 +318,11 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
           <Pagination
             page={pageCourante}
             totalPages={totalPages}
-            onPageChange={(p) => maj({ page: String(p) })}
+            onPageChange={(p) => {
+              if (p === pageCourante) return
+              pageDemandee.current = p
+              maj({ page: String(p) })
+            }}
             label="Pagination des articles"
           />
         </>

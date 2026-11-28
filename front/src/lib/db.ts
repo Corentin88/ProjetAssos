@@ -19,6 +19,7 @@ import { associationSeed } from '../data/divers'
 import { commentsSeed } from '../data/comments'
 import { messagesSeed, notificationsSeed } from '../data/divers'
 import { usersSeed } from '../data/users'
+import { defaultFeaturedSeconds } from './homeBanner'
 
 export const MOTIFS_MODERATION = [
   'Spam',
@@ -38,14 +39,18 @@ export interface Database {
   messages: ContactMessage[]
   notifications: UserNotification[]
   association: AssociationPage
+  defaultArticleCoverId: string | null
+  featuredSeconds: number
 }
 
 function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-export type ContentSnapshot = Pick<Database, 'articles' | 'categories' | 'tags' | 'medias'>
-const emptyContent = (): ContentSnapshot => ({ articles: [], categories: [], tags: [], medias: [] })
+export type ContentSnapshot = Pick<Database, 'articles' | 'categories' | 'tags' | 'medias' | 'defaultArticleCoverId' | 'featuredSeconds'>
+const emptyContent = (): ContentSnapshot => ({
+  articles: [], categories: [], tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
+})
 export const publicContent = emptyContent()
 let adminContent: ContentSnapshot | null = null
 const selectedMedia = new Map<string, Media>()

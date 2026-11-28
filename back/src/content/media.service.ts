@@ -47,6 +47,8 @@ const publiclyUsed = {
     { articleBlockImages: { some: { block: { version: published } } } },
     { categoryVisuals: { some: { articles: { some: { version: published } } } } },
     { associationBlocks: { some: {} } },
+    { homeBannerImages: { some: {} } },
+    { defaultArticleCoverBanners: { some: {} } },
   ],
 } satisfies Prisma.MediaWhereInput;
 const adminUsed = {
@@ -56,6 +58,8 @@ const adminUsed = {
     { articleBlockImages: { some: {} } },
     { categoryVisuals: { some: {} } },
     { associationBlocks: { some: {} } },
+    { homeBannerImages: { some: {} } },
+    { defaultArticleCoverBanners: { some: {} } },
   ],
 } satisfies Prisma.MediaWhereInput;
 const pdfLibrary = { type: 'PDF', path: { startsWith: 'content/' } } satisfies Prisma.MediaWhereInput;
@@ -147,7 +151,7 @@ export class MediaService {
         categories: { select: { id: true } },
         tags: { select: { id: true } },
         _count: {
-          select: { profiles: true, associationBlocks: true, trails: true },
+          select: { profiles: true, associationBlocks: true, homeBannerImages: true, defaultArticleCoverBanners: true, trails: true },
         },
         ...articleUsage,
         preview: { select: { ...articleUsage, _count: { select: { profiles: true, associationBlocks: true } }, categoryVisuals: { select: { name: true } } } },
@@ -184,6 +188,8 @@ export class MediaService {
         ],
         avatars: item._count.profiles + (item.preview?._count.profiles ?? 0),
         association: Boolean(item._count.associationBlocks || item.preview?._count.associationBlocks),
+        homeBanner: Boolean(item._count.homeBannerImages),
+        defaultArticleCover: Boolean(item._count.defaultArticleCoverBanners),
         trails,
         categoryVisuals: references.flatMap(source => source.categoryVisuals.map(category => category.name)),
       },
@@ -516,6 +522,8 @@ export class MediaService {
               articleBlockImages: true,
               categoryVisuals: true,
               associationBlocks: true,
+              homeBannerImages: true,
+              defaultArticleCoverBanners: true,
               trails: true,
             },
           },

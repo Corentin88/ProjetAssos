@@ -46,6 +46,7 @@ const GROUPES: { titre: string; liens: LienAdmin[] }[] = [
       { to: '/admin/articles', label: 'Articles', icon: FileText },
       { to: '/admin/categories', label: 'Catégories et tags', icon: Tags },
       { to: '/admin/medias', label: 'Médiathèque', icon: Images },
+      { to: '/admin/accueil', label: 'Page d’accueil', icon: Home },
       { to: '/admin/association', label: "Page « L'association »", icon: ListTree },
     ],
   },

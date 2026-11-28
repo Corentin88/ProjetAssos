@@ -76,6 +76,7 @@ function storage() {
   };
   const tx = {
     $queryRaw: vi.fn(),
+    homeBanner: { findUnique: vi.fn().mockResolvedValue(null) },
     category: {
       count: vi.fn().mockResolvedValue(0),
       create: vi.fn(({ data }) => Object.assign(category, data)),

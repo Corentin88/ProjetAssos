@@ -1,5 +1,5 @@
 import { Link, useLocation, useMatch } from 'react-router-dom'
-import { CalendarDays, Newspaper, User } from 'lucide-react'
+import { CalendarDays, User } from 'lucide-react'
 import type { Article, Tag as TagType } from '../../types'
 import { articleAuthorLabel, articleCoverMediaId, articleExcerpt, getCategory, getMedia, getTag, publicBlocks } from '../../lib/selectors'
 import { formatDate } from '../../lib/format'
@@ -9,6 +9,7 @@ import { Badge } from '../ui/feedback'
 import type { BadgeVariant } from '../ui/feedback'
 import { articleCategoryLink } from './ArticleCategories'
 import { CategoryVisualMark } from './CategoryVisualMark'
+import { NeutralArticleVisual } from './NeutralArticleVisual'
 
 /** Nombre de tags affichés directement sur la carte ; au-delà, un « +N »
  *  évite de masquer la photographie (brief §2 : traitement élégant) */
@@ -74,9 +75,7 @@ export function ArticleCard({ article }: { article: Article }) {
               loading="lazy"
             />
           ) : (
-            <span className="flex h-full w-full items-center justify-center bg-gradient-to-br from-forest to-forest-dark">
-              <Newspaper aria-hidden="true" className="h-14 w-14 text-white/20" />
-            </span>
+            <NeutralArticleVisual className="h-full w-full" />
           )}
 
           {/* Badge de catégorie, haut à gauche, toujours lisible */}

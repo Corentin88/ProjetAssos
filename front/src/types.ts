@@ -284,7 +284,7 @@ export type LibraryItem = LibraryImage | LibraryPdf | (LibraryItemFields & { typ
 export type LibraryDetails = LibraryItem & {
   categorieIds: string[]
   tagIds: string[]
-  usage: { articles: string[]; avatars: number; association: boolean; trails: number; categoryVisuals?: string[] }
+  usage: { articles: string[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[] }
 }
 
 export interface MediaFolder {

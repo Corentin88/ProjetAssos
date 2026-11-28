@@ -149,6 +149,7 @@ enum ActivityTarget {
   ASSOCIATION
   CONTACT_MESSAGE
   ACTIVITY_LOG
+  HOME_BANNER
 
   @@map("activity_target")
 }
@@ -273,6 +274,7 @@ model Article {
   versions      ArticleVersion[]
   comments      Comment[]
   notifications Notification[]
+  homeBannerLinks HomeBanner[]
 
   @@index([userId], map: "idx_articles_user_id")
   @@index([status, publishedAt])
@@ -496,6 +498,39 @@ model MediaFolder {
   @@map("media_folders")
 }
 
+model HomeBanner {
+  id          Int      @id
+  title       String   @db.VarChar(120)
+  description String   @db.VarChar(600)
+  buttonLabel String   @map("button_label") @db.VarChar(60)
+  buttonHref  String   @map("button_href") @db.VarChar(2048)
+  buttonArticleId String? @map("button_article_id") @db.Uuid
+  villagePhotoPosition Int? @map("village_photo_position")
+  photoSeconds Int @default(6) @map("photo_seconds")
+  featuredSeconds Int @default(8) @map("featured_seconds")
+  defaultArticleCoverId String? @map("default_article_cover_id") @db.Uuid
+  buttonArticle Article? @relation(fields: [buttonArticleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  defaultArticleCover Media? @relation(fields: [defaultArticleCoverId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  images      HomeBannerImage[]
+
+  @@index([buttonArticleId])
+  @@index([defaultArticleCoverId])
+  @@map("home_banner")
+}
+
+model HomeBannerImage {
+  bannerId Int        @map("banner_id")
+  mediaId  String     @map("media_id") @db.Uuid
+  position Int
+  banner   HomeBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  media    Media      @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([bannerId, mediaId])
+  @@unique([bannerId, position])
+  @@index([mediaId])
+  @@map("home_banner_images")
+}
+
 model Media {
   id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name      String      @db.VarChar(255)
@@ -522,6 +557,8 @@ model Media {
   articleBlockImages ArticleBlockImage[]
   categoryVisuals   Category[] @relation("CategoryVisual")
   associationBlocks AssociationBlock[]
+  homeBannerImages HomeBannerImage[]
+  defaultArticleCoverBanners HomeBanner[]
   trails            Trail[]
 
   @@index([folderId], map: "idx_media_folder_id")

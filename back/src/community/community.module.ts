@@ -8,6 +8,7 @@ import {
 } from './comments.js';
 import { AdminContactController, ContactController } from './contact.js';
 import { NotificationsController } from './notifications.js';
+import { HomeBannerController, HomeBannerService } from './home-banner.js';
 
 @Module({
   imports: [AuthModule],
@@ -16,9 +17,10 @@ import { NotificationsController } from './notifications.js';
     AdminCommentsController,
     NotificationsController,
     AssociationController,
+    HomeBannerController,
     ContactController,
     AdminContactController,
   ],
-  providers: [CommentsService, AssociationService],
+  providers: [CommentsService, AssociationService, HomeBannerService],
 })
 export class CommunityModule {}

@@ -41,6 +41,7 @@ const UtilisateursAdmin = lazy(() => import('./pages/admin/UtilisateursAdmin').t
 const UtilisateurDetail = lazy(() => import('./pages/admin/UtilisateursAdmin').then(module => ({ default: module.UtilisateurDetail })))
 const MessagesAdmin = lazy(() => import('./pages/admin/MessagesAdmin').then(module => ({ default: module.MessagesAdmin })))
 const AssociationAdmin = lazy(() => import('./pages/admin/AssociationAdmin').then(module => ({ default: module.AssociationAdmin })))
+const AccueilAdmin = lazy(() => import('./pages/admin/AccueilAdmin').then(module => ({ default: module.AccueilAdmin })))
 const StatistiquesAdmin = lazy(() => import('./pages/admin/StatistiquesAdmin').then(module => ({ default: module.StatistiquesAdmin })))
 const JournalAdmin = lazy(() => import('./pages/admin/JournalAdmin').then(module => ({ default: module.JournalAdmin })))
 
@@ -155,6 +156,7 @@ export default function App() {
             <Route path="utilisateurs/:id" element={<UtilisateurDetail />} />
             <Route path="messages" element={<MessagesAdmin />} />
             <Route path="association" element={<AssociationAdmin />} />
+            <Route path="accueil" element={<AccueilAdmin />} />
             <Route path="statistiques" element={<StatistiquesAdmin />} />
             <Route path="journal" element={<JournalAdmin />} />
           </Route>

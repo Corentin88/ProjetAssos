@@ -79,8 +79,8 @@ export function saveArticle(input: ArticleInput, id?: string) {
 type Action = 'publish' | 'schedule' | 'cancel-schedule' | 'unpublish' | 'discard-work' |
   'trash' | 'restore-draft' | 'restore-published' | 'delete'
 
-export function saveCarousel(articleIds: string[]) {
-  return mutate<void>('/carousel', 'PATCH', { articleIds })
+export function saveCarousel(articleIds: string[], displaySeconds: number) {
+  return mutate<void>('/carousel', 'PATCH', { articleIds, displaySeconds })
 }
 
 export function articleAction(id: string, action: Action, options?: { at?: string; confirmed?: boolean }) {

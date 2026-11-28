@@ -29,6 +29,9 @@ export class CarouselDto {
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   articleIds: string[];
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt() @Min(5) @Max(20) displaySeconds?: number;
 }
 
 export const blockTypes = {

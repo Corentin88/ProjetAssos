@@ -19,6 +19,7 @@ import {
   blockTypes,
 } from './content.dto.js';
 import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
+import { initialHomeBanner } from './home-settings.js';
 import { ContentInputError } from './content-input.error.js';
 import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';
 import { TrailsService } from './trails.js';
@@ -338,11 +339,13 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  updateCarousel(actor: Principal, articleIds: string[]) {
+  updateCarousel(actor: Principal, articleIds: string[], displaySeconds?: number) {
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       // Sérialiser les remplacements de sélection, y compris lorsque la liste est vide.
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476103)`;
+      if (displaySeconds !== undefined)
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476105)`;
       const selected = articleIds.length
         ? Prisma.sql`OR id IN (${Prisma.join(articleIds.map((id) => Prisma.sql`${id}::uuid`))})`
         : Prisma.empty;
@@ -355,6 +358,14 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
         where: { id: { in: articleIds }, status: 'PUBLISHED' },
       });
       if (eligible !== articleIds.length) throw new ConflictException();
+      if (displaySeconds !== undefined) {
+        await tx.homeBanner.upsert({
+          where: { id: 1 },
+          create: { ...initialHomeBanner, featuredSeconds: displaySeconds },
+          update: { featuredSeconds: displaySeconds },
+        });
+        await contentLog(tx, actor.userId, 'HOME_BANNER', null, 'UPDATE', 'Durée des articles à la une enregistrée.');
+      }
 
       const previous = await tx.article.findMany({
         where: { carouselPosition: { not: null } },

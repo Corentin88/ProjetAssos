@@ -1,4 +1,5 @@
 import { ContentImage } from '../../components/content/ContentImage'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -361,7 +362,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               </figure>
             ) : (
               <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
-                La première image du contenu sera utilisée, puis le visuel par défaut du site si le contenu ne comporte aucune image.
+                La première image du contenu sert de couverture si elle existe. Sinon, le site utilise son image par défaut ou le visuel neutre.
               </p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -677,7 +678,7 @@ export function ArticlePreview() {
   }
 
   const blocks = article.blocks
-  const cover = getMedia(article.coverMediaId ?? firstArticleImage(blocks) ?? 'm-visuel-defaut')
+  const cover = getMedia(article.coverMediaId ?? firstArticleImage(blocks) ?? db.defaultArticleCoverId)
 
   return (
     <div>
@@ -716,7 +717,7 @@ export function ArticlePreview() {
             alt={cover.alt}
             className={`mt-6 aspect-[16/8] w-full rounded-2xl border border-line ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
           />
-        ) : null}
+        ) : <NeutralArticleVisual className="mt-6 h-24 w-full rounded-2xl border border-line sm:h-32" />}
         <div className="mt-8 rounded-2xl border border-line bg-white p-6 md:p-10">
           <div className="block-content">
             {blocks.length === 0 ? (

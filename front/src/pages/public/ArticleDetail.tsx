@@ -20,6 +20,7 @@ import {
 import { formatDate, formatDateTime, formatNombre } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
 import { BlockRenderer } from '../../components/content/BlockRenderer'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { TrailDetails } from '../../components/content/TrailDetails'
 import { CommentsSection } from '../../components/content/Comments'
 import { Alert } from '../../components/ui/feedback'
@@ -142,7 +143,7 @@ export function ArticleDetail() {
           alt={cover.alt}
           className={`mt-5 aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
         />
-      ) : null}
+      ) : <NeutralArticleVisual className="mt-5 h-24 w-full rounded-2xl border border-line sm:h-32" />}
 
       <div className="mt-5 rounded-2xl border border-line bg-white p-4 sm:p-7 md:p-9">
         <BlockRenderer blocks={publicBlocks(article)} articleId={article.id} />

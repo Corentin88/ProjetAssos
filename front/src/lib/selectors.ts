@@ -11,7 +11,7 @@ import { db, publicContent, recalledMedia } from './db'
 export function publishedArticles(): Article[] {
   return publicContent.articles
     .filter((a) => a.statut === 'publie')
-    .sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt))
+    .sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt) || a.id.localeCompare(b.id))
 }
 
 export function getArticleById(id: string): Article | undefined {
@@ -43,8 +43,8 @@ export function getMedia(id: string | null | undefined): Media | undefined {
 
 /** Visuel d'un article : couverture choisie > première image de l'article >
  *  visuel par défaut (§22) */
-export function articleCoverMediaId(article: Article): string | null {
-  return article.coverMediaId ?? firstArticleImage(publicBlocks(article)) ?? getMedia('m-visuel-defaut')?.id ?? null
+export function articleCoverMediaId(article: Article, defaultCoverId = publicContent.defaultArticleCoverId): string | null {
+  return article.coverMediaId ?? firstArticleImage(publicBlocks(article)) ?? defaultCoverId
 }
 
 export function firstArticleImage(blocks: Block[]) {
@@ -163,17 +163,18 @@ export function searchArticles(query: ArticleQuery): Article[] {
   }
   const tri = query.tri ?? 'date'
   const ordre = query.ordre ?? 'decroissant'
+  if (tri === 'date' && ordre === 'decroissant') return list
   const dir = ordre === 'croissant' ? 1 : -1
-  list = [...list].sort((a, b) => {
-    if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr')
+  return list.sort((a, b) => {
+    const identifiants = a.id.localeCompare(b.id)
+    if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr') || identifiants
     if (tri === 'auteur') {
       const na = (a.auteurNom ?? getUser(a.auteurId)?.nom ?? '').toLowerCase()
       const nb = (b.auteurNom ?? getUser(b.auteurId)?.nom ?? '').toLowerCase()
-      return dir * na.localeCompare(nb, 'fr')
+      return dir * na.localeCompare(nb, 'fr') || identifiants
     }
-    return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt)
+    return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt) || identifiants
   })
-  return list
 }
 
 export function publishedYears(): string[] {

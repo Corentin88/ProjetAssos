@@ -78,6 +78,10 @@ function snapshot(
       });
       const tags = await tx.tag.findMany({ select, orderBy: { name: 'asc' } });
       const medias = await media.list(admin, tx);
+      const home = await tx.homeBanner.findUnique({
+        where: { id: 1 },
+        select: { defaultArticleCoverId: true, featuredSeconds: true },
+      });
       const classify = (item: (typeof tags)[number]) => ({
         id: item.id,
         nom: item.name,
@@ -100,6 +104,8 @@ function snapshot(
         })),
         tags: tags.map(classify),
         medias,
+        defaultArticleCoverId: home?.defaultArticleCoverId ?? null,
+        featuredSeconds: home?.featuredSeconds ?? 8,
       };
     },
     {
@@ -230,7 +236,7 @@ class AdminContentController {
   @Patch('carousel')
   @HttpCode(204)
   carousel(@CurrentUser() actor: Principal, @Body() dto: CarouselDto) {
-    return this.articles.updateCarousel(actor, dto.articleIds);
+    return this.articles.updateCarousel(actor, dto.articleIds, dto.displaySeconds);
   }
 
   @Post('articles')

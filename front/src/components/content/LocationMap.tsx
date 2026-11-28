@@ -4,24 +4,41 @@ import { useEffect, useState } from 'react'
 import { OsmMap } from './OsmMap'
 import type { OsmMapHandle } from './OsmMap'
 
-function LocationBasemap({ latitude, longitude, label }: { latitude: number; longitude: number; label: string }) {
+type MoveMarker = (latitude: number, longitude: number) => void
+
+function LocationBasemap({ latitude, longitude, label, onMove }: {
+  latitude: number; longitude: number; label: string; onMove?: MoveMarker
+}) {
   const [handle, setMap] = useState<OsmMapHandle>()
   useEffect(() => {
     if (!handle) return
     const { map, leaflet } = handle
-    map.setView([latitude, longitude], 15)
-    const marker = leaflet.circleMarker([latitude, longitude], {
-      radius: 8, color: 'white', weight: 3, fillColor: '#16473a', fillOpacity: 1,
-    }).addTo(map)
+    map.setView([latitude, longitude], onMove ? map.getZoom() ?? 15 : 15)
+    const marker = onMove
+      ? leaflet.marker([latitude, longitude], {
+          draggable: true,
+          alt: 'Marqueur de localisation déplaçable',
+          icon: leaflet.divIcon({
+            className: 'cursor-grab rounded-full border-2 border-white bg-forest shadow-md',
+            iconSize: [24, 24],
+          }),
+        }).on('dragend', (event) => {
+          const point = leaflet.latLng(event.target.getLatLng()).wrap()
+          onMove(Math.max(-85.0511, Math.min(85.0511, point.lat)), point.lng)
+        }).addTo(map)
+      : leaflet.circleMarker([latitude, longitude], {
+          radius: 8, color: 'white', weight: 3, fillColor: '#16473a', fillOpacity: 1,
+        }).addTo(map)
     const zoom = leaflet.control.zoom({ zoomInTitle: 'Zoom avant', zoomOutTitle: 'Zoom arrière' }).addTo(map)
     return () => { marker.remove(); zoom.remove() }
-  }, [handle, latitude, longitude])
+  }, [handle, latitude, longitude, onMove])
   return <OsmMap label={label} className="h-64" onReady={setMap} />
 }
 
-export function LocationMap({ location }: { location: LocationBlockFields }) {
+export function LocationMap({ location, onMove }: { location: LocationBlockFields; onMove?: MoveMarker }) {
   const { latitude, longitude, title, address } = location
-  if (latitude == null || longitude == null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null
+  if (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null
   const limit = 85.0511
   const center = Math.min(limit - 0.005, Math.max(-limit + 0.005, latitude))
   const mapLink = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=15/${center}/${longitude}`
@@ -29,7 +46,7 @@ export function LocationMap({ location }: { location: LocationBlockFields }) {
   return (
     <figure className="grid gap-2">
       {Math.abs(latitude) <= limit ? (
-        <LocationBasemap latitude={latitude} longitude={longitude}
+        <LocationBasemap latitude={latitude} longitude={longitude} onMove={onMove}
           label={`Carte : ${title || address || `${latitude}, ${longitude}`}`} />
       ) : (
         <div role="img" aria-label={`Position polaire : ${latitude}, ${longitude}`}
