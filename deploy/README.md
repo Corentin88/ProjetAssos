@@ -18,15 +18,19 @@ Depuis le répertoire du projet, définir la commande dédiée à la production.
 ```sh
 dc() { docker compose -p projetassos-production --env-file .env.production -f compose.production.yaml "$@"; }
 dc --profile operations config --quiet
-dc --profile operations build back front migrate
+dc --profile operations build back front migrate pdf-worker
 dc up -d --wait db
 dc run --rm --no-deps migrate
-dc up -d --wait back front
+dc up -d --wait pdf-worker back front
 ```
 
 Le volume PostgreSQL 18 est monté sur `/var/lib/postgresql`. Son initialisation crée le compte `projetassos_app`, propriétaire de cette base et sans privilège superutilisateur. L’application et le conteneur Prisma utilisent ce compte. Modifier `.env.production` seul ne change pas les mots de passe d’un cluster déjà initialisé.
 
 Le service ponctuel `migrate` exécute `prisma migrate deploy` avec la configuration et les fichiers du dépôt. Attendre son succès avant de démarrer l’API. Après le démarrage, vérifier `dc ps` et `curl -fsS https://<domaine>/api/v1/health`.
+
+`pdf-worker` exécute Poppler dans un conteneur sans interface IP externe ni accès aux médias. Le volume `pdf_socket` contient le socket Unix dédié. L’API utilise ce volume en lecture seule avec le groupe numérique `10001`. Les fichiers temporaires restent dans le `tmpfs` privé du worker, et le volume du socket reste hors sauvegarde.
+
+Vérifier l’état `healthy` du worker avec `dc ps pdf-worker`, puis les paquets avec `dc exec -T pdf-worker dpkg-query -W poppler-utils libpoppler134`. Si le worker est arrêté, les nouvelles conversions répondent 503. Le téléchargement, la consultation native autorisée et les aperçus déjà générés restent disponibles. `dc restart pdf-worker` relance le rendu sans redémarrer l’API. Après une mise à jour du paquet ou du protocole, reconstruire les deux services et vérifier une conversion bénigne avant l’ouverture au public.
 
 Si aucun administrateur n’existe, utiliser l’invitation existante.
 
@@ -50,11 +54,11 @@ Le script suspend brièvement l’API si elle tourne. Il crée un dump PostgreSQ
 Pour une mise à jour, exécuter dans cet ordre. Poursuivre seulement après le succès de chaque commande.
 
 ```sh
-dc --profile operations build back front migrate
+dc --profile operations build back front migrate pdf-worker
 dc stop back
 BACKUP_DIR=/srv/projetassos-backups bash deploy/backup.sh
 dc run --rm --no-deps migrate
-dc up -d --wait back front
+dc up -d --wait pdf-worker back front
 ```
 
 Si une migration échoue, garder l’API arrêtée le temps du diagnostic. Préparer une restauration sur une destination vide en cas de retour arrière.
@@ -77,7 +81,7 @@ dc run --rm --no-deps -T --entrypoint sh back -ceu \
   'test -z "$(ls -A /app/storage)"; umask 077; exec tar -xzf - --no-same-owner --no-same-permissions -C /app/storage' \
   < "$backup/media.tar.gz"
 dc run --rm --no-deps migrate
-dc up -d --wait back front
+dc up -d --wait pdf-worker back front
 ```
 
 Contrôler la santé de l’API, un article avec image et un téléchargement GPX réservé à un compte actif avant de basculer le trafic. Si une étape échoue, garder la destination hors service jusqu’à la reprise complète.

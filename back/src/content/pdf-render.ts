@@ -1,76 +1,101 @@
-import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { connect } from 'node:net';
+import { pipeline } from 'node:stream/promises';
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import sharp from 'sharp';
 import { ContentInputError } from './content-input.error.js';
+import {
+  PdfFrameReader, frame, frameSize, maxPage, maxPdfBytes, maxPngBytes,
+  operation, parseFrame, requestTimeoutMs, socketPath, status,
+} from './pdf-wire.js';
 
-const exec = promisify(execFile);
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const maxPage = 200;
-const maxActive = 2;
-const maxWaiting = 16;
-let active = 0;
-const waiting: (() => void)[] = [];
 
-// Deux conversions au plus tournent en parallèle. Les suivantes attendent dans une file bornée :
-// un article avec plusieurs lecteurs PDF ne doit pas échouer, mais un afflux massif reçoit un 503.
-async function acquireSlot() {
-  if (active < maxActive) {
-    active += 1;
-    return;
+function conversionError(code: number) {
+  switch (code) {
+    case status.invalid:
+      return new ContentInputError('Ce PDF est invalide, protégé ou trop complexe pour être converti.');
+    case status.unreadable:
+      return new ContentInputError('La conversion de ce PDF protégé ou illisible est impossible.');
+    case status.tooManyPages:
+      return new ContentInputError('Ce document dépasse 200 pages. Ouvrez le PDF dans le lecteur du navigateur.');
+    case status.missingPage:
+      return new NotFoundException();
+    default:
+      return new ServiceUnavailableException();
   }
-  if (waiting.length >= maxWaiting) throw new ServiceUnavailableException();
-  // Le créneau est transmis directement par releaseSlot : le compteur reste inchangé.
-  await new Promise<void>(resolve => waiting.push(resolve));
 }
 
-function releaseSlot() {
-  const next = waiting.shift();
-  if (next) next();
-  else active -= 1;
+async function receive(reader: PdfFrameReader, code: number) {
+  const response = parseFrame(await reader.bytes(frameSize));
+  const maxLength = code === operation.info ? 4 : maxPngBytes;
+  if (response.page !== 0 ||
+      (response.code === status.ok ? response.length < 1 || response.length > maxLength : response.length !== 0))
+    throw new Error('Réponse PDF invalide.');
+  const data = await reader.bytes(response.length);
+  if (!(await reader.atEnd())) throw new Error('Réponse PDF excédentaire.');
+  return { code: response.code, data };
 }
 
-async function poppler(command: 'pdfinfo' | 'pdftocairo', args: string[], maxBuffer: number) {
-  await acquireSlot();
+async function request(path: string, code: number, page: number) {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const file = await open(path, flags).catch(() => null);
+  if (!file) throw new NotFoundException();
   try {
-    const linux = process.platform === 'linux';
-    // Le processus de conversion ne reçoit ni la configuration applicative ni ses secrets.
-    const invocation = linux ? ['--as=536870912', '--cpu=6', '--nofile=64', '--', command, ...args] : args;
-    const { stdout } = await exec(linux ? 'prlimit' : command, invocation, {
-      encoding: 'buffer', timeout: 8_000, maxBuffer, windowsHide: true, killSignal: 'SIGKILL',
-      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LANG: 'C', LC_ALL: 'C' },
-    });
-    return stdout;
-  } catch (error) {
-    const { code } = error as { code?: string | number };
-    if (code === 'ENOENT' || code === 127)
+    const stats = await file.stat();
+    if (!stats.isFile()) throw new NotFoundException();
+    const { size } = stats;
+    if (size < 1 || size > maxPdfBytes)
+      throw new ContentInputError('Ce PDF dépasse la taille autorisée pour la conversion ou est vide.');
+    const socket = connect({ path: process.env.PDF_WORKER_SOCKET ?? socketPath, allowHalfOpen: true });
+    const deadline = setTimeout(() => socket.destroy(new Error('Délai de conversion PDF dépassé.')), requestTimeoutMs);
+    try {
+      const response = receive(new PdfFrameReader(socket), code);
+      socket.write(frame(code, page, size));
+      const source = file.createReadStream({ start: 0, end: size - 1, autoClose: false });
+      // Garder le côté émission ouvert jusqu’à la réponse. Sa fermeture signale une annulation au worker.
+      const [result] = await Promise.all([response, pipeline(source, socket, { end: false })]);
+      if (result.code !== status.ok) throw conversionError(result.code);
+      return result.data;
+    } catch (error) {
+      if (error instanceof ContentInputError || error instanceof NotFoundException) throw error;
       throw new ServiceUnavailableException();
-    throw new ContentInputError('Ce PDF est invalide, protégé ou trop complexe pour être converti.');
+    } finally {
+      clearTimeout(deadline);
+      socket.destroy();
+    }
   } finally {
-    releaseSlot();
+    await file.close();
   }
 }
 
-export async function pdfPageCount(path: string, reader = true) {
-  const info = (await poppler('pdfinfo', [resolve(path)], 64 * 1024)).toString('utf8');
-  const count = Number(/^Pages:\s+(\d+)\s*$/m.exec(info)?.[1]);
-  if (!Number.isSafeInteger(count) || count < 1 || !/^Encrypted:\s+no\s*$/m.test(info))
-    throw new ContentInputError('La conversion de ce PDF protégé ou illisible est impossible.');
-  if (reader && count > maxPage)
-    throw new ContentInputError('Ce document dépasse 200 pages. Ouvrez le PDF dans le lecteur du navigateur.');
-  return count;
+export async function pdfPageCount(path: string) {
+  const info = await request(path, operation.info, 0);
+  if (info.length === 4) {
+    const count = info.readUInt32BE();
+    if (count >= 1 && count <= maxPage) return count;
+  }
+  throw new ServiceUnavailableException();
 }
 
 export async function renderPdfPage(path: string, page: number, preview = false) {
-  if (!Number.isInteger(page) || page < 1 || page > maxPage) throw new NotFoundException();
-  if (page > await pdfPageCount(path, !preview)) throw new NotFoundException();
-  const number = String(page);
+  if (!Number.isInteger(page) || page < 1 || page > maxPage || (preview && page !== 1))
+    throw new NotFoundException();
   const dimension = preview ? 1440 : 1800;
-  const png = await poppler('pdftocairo', ['-png', '-singlefile', '-f', number, '-l', number,
-    '-scale-to', String(dimension), resolve(path), '-'], 8 * 1024 * 1024);
-  if (png.length < 33 || !png.subarray(0, signature.length).equals(signature) ||
-      png.toString('ascii', 12, 16) !== 'IHDR' ||
-      [png.readUInt32BE(16), png.readUInt32BE(20)].some(side => side < 1 || side > dimension))
-    throw new ContentInputError('Aperçu PDF indisponible.');
-  return png;
+  const png = await request(path, preview ? operation.preview : operation.page, page);
+  try {
+    if (png.length < 33 || !png.subarray(0, signature.length).equals(signature) ||
+        png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR' ||
+        [png.readUInt32BE(16), png.readUInt32BE(20)].some(side => side < 1 || side > dimension))
+      throw new Error('En-tête PNG invalide.');
+    // Ne servir et ne stocker que le PNG reconstruit après décodage complet.
+    const normalized = await sharp(png, { failOn: 'warning', limitInputPixels: dimension ** 2 })
+      .png().toBuffer({ resolveWithObject: true });
+    if (normalized.data.length > maxPngBytes || normalized.info.width > dimension || normalized.info.height > dimension)
+      throw new Error('PNG hors limites.');
+    return normalized.data;
+  } catch {
+    throw new ServiceUnavailableException();
+  }
 }

@@ -50,6 +50,34 @@ services:
     security_opt: [no-new-privileges:true]
     logging: *logging
 
+  pdf-worker:
+    build:
+      context: ./back
+      dockerfile: pdf-worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    pids_limit: 32
+    ulimits:
+      nofile: 128
+    tmpfs:
+      - /tmp:size=128m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
+    volumes:
+      - pdf_socket:/run/pdf-worker
+    healthcheck:
+      test: ["CMD", "node", "--disable-warning=ExperimentalWarning", "health.mjs"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    stop_grace_period: 5s
+    logging: *logging
+
   back:
     build:
       <<: *back-build
@@ -72,6 +100,13 @@ services:
         condition: service_healthy
     volumes:
       - media_storage:/app/storage
+      - type: volume
+        source: pdf_socket
+        target: /run/pdf-worker
+        read_only: true
+        volume:
+          nocopy: true
+    group_add: ["10001"]
     networks: [edge, database]
     read_only: true
     tmpfs: [/tmp]
@@ -128,6 +163,7 @@ networks:
     internal: true
 
 volumes:
+  pdf_socket:
   postgres_data:
   media_storage:
   caddy_data:
