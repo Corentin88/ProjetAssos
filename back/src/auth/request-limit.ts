@@ -1,7 +1,5 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
-const windowMs = 60_000;
-
 export class RequestLimit {
   private readonly windows = new Map<string, { until: number; count: number }>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -9,6 +7,7 @@ export class RequestLimit {
   constructor(
     private readonly limit: number,
     private readonly maxAddresses = 2000,
+    private readonly windowMs = 60_000,
   ) {}
 
   retryAfter(address: string) {
@@ -16,8 +15,8 @@ export class RequestLimit {
     this.purgeExpired(now);
     let window = this.windows.get(address);
     if (!window) {
-      if (this.windows.size >= this.maxAddresses) return windowMs / 1000;
-      window = { until: now + windowMs, count: 0 };
+      if (this.windows.size >= this.maxAddresses) return Math.ceil(this.windowMs / 1000);
+      window = { until: now + this.windowMs, count: 0 };
       this.windows.set(address, window);
       if (!this.timer) this.schedulePurge(now);
     }

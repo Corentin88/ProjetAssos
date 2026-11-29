@@ -6,6 +6,7 @@ import {
   AccessGuard,
   AuthRateGuard,
   BrowserOriginGuard,
+  RegistrationRateGuard,
   RoleGuard,
 } from './access.guard.js';
 import { AccountLinksService } from './account-links.service.js';
@@ -38,6 +39,7 @@ import { SessionService } from './session.service.js';
     RoleGuard,
     BrowserOriginGuard,
     AuthRateGuard,
+    RegistrationRateGuard,
   ],
   exports: [
     AccountLinksService,

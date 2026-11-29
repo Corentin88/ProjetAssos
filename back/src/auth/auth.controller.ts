@@ -21,6 +21,7 @@ import {
   AuthRateGuard,
   BrowserOriginGuard,
   CurrentUser,
+  RegistrationRateGuard,
 } from './access.guard.js';
 import {
   ChangePasswordDto,
@@ -73,7 +74,7 @@ export class AuthController {
   private readonly frontOrigin: string;
 
   @Post('register')
-  @UseGuards(AuthRateGuard)
+  @UseGuards(RegistrationRateGuard)
   async register(
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) response: Response,

@@ -493,7 +493,7 @@ export class AccountsService {
       if (user.status === status) return;
       if (status === 'SUSPENDED') await this.protectLastAdmin(tx, user);
       await tx.user.update({ where: { id: userId }, data: { status } });
-      if (status === 'SUSPENDED') await this.sessions.revoke(tx, userId);
+      await this.sessions.revoke(tx, userId);
       const suspended = status === 'SUSPENDED';
       const message = suspended ? 'Compte suspendu.' : 'Compte réactivé.';
       await this.notify(tx, userId, message);
@@ -520,7 +520,9 @@ export class AccountsService {
       if (role === currentRole) return;
       if (role === 'USER') await this.protectLastAdmin(tx, user);
       await tx.user.update({ where: { id: userId }, data: { role } });
-      await this.notify(tx, userId, 'Votre rôle a été modifié.');
+      // Le rôle est relu à chaque requête. Les sessions ouvertes avec l’ancien rôle doivent expirer au même commit.
+      await this.sessions.revoke(tx, userId);
+      await this.notify(tx, userId, 'Votre rôle a été modifié. Reconnectez-vous pour accéder à votre compte.');
       await this.log(
         tx,
         actor.userId,

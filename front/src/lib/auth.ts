@@ -176,7 +176,12 @@ export async function protectedRequest<T>(path: string, method = 'GET', data?: o
   try {
     return await request<T>(path, method, data, token, binary, timeoutMs)
   } catch (error) {
-    if (method !== 'GET' || !(error instanceof ApiError) || error.status !== 401) throw error
+    if (!(error instanceof ApiError) || error.status !== 401) throw error
+    if (method !== 'GET') {
+      // Une écriture peut aussi renvoyer 401 pour un mot de passe incorrect. Vérifier la session sans rejouer l’écriture.
+      await revalidateSession()
+      throw error
+    }
     await restoreSession()
     return request<T>(path, method, data, requireSameAccount(expectedId), binary, timeoutMs)
   }

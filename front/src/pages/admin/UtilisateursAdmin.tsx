@@ -571,10 +571,11 @@ export function UtilisateurDetail() {
         onClose={() => setRoleCible(null)}
         onConfirm={() => {
           if (!roleCible) return
+          const ownAccount = admin?.id === user.id
           return modifier(() => protectedRequest(`${path}/role`, 'PATCH', { currentRole: apiRole(user.role), role: apiRole(roleCible), confirmed: true }), () => {
             setRoleCible(null)
-            toast('Rôle modifié. Une notification est disponible dans le compte.')
-          })
+            toast(ownAccount ? 'Rôle modifié. Reconnectez-vous pour continuer.' : 'Rôle modifié. La personne devra se reconnecter.')
+          }, undefined, !ownAccount)
         }}
         title="Confirmer le changement de rôle"
         confirmLabel="Confirmer le changement de rôle"
@@ -589,7 +590,7 @@ export function UtilisateurDetail() {
         </p>
         <p className="mt-2">
           Un administrateur dispose de l'accès complet à l'administration. L'utilisateur sera
-          notifié de ce changement de rôle.
+          notifié de ce changement de rôle et devra se reconnecter.
         </p>
       </ConfirmDialog>
 

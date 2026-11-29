@@ -87,17 +87,34 @@ export class AuthRateGuard implements CanActivate, OnModuleDestroy {
   }
 
   canActivate(context: ExecutionContext) {
-    const request = context.switchToHttp().getRequest<Request>();
-    const retry = this.limit.retryAfter(
-      request.ip ?? request.socket.remoteAddress ?? 'unknown',
-    );
-    if (retry) {
-      context
-        .switchToHttp()
-        .getResponse<Response>()
-        .setHeader('Retry-After', retry);
-      throw new HttpException('', 429);
-    }
-    return true;
+    return checkRequestQuota(context, address => this.limit.retryAfter(address));
   }
+}
+
+@Injectable()
+export class RegistrationRateGuard implements CanActivate, OnModuleDestroy {
+  private readonly byAddress = new RequestLimit(6);
+  private readonly total = new RequestLimit(16, 1, 5_000);
+
+  onModuleDestroy() {
+    this.byAddress.clear();
+    this.total.clear();
+  }
+
+  canActivate(context: ExecutionContext) {
+    // Une IP déjà limitée ne dépense pas le budget partagé entre les autres clients.
+    return checkRequestQuota(context, address =>
+      this.byAddress.retryAfter(address) || this.total.retryAfter('registration'));
+  }
+}
+
+function checkRequestQuota(context: ExecutionContext, retryAfter: (ip: string) => number) {
+  const http = context.switchToHttp();
+  const request = http.getRequest<Request>();
+  const retry = retryAfter(request.ip ?? request.socket.remoteAddress ?? 'unknown');
+  if (retry) {
+    http.getResponse<Response>().setHeader('Retry-After', retry);
+    throw new HttpException('', 429);
+  }
+  return true;
 }
