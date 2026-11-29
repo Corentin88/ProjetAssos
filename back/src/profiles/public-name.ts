@@ -1,4 +1,8 @@
-import type { PublicNameFormat } from '../../generated/prisma/client.js';
+import type { PublicNameFormat, User } from '../../generated/prisma/client.js';
+
+export function effectivePublicNameFormat(format: PublicNameFormat, user: Pick<User, 'role' | 'status'>) {
+  return format === 'ADMIN' && (user.role !== 'ADMIN' || user.status !== 'ACTIVE') ? 'INITIAL' : format;
+}
 
 export function formatPublicName(
   profile: { firstName: string; lastName: string } | null | undefined,

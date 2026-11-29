@@ -4,6 +4,7 @@ import { useAdminOverview } from '../../lib/admin'
 import { Alert } from '../../components/ui/feedback'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { formatNombre } from '../../lib/format'
+import { FrequentationAdmin } from './FrequentationAdmin'
 
 /** Graphique en barres accessible : aria + alternative en tableau */
 function BarresRoles({ admins, utilisateurs }: { admins: number; utilisateurs: number }) {
@@ -67,7 +68,7 @@ export function StatistiquesAdmin() {
     <>
       <AdminPageHead
         titre="Statistiques"
-        description="Indicateurs de comptes, contenus et messages réservés aux administrateurs."
+        description="Indicateurs de comptes, contenus, messages et fréquentation réservés aux administrateurs."
       />
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
         {error ? <Alert kind="erreur" title="Statistiques indisponibles">{error}</Alert> : !data ? (
@@ -114,15 +115,12 @@ export function StatistiquesAdmin() {
           </section>
         </div>}
 
-        <section aria-labelledby="titre-frequentation" className="mt-8 rounded-2xl border border-line bg-white p-6">
-          <h2 id="titre-frequentation" className="text-xl text-forest">Fréquentation</h2>
-          <p className="mt-2 text-mist">La mesure de fréquentation reste à définir dans le cadre RGPD.</p>
-          <p className="mt-4">
-            <Link to="/admin" className="font-bold text-forest underline underline-offset-4">Éléments à traiter</Link>
-            {' · '}
-            <Link to="/admin/journal" className="font-bold text-forest underline underline-offset-4">Journal d’activité</Link>
-          </p>
-        </section>
+        <FrequentationAdmin />
+        <p className="mt-4">
+          <Link to="/admin" className="font-bold text-forest underline underline-offset-4">Éléments à traiter</Link>
+          {' · '}
+          <Link to="/admin/journal" className="font-bold text-forest underline underline-offset-4">Journal d’activité</Link>
+        </p>
       </div>
     </>
   )

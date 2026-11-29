@@ -1,13 +1,11 @@
 import { Link } from 'react-router-dom'
 import { Compass, Ear, Keyboard, Palette, Search, TextQuote } from 'lucide-react'
-import type { AssociationPage } from '../../types'
-import { useResource } from '../../lib/community'
 import { PageHead } from '../../components/layout/PublicLayout'
+import { Button } from '../../components/ui/form'
+import { setTrafficPreference, useTrafficPreference } from '../../lib/traffic'
 
 /** Mentions légales */
 export function MentionsLegales() {
-  const { data } = useResource<AssociationPage>('/association')
-  const c = data?.coordonnees
   return (
     <div>
       <PageHead titre="Mentions légales" />
@@ -15,30 +13,24 @@ export function MentionsLegales() {
         <div className="flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-10">
           <section aria-labelledby="ml-editeur">
             <h2 id="ml-editeur" className="text-2xl text-forest">Éditeur du site</h2>
-            <p className="mt-3">
-              Le site est édité par l'association <strong>Foyer Rural d'Arches</strong>,
-              association loi 1901 fondée en 1962{c?.adresse && `, dont le siège se situe au ${c.adresse}, ${c.codePostal} ${c.ville}`}.
-            </p>
-            <ul className="mt-3 flex list-disc flex-col gap-1 pl-5">
-              {c?.telephone && <li>Téléphone : {c.telephone}</li>}
-              {c?.email && <li>Courriel : {c.email}</li>}
-              <li>Responsable de la publication : Claire Marchal, présidente</li>
-            </ul>
+            <dl className="mt-3 grid gap-2">
+              <div><dt className="font-bold">Dénomination de l’association</dt><dd>À valider avant l’ouverture publique.</dd></div>
+              <div><dt className="font-bold">Siège et coordonnées légales</dt><dd>À renseigner avant l’ouverture publique.</dd></div>
+              <div><dt className="font-bold">Responsable de la publication</dt><dd>Identité et fonction à renseigner.</dd></div>
+            </dl>
           </section>
           <section aria-labelledby="ml-hyberge">
             <h2 id="ml-hyberge" className="text-2xl text-forest">Hébergement</h2>
-            <p className="mt-3">
-              L'hébergeur du site et les conditions d'hébergement seront précisés dans les
-              spécifications techniques du projet (phase de développement backend).
-            </p>
+            <dl className="mt-3 grid gap-2">
+              <div><dt className="font-bold">Nom de l’hébergeur</dt><dd>À renseigner après le choix de l’hébergement.</dd></div>
+              <div><dt className="font-bold">Adresse et coordonnées de l’hébergeur</dt><dd>À renseigner avant l’ouverture publique.</dd></div>
+            </dl>
           </section>
           <section aria-labelledby="ml-propriete">
             <h2 id="ml-propriete" className="text-2xl text-forest">Propriété intellectuelle</h2>
             <p className="mt-3">
-              Les contenus (textes, photographies) sont la propriété de l'association ou
-              de leurs auteurs respectifs. Les visuels utilisés dans cette maquette sont des images
-              d'illustration issues de banques de photographies publiques et ne représentent pas
-              nécessairement l'association ou ses membres.
+              Pour toute question sur les droits d’utilisation d’un texte ou d’un visuel,
+              contactez l’association en précisant le contenu concerné.
             </p>
           </section>
           <section aria-labelledby="ml-acces">
@@ -46,7 +38,7 @@ export function MentionsLegales() {
             <p className="mt-3">
               L'accessibilité du site est traitée dès la conception : consultez la{' '}
               <Link to="/accessibilite" className="font-bold underline underline-offset-4">
-                page Accessibilité (conformité RGAA)
+                page Accessibilité
               </Link>{' '}
               pour les engagements détaillés et le retour d'expérience.
             </p>
@@ -59,11 +51,12 @@ export function MentionsLegales() {
 
 /** Politique de confidentialité (§44 RGPD) */
 export function Confidentialite() {
+  const audience = useTrafficPreference()
   return (
     <div>
       <PageHead
         titre="Politique de confidentialité"
-        sousTitre="Données personnelles collectées par l'association, finalités et durées de conservation (RGPD)."
+        sousTitre="Données utilisées par le site et choix de mesure d’audience."
       />
       <div className="mx-auto max-w-3xl px-4 py-10">
         <div className="flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-10">
@@ -89,12 +82,6 @@ export function Confidentialite() {
                 <strong>Messages de contact</strong> — prénom, nom, e-mail, sujet, message.
                 Finalité : répondre aux demandes. Les réponses sont transmises par courriel.
               </li>
-              <li className="rounded-xl bg-sand p-4">
-                <strong>Statistiques de fréquentation</strong> — nombre de visiteurs, pages vues,
-                recherches effectuées. Les données collectées, leur durée de conservation et
-                l'éventuel usage de cookies seront précisés dans la conception RGPD détaillée du
-                projet.
-              </li>
             </ul>
           </section>
           <section aria-labelledby="pc-durees">
@@ -104,13 +91,14 @@ export function Confidentialite() {
               <li>Données de modération des commentaires : 6 mois, puis suppression automatique.</li>
               <li>Notifications : 1 an maximum.</li>
               <li>Articles en corbeille : jusqu'à suppression définitive explicite par un administrateur.</li>
+              <li>Messages de contact : suppression manuelle dans l’administration. Durée à valider par l’association.</li>
             </ul>
           </section>
           <section aria-labelledby="pc-droits">
             <h2 id="pc-droits" className="text-2xl text-forest">Vos droits</h2>
             <p className="mt-3">
               Vous pouvez accéder à vos données, les rectifier depuis votre espace personnel,
-              demander leur suppression et supprimer définitivement votre compte à tout moment
+              demander leur suppression et demander la suppression de votre compte
               (les commentaires existants restent alors attribués à « Utilisateur supprimé »).
               Pour exercer vos droits ou poser une question, utilisez le{' '}
               <Link to="/contact" className="font-bold underline underline-offset-4">
@@ -118,14 +106,52 @@ export function Confidentialite() {
               </Link>
               .
             </p>
+            <p className="mt-3">L’identité du responsable du traitement et ses coordonnées seront renseignées avant l’ouverture publique.</p>
           </section>
-          <section aria-labelledby="pc-google">
-            <h2 id="pc-google" className="text-2xl text-forest">Connexion avec Google</h2>
+          <section aria-labelledby="pc-sessions">
+            <h2 id="pc-sessions" className="text-2xl text-forest">Sessions et préférences</h2>
             <p className="mt-3">
-              L'association d'un compte Google est toujours explicite et réversible. Le
-              fonctionnement détaillé du traitement des données liées aux connexions externes sera
-              précisé avec l'intégration technique de l'authentification.
+              Un cookie de session permet de rester connecté. Les préférences d’affichage et le choix
+              de mesure d’audience sont enregistrés dans le navigateur.
             </p>
+          </section>
+          <section aria-labelledby="pc-audience">
+            <h2 id="pc-audience" className="text-2xl text-forest">Mesure d’audience</h2>
+            <p className="mt-3">
+              Avec votre accord, le site comptabilise les vues de l’accueil, des actualités,
+              des articles publiés, de la page Association et du contact. Une visite commence à la
+              première vue dans un onglet ou après 30 minutes sans nouvelle vue. La mesure ne calcule pas de visiteurs uniques.
+            </p>
+            <p className="mt-3">
+              Seuls des compteurs quotidiens sont conservés sur le serveur, pour les 90 jours
+              calendaires les plus récents. La mesure n’utilise ni cookie analytique, ni identifiant
+              de compte ou de navigateur, ni adresse IP conservée dans les statistiques. Les
+              adresses réseau peuvent servir temporairement à limiter les requêtes abusives.
+            </p>
+            <p className="mt-3">
+              Votre choix est mémorisé dans ce navigateur pendant 180 jours. En cas d’accord,
+              l’heure de la dernière vue reste dans l’onglet pour compter les visites. Vous pouvez
+              retirer votre accord ici à tout moment. Cela arrête le suivi pour les prochaines vues.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="secondaire" size="petit" aria-pressed={audience === 'accepted'}
+                onClick={() => setTrafficPreference('accepted')}>Autoriser la mesure d’audience</Button>
+              <Button variant="secondaire" size="petit" aria-pressed={audience === 'declined'}
+                onClick={() => setTrafficPreference('declined')}>Refuser la mesure d’audience</Button>
+            </div>
+            <p className="mt-2 text-sm text-mist" role="status">
+              {audience === 'accepted' ? 'Mesure autorisée.' : audience === 'declined' ? 'Mesure refusée.' : 'Mesure désactivée.'}
+            </p>
+          </section>
+          <section aria-labelledby="pc-services">
+            <h2 id="pc-services" className="text-2xl text-forest">Services externes</h2>
+            <ul className="mt-3 list-disc space-y-2 pl-5">
+              <li><strong>Google</strong> transmet l’identité et l’adresse vérifiée lors d’une connexion Google. La photo de profil peut être chargée depuis Google. Une liaison avec un compte existant se fait à votre demande.</li>
+              <li><strong>Courriel</strong> utilise le relais configuré par l’association pour les invitations, les liens de sécurité et les réponses au contact.</li>
+              <li><strong>OpenStreetMap</strong> fournit le fond des cartes. Le navigateur contacte son serveur de tuiles lorsqu’une carte s’affiche.</li>
+              <li><strong>IGN</strong> reçoit les adresses recherchées en administration et les coordonnées des points à enrichir dans un parcours GPX.</li>
+              <li><strong>YouTube</strong> fournit le lecteur intégré aux articles qui proposent une vidéo. Le lecteur charge des ressources auprès de YouTube.</li>
+            </ul>
           </section>
         </div>
       </div>
@@ -139,7 +165,7 @@ export function Accessibilite() {
   return (
     <div>
       <PageHead
-        titre="Accessibilité : conformité RGAA"
+        titre="Accessibilité"
         sousTitre="L'accessibilité est intégrée dès la conception, sur le site public comme dans l'espace d'administration."
       />
       <div className="mx-auto max-w-3xl px-4 py-10">
@@ -147,11 +173,8 @@ export function Accessibilite() {
           <section aria-labelledby="acc-etat">
             <h2 id="acc-etat" className="text-2xl text-forest">État de conformité</h2>
             <p className="mt-3">
-              Cette maquette vise la conformité au <strong>Référentiel général d'amélioration de
-              l'accessibilité (RGAA 4.1)</strong> et aux critères <strong>WCAG 2.1 niveau AA</strong>{' '}
-              pertinents. En tant que maquette de conception, elle n'a pas encore fait l'objet d'un
-              audit complet : la déclaration de conformité officielle sera établie après l'audit du
-              site en production.
+              Le niveau de conformité sera établi après un audit. Les réglages disponibles
+              permettent d’adapter l’affichage à vos besoins.
             </p>
           </section>
 
@@ -161,18 +184,15 @@ export function Accessibilite() {
               <li className="flex items-start gap-3 rounded-xl bg-sand p-4">
                 <Palette aria-hidden="true" className="mt-1 h-6 w-6 shrink-0 text-forest" />
                 <span>
-                  <strong>Contrastes</strong> : la palette (verts profonds, ocre, fonds apaisés) a été choisie
-                  pour garantir des contrastes suffisants entre textes et fonds ; aucune
-                  information n'est véhiculée par la couleur seule (les statuts portent toujours
-                  un libellé texte).
+                  <strong>Contrastes</strong> — Le panneau d’accessibilité permet de renforcer le contraste
+                  et de mieux distinguer certains éléments.
                 </span>
               </li>
               <li className="flex items-start gap-3 rounded-xl bg-sand p-4">
                 <Keyboard aria-hidden="true" className="mt-1 h-6 w-6 shrink-0 text-forest" />
                 <span>
-                  <strong>Navigation clavier</strong> : tous les éléments interactifs sont
-                  atteignables et utilisables au clavier, avec un focus visible renforcé (contour
-                  ocre 3 px). Un lien d'évitement permet d'aller directement au contenu principal.
+                  <strong>Navigation clavier</strong> — Un lien d’évitement permet d’aller directement
+                  au contenu principal. L’option de repères renforcés accentue le focus.
                 </span>
               </li>
               <li className="flex items-start gap-3 rounded-xl bg-sand p-4">
@@ -196,17 +216,16 @@ export function Accessibilite() {
               <li className="flex items-start gap-3 rounded-xl bg-sand p-4">
                 <Search aria-hidden="true" className="mt-1 h-6 w-6 shrink-0 text-forest" />
                 <span>
-                  <strong>Zoom et recomposition</strong> : zoom à 200 % sans perte de
-                  fonctionnalité, contenu recomposé sur petits écrans (le site reste utilisable en
-                  320 px de large), tables de données alternatives aux graphiques.
+                  <strong>Affichage</strong> — La taille du texte est réglable. Les graphiques de
+                  statistiques disposent de tableaux de valeurs.
                 </span>
               </li>
               <li className="flex items-start gap-3 rounded-xl bg-sand p-4">
                 <Compass aria-hidden="true" className="mt-1 h-6 w-6 shrink-0 text-forest" />
                 <span>
-                  <strong>Mouvements</strong> : animations légères et non indispensables, respect
-                  de <code>prefers-reduced-motion</code> (défilement automatique du carrousel
-                  désactivé, transitions neutralisées).
+                  <strong>Mouvements</strong> — L’option « Réduire les animations » du panneau
+                  d’accessibilité arrête le défilement de la bannière et des articles à la une.
+                  Le réglage tient aussi compte de la préférence du système.
                 </span>
               </li>
             </ul>
@@ -215,10 +234,8 @@ export function Accessibilite() {
           <section aria-labelledby="acc-typo">
             <h2 id="acc-typo" className="text-2xl text-forest">Lisibilité et ergonomie</h2>
             <p className="mt-3">
-              Texte courant de 18 px avec interligne confortable, police Atkinson Hyperlegible
-              pensée pour la lisibilité, boutons de 48 px minimum, espacement généreux entre les
-              éléments interactifs, libellés clairs accompagnés d'icônes, navigation simple et
-              prévisible. Le site s'adresse à toutes les générations sans infantiliser personne.
+              Le panneau propose une lecture facilitée, des réglages d’espacement et l’option
+              de souligner les liens.
             </p>
           </section>
 
@@ -230,8 +247,7 @@ export function Accessibilite() {
               <Link to="/contact" className="font-bold underline underline-offset-4">
                 formulaire de contact
               </Link>{' '}
-              en décrivant la page concernée : le bureau s'engage à vous répondre et à corriger le
-              problème.
+              en décrivant la page et l’action concernées.
             </p>
           </section>
         </div>

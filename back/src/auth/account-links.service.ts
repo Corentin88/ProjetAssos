@@ -8,6 +8,7 @@ import type { AccountTokenPurpose } from '../../generated/prisma/client.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 
 type MailPurpose = AccountTokenPurpose | 'FIRST_PASSWORD';
+export type ContactDelivery = 'SENT' | 'FAILED' | 'UNCERTAIN';
 
 const subjects: Record<MailPurpose, string> = {
   PASSWORD_RESET: 'Réinitialiser votre mot de passe',
@@ -135,6 +136,36 @@ export class AccountLinksService {
     } catch {
       this.logger.warn('L’envoi par SMTP a échoué.');
       throw new ServiceUnavailableException();
+    }
+  }
+
+  contactMessageId(operationId: string) {
+    return `<contact.${operationId}@${new URL(this.config.frontOrigin).hostname}>`;
+  }
+
+  async sendContactReply(email: string, subject: string, text: string, messageId: string): Promise<ContactDelivery> {
+    this.assertConfigured();
+    try {
+      const info = await this.transport!.sendMail({
+        from: this.config.mailFrom,
+        to: { address: email, name: '' },
+        subject,
+        text,
+        messageId,
+      });
+      return info.accepted.length === 1 ? 'SENT' : info.rejected.length ? 'FAILED' : 'UNCERTAIN';
+    } catch (error) {
+      this.logger.warn('Le relais SMTP n’a pas confirmé une réponse de contact.');
+      const { code, command, responseCode, timeoutType, originalCode } = (error ?? {}) as {
+        code?: string; command?: string; responseCode?: number; timeoutType?: string; originalCode?: string;
+      };
+      // Une rupture ou un délai sans réponse finale peut survenir après l’acceptation du DATA.
+      const rejected = typeof responseCode === 'number' && responseCode >= 400 && responseCode < 600
+        && /^(?:AUTH\b.*|EHLO|HELO|STARTTLS|MAIL FROM|RCPT TO|DATA)$/.test(command ?? '');
+      const beforeData = code === 'EDNS' || code === 'EAUTH' || code === 'EENVELOPE'
+        || (command === 'CONN' && originalCode === 'ECONNREFUSED')
+        || timeoutType === 'CONNECT_TIMEOUT' || timeoutType === 'GREETING_TIMEOUT' || timeoutType === 'UPGRADE_TIMEOUT';
+      return rejected || beforeData ? 'FAILED' : 'UNCERTAIN';
     }
   }
 }

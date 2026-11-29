@@ -64,7 +64,7 @@ const adminUsed = {
 } satisfies Prisma.MediaWhereInput;
 const pdfLibrary = { type: 'PDF', path: { startsWith: 'content/' } } satisfies Prisma.MediaWhereInput;
 const libraryByType = { IMAGE: { ...library, previewOfId: null }, GPX: gpxLibrary, PDF: pdfLibrary };
-const libraryTypes = Object.values(libraryByType);
+export const libraryTypes = Object.values(libraryByType);
 const articleUsage = {
   articleCovers: { select: { articleId: true, title: true } },
   articleBlocks: { select: { version: { select: { articleId: true, title: true } } } },

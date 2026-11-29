@@ -17,9 +17,11 @@ import { useResource } from '../../lib/community'
 import { defaultBanner } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
+import { usePublicPageView } from '../../lib/traffic'
 
 /** Accueil (§26) : présentation, articles à la une, recherche et six dernières actualités. */
 export function Accueil() {
+  usePublicPageView('HOME')
   useDb()
   useScrollMemory('accueil')
   const navigate = useNavigate()
@@ -155,32 +157,18 @@ export function Accueil() {
       {/* Présentation courte de l'association */}
       <section
         aria-labelledby="titre-presentation"
-        className="grid items-start gap-5 rounded-2xl border border-line bg-leaf-pale px-5 py-6 sm:px-7 md:grid-cols-2 md:items-center"
+        className="rounded-2xl border border-line bg-leaf-pale px-5 py-6 sm:px-7"
       >
         <div>
           <h2 id="titre-presentation" className="text-2xl text-forest">L’association</h2>
           <p className="mt-2 max-w-xl text-base text-bark sm:text-lg">
-            Depuis 1962, le Foyer Rural organise des ateliers, anime une bibliothèque bénévole
-            et mène des actions solidaires avec les écoles et la commune.
+            Découvrez la présentation, les activités et les coordonnées de l’association.
           </p>
           <Link to="/association" className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>
             Découvrir l’association
             <ArrowRight aria-hidden="true" className="h-5 w-5" />
           </Link>
         </div>
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-forest/20 pt-4 text-base md:border-l md:border-t-0 md:pl-6 md:pt-0">
-          {[
-            { chiffre: '150', texte: 'adhérents cotisants' },
-            { chiffre: '20+', texte: 'ateliers chaque semaine' },
-            { chiffre: '4', texte: 'événements par an' },
-            { chiffre: '6 000', texte: 'livres en bibliothèque' },
-          ].map(({ chiffre, texte }) => (
-            <li key={texte}>
-              <span className="block text-xl font-bold text-forest">{chiffre}</span>
-              {texte}
-            </li>
-          ))}
-        </ul>
       </section>
     </div>
   )

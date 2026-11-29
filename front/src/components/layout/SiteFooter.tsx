@@ -87,8 +87,8 @@ export function SiteFooter() {
           </h2>
           <ul className="mt-2 text-base">
             <li><NavLink className={lienActif} to="/mentions-legales">Mentions légales</NavLink></li>
-            <li><NavLink className={lienActif} to="/confidentialite">Politique de confidentialité</NavLink></li>
-            <li><NavLink className={lienActif} to="/accessibilite">Accessibilité : conformité RGAA</NavLink></li>
+            <li><NavLink className={lienActif} to="/confidentialite">Confidentialité et mesure d’audience</NavLink></li>
+            <li><NavLink className={lienActif} to="/accessibilite">Accessibilité</NavLink></li>
           </ul>
           {c && (c.facebook || c.instagram || c.youtube) && <>
           <h3 className="mt-4 text-base font-bold">Suivez-nous</h3>

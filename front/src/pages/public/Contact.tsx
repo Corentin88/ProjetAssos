@@ -10,6 +10,7 @@ import { Button, Checkbox, Field, Input, Select, Textarea, buttonClasses, focusC
 import { Alert, EmptyState } from '../../components/ui/feedback'
 import { useForm, validateEmail } from '../../hooks/common'
 import { PageHead } from '../../components/layout/PublicLayout'
+import { usePublicPageView } from '../../lib/traffic'
 
 const SUJETS = [
   'Inscription et adhésion',
@@ -25,6 +26,7 @@ const CLASSE_LIEN = 'rounded text-forest underline underline-offset-4 [overflow-
 
 /** Formulaire de contact (§35) : prénom, nom, e-mail, sujet, message et honeypot. */
 export function Contact() {
+  usePublicPageView('CONTACT')
   const { data: association, error: erreurAssociation } = useResource<AssociationData>('/association')
   const { values, errors, set, setFieldErrors, reset } = useForm(CONTACT_VIDE)
   const [envoye, setEnvoye] = useState(false)
@@ -200,6 +202,7 @@ export function Contact() {
 
 // Page « L'association » rendue depuis le contenu administrable (§32, §33).
 export function AssociationPage() {
+  usePublicPageView('ASSOCIATION')
   const { data: association, error: erreurAssociation } = useResource<AssociationData>('/association')
 
   return (

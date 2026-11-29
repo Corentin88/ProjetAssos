@@ -82,6 +82,15 @@ dc up -d --wait back front
 
 Contrôler la santé de l’API, un article avec image et un téléchargement GPX réservé à un compte actif avant de basculer le trafic. Si une étape échoue, garder la destination hors service jusqu’à la reprise complète.
 
+## Mesure d’audience
+
+Le suivi démarre après un accord explicite dans « Confidentialité et mesure d’audience ». Le choix est conservé 180 jours dans le navigateur et peut être retiré à tout moment. Faire valider les mentions et cette politique par l’association avant l’ouverture publique.
+
+- Une page vue correspond à l’affichage visible de l’accueil, des actualités, d’un article publié, de l’association ou du contact. Une actualisation du navigateur peut compter une nouvelle vue, à la différence d’un changement de filtre, de pagination ou d’ancre sur la même page. Le compte, les pages légales, les erreurs et les aperçus d’administration restent en dehors du suivi.
+- Une visite commence à la première page comptabilisée dans un onglet ou après 30 minutes sans nouvelle vue. Le navigateur conserve seulement l’heure de la dernière vue dans l’onglet. Les visites représentent des débuts de parcours mesurés auprès des personnes ayant accepté, avec les limites liées aux onglets distincts, aux requêtes perdues et aux robots non identifiés.
+- PostgreSQL conserve les agrégats par jour civil de Paris, type de page et identifiant d’article publié. Une clé primaire composite permet l’incrément atomique et les lectures par date. Les compteurs sortent de la fenêtre affichable après 90 jours calendaires et une tâche horaire les purge. La migration démarre avec des compteurs vides.
+- Le suivi ne transmet ni URL brute, ni recherche, ni cookie de connexion, ni identifiant de visiteur. L’API identifie les robots déclarés et limite la cadence par instance et par adresse réseau en mémoire. Une erreur de comptage laisse la navigation continuer.
+
 ## Références
 
 - [HTTPS automatique de Caddy](https://caddyserver.com/docs/automatic-https)

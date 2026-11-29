@@ -5,6 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { trafficDay, trafficPeriodStart, trafficRetentionDays } from '../admin/traffic.js';
 
 @Injectable()
 export class AuthRetentionService implements OnModuleInit, OnModuleDestroy {
@@ -17,13 +18,9 @@ export class AuthRetentionService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.timer = setInterval(() => {
       if (this.pending) return;
-      this.pending = this.purge()
-        .catch(() =>
-          this.logger.warn('La purge des données d’authentification a échoué.'),
-        )
-        .finally(() => {
-          this.pending = undefined;
-        });
+      this.pending = this.purge().finally(() => {
+        this.pending = undefined;
+      });
     }, 3_600_000);
     this.timer.unref();
   }
@@ -35,6 +32,19 @@ export class AuthRetentionService implements OnModuleInit, OnModuleDestroy {
 
   private async purge() {
     const now = new Date();
+    const operations = await Promise.allSettled([
+      this.purgeAccountsAndCommunity(now),
+      this.prisma.trafficDaily.deleteMany({
+        where: { day: { lt: trafficPeriodStart(trafficDay(now), trafficRetentionDays) } },
+      }),
+    ]);
+    if (operations[0].status === 'rejected')
+      this.logger.warn('La purge des données d’authentification et de communauté a échoué.');
+    if (operations[1].status === 'rejected')
+      this.logger.warn('La purge des compteurs de fréquentation a échoué.');
+  }
+
+  private async purgeAccountsAndCommunity(now: Date) {
     await this.prisma.$transaction(async tx => {
       await tx.accountToken.deleteMany({
         where: { expiresAt: { lte: now } },

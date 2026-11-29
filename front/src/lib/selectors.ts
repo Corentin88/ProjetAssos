@@ -3,6 +3,8 @@ import { mediasSeed } from '../data/medias'
 import { articlesSeed } from '../data/articles'
 import { db, publicContent, recalledMedia } from './db'
 
+const ordreAuteurs = new Intl.Collator('fr', { sensitivity: 'accent' })
+
 // ------------------------------------------------------------
 // Sélecteurs de lecture (helpers réutilisables)
 // ------------------------------------------------------------
@@ -168,11 +170,8 @@ export function searchArticles(query: ArticleQuery): Article[] {
   return list.sort((a, b) => {
     const identifiants = a.id.localeCompare(b.id)
     if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr') || identifiants
-    if (tri === 'auteur') {
-      const na = (a.auteurNom ?? getUser(a.auteurId)?.nom ?? '').toLowerCase()
-      const nb = (b.auteurNom ?? getUser(b.auteurId)?.nom ?? '').toLowerCase()
-      return dir * na.localeCompare(nb, 'fr') || identifiants
-    }
+    if (tri === 'auteur')
+      return dir * ordreAuteurs.compare(articleAuthorLabel(a), articleAuthorLabel(b)) || identifiants
     return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt) || identifiants
   })
 }

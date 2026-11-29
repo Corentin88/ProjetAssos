@@ -170,10 +170,13 @@ export class SessionService {
   async revoke(
     tx: Prisma.TransactionClient,
     userId: string,
-    sessionId?: string,
+    scope?: string | { except: string },
   ) {
     const now = new Date();
-    const sessions = { userId, ...(sessionId ? { id: sessionId } : {}) };
+    const sessions = {
+      userId,
+      id: typeof scope === 'string' ? scope : scope && { not: scope.except },
+    };
     await tx.session.updateMany({
       where: { ...sessions, revokedAt: null },
       data: { revokedAt: now },
@@ -203,11 +206,11 @@ export class SessionService {
       );
   }
 
-  async revokeFromPrincipal(principal: Principal, sessionId?: string) {
+  async revokeFromPrincipal(principal: Principal, scope?: string | { except: string }) {
     await this.prisma.$transaction(async (tx) => {
       await lockUser(tx, principal.userId);
       await this.assertLive(tx, principal.userId, principal.sessionId);
-      await this.revoke(tx, principal.userId, sessionId);
+      await this.revoke(tx, principal.userId, scope);
     });
   }
 }

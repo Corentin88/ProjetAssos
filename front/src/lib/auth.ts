@@ -202,7 +202,7 @@ export function register(firstName: string, lastName: string, email: string, pas
   return locked(async () => accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password })))
 }
 
-export async function logout() {
+export async function logout(allSessions = false) {
   const expectedId = snapshot.user?.id
   const token = await activeToken().catch(error => {
     if (snapshot.status === 'ready' && snapshot.user === null) return null
@@ -211,7 +211,7 @@ export async function logout() {
   if (!token) return
   await locked(async () => {
     try {
-      await request('/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
+      await request(allSessions ? '/auth/logout-all' : '/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
     }

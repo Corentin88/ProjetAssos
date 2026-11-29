@@ -106,7 +106,6 @@ function present(article: StoredArticle, admin: boolean) {
     statut: states[article.status],
     auteurId: admin || authorNameFormat !== 'ADMIN' ? article.userId ?? '' : '',
     auteurLabel,
-    auteurNom: authorNameFormat === 'FULL' ? profile?.lastName ?? '' : auteurLabel,
     ...(admin ? {
       authorNameFormat,
       authorNameOptions: {

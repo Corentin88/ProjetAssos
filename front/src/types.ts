@@ -114,7 +114,6 @@ export interface Article {
   statut: ArticleStatus
   auteurId: string
   auteurLabel?: string
-  auteurNom?: string
   authorNameFormat?: PublicNameFormat
   authorNameOptions?: Record<PublicNameFormat, string>
   createdAt: string
@@ -303,6 +302,15 @@ export interface ContactMessage {
   at: string
   lu: boolean
   repliedAt: string | null
+  replies?: ContactReply[]
+}
+
+export interface ContactReply {
+  id: string
+  smtpMessageId: string
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN'
+  createdAt: string
+  updatedAt: string
 }
 
 export type NotificationType = 'interaction' | 'compte' | 'moderation'

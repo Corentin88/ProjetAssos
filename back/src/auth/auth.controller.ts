@@ -110,6 +110,13 @@ export class AuthController {
     return this.sessions.list(principal);
   }
 
+  @Delete('sessions/others')
+  @HttpCode(204)
+  @UseGuards(AccessGuard)
+  async revokeOthers(@CurrentUser() principal: Principal) {
+    await this.sessions.revokeFromPrincipal(principal, { except: principal.sessionId });
+  }
+
   @Delete('sessions/:id')
   @HttpCode(204)
   @UseGuards(AccessGuard)
