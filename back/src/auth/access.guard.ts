@@ -5,13 +5,14 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  type OnModuleDestroy,
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import type { UserRole } from '../../generated/prisma/client.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
-import { createRequestLimit } from './request-limit.js';
+import { RequestLimit } from './request-limit.js';
 import { SessionService } from './session.service.js';
 import type { Principal } from './session.service.js';
 
@@ -78,12 +79,16 @@ export class BrowserOriginGuard implements CanActivate {
 }
 
 @Injectable()
-export class AuthRateGuard implements CanActivate {
-  private readonly retryAfter = createRequestLimit(30);
+export class AuthRateGuard implements CanActivate, OnModuleDestroy {
+  private readonly limit = new RequestLimit(30);
+
+  onModuleDestroy() {
+    this.limit.clear();
+  }
 
   canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<Request>();
-    const retry = this.retryAfter(
+    const retry = this.limit.retryAfter(
       request.ip ?? request.socket.remoteAddress ?? 'unknown',
     );
     if (retry) {

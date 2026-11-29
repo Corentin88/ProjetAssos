@@ -1,21 +1,63 @@
-export function createRequestLimit(limit: number, maxAddresses = 2000) {
-  const windowMs = 60_000;
-  const windows = new Map<string, { until: number; count: number }>();
-  let nextSweepAt = 0;
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
-  return (address: string, now = Date.now()) => {
-    let window = windows.get(address);
-    if (!window || window.until <= now) {
-      if (windows.size >= maxAddresses && now >= nextSweepAt) {
-        for (const [ip, entry] of windows) {
-          if (entry.until <= now) windows.delete(ip);
-        }
-        nextSweepAt = now + 1000;
-      }
-      if (windows.size >= maxAddresses && !windows.has(address)) return windowMs / 1000;
+const windowMs = 60_000;
+
+export class RequestLimit {
+  private readonly windows = new Map<string, { until: number; count: number }>();
+  private timer?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    private readonly limit: number,
+    private readonly maxAddresses = 2000,
+  ) {}
+
+  retryAfter(address: string) {
+    const now = performance.now();
+    this.purgeExpired(now);
+    let window = this.windows.get(address);
+    if (!window) {
+      if (this.windows.size >= this.maxAddresses) return windowMs / 1000;
       window = { until: now + windowMs, count: 0 };
-      windows.set(address, window);
+      this.windows.set(address, window);
+      if (!this.timer) this.schedulePurge(now);
     }
-    return ++window.count > limit ? Math.ceil((window.until - now) / 1000) : 0;
-  };
+    return ++window.count > this.limit ? Math.ceil((window.until - now) / 1000) : 0;
+  }
+
+  clear() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.windows.clear();
+  }
+
+  private purgeExpired(now: number) {
+    // Les fenêtres fixes sont insérées dans l'ordre d'expiration.
+    for (const [address, window] of this.windows) {
+      if (window.until > now) break;
+      this.windows.delete(address);
+    }
+  }
+
+  private schedulePurge(now: number) {
+    const first = this.windows.values().next().value;
+    if (!first) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      const current = performance.now();
+      this.purgeExpired(current);
+      this.schedulePurge(current);
+    }, Math.ceil(first.until - now));
+    this.timer.unref();
+  }
+}
+
+@Injectable()
+export class HttpRequestLimit extends RequestLimit implements OnModuleDestroy {
+  constructor() {
+    super(180, 10_000);
+  }
+
+  onModuleDestroy() {
+    this.clear();
+  }
 }

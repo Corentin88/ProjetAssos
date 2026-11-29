@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { fileURLToPath } from 'node:url';
 import type { Application, NextFunction, Request, Response } from 'express';
-import { createRequestLimit } from './auth/request-limit.js';
+import { HttpRequestLimit } from './auth/request-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from './config/runtime.module.js';
 import { ContentInputError } from './content/content-input.error.js';
@@ -127,7 +127,7 @@ export function configureHttp(app: INestApplication) {
   const express: Application = app.getHttpAdapter().getInstance();
   express.disable('x-powered-by');
   if (config.trustProxyIp) express.set('trust proxy', config.trustProxyIp);
-  const retryAfter = createRequestLimit(180, 10_000);
+  const requestLimit = app.get(HttpRequestLimit);
   app.setGlobalPrefix('api/v1', {
     exclude: [{ path: '/', method: RequestMethod.GET }],
   });
@@ -151,7 +151,7 @@ export function configureHttp(app: INestApplication) {
           ? { 'Strict-Transport-Security': 'max-age=31536000' }
           : {}),
       });
-      const retry = retryAfter(
+      const retry = requestLimit.retryAfter(
         request.ip ?? request.socket.remoteAddress ?? 'unknown',
       );
       if (retry) {

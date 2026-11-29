@@ -41,6 +41,7 @@ const operationalAdmin = {
   status: 'ACTIVE',
   passwordSetupPending: false,
 } satisfies Prisma.UserWhereInput;
+const passwordLinkCooldownMs = 60_000;
 const accountFields = {
   id: true,
   email: true,
@@ -245,6 +246,7 @@ export class AccountsService {
         !user.passwordHash
       )
         return;
+      if (await this.hasRecentPasswordLink(tx, user.id)) return;
       return this.issue(tx, user.id, 'PASSWORD_RESET');
     });
     if (token) await this.mail.send(email, 'PASSWORD_RESET', token);
@@ -259,22 +261,26 @@ export class AccountsService {
       });
       if (!canSetFirstPassword(user)) throw new ConflictException();
 
-      // Le verrou utilisateur borne les envois par compte, indépendamment de l’adresse IP.
-      const recentLink = await tx.accountToken.findFirst({
-        where: {
-          userId: user.id,
-          purpose: 'PASSWORD_RESET',
-          createdAt: { gt: new Date(Date.now() - 60_000) },
-        },
-        select: { id: true },
-      });
-      if (recentLink) throw new HttpException('', HttpStatus.TOO_MANY_REQUESTS);
+      if (await this.hasRecentPasswordLink(tx, user.id))
+        throw new HttpException('', HttpStatus.TOO_MANY_REQUESTS);
       return {
         email: user.email,
         token: await this.issue(tx, user.id, 'PASSWORD_RESET'),
       };
     });
     await this.mail.send(email, 'FIRST_PASSWORD', token);
+  }
+
+  private async hasRecentPasswordLink(tx: Prisma.TransactionClient, userId: string) {
+    // Sous le verrou utilisateur, le jeton réserve le délai dès sa création, même si le relais SMTP échoue.
+    return !!(await tx.accountToken.findFirst({
+      where: {
+        userId,
+        purpose: 'PASSWORD_RESET',
+        createdAt: { gt: new Date(Date.now() - passwordLinkCooldownMs) },
+      },
+      select: { id: true },
+    }));
   }
 
   async requestEmailChange(
@@ -569,6 +575,7 @@ export class AccountsService {
         purpose,
         tokenHash: tokenHash(token),
         newEmail,
+        createdAt: now,
         expiresAt: new Date(now.getTime() + accountLinkMinutes[purpose] * 60_000),
       },
     });

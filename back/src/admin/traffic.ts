@@ -1,13 +1,13 @@
 import {
   BadRequestException, Body, CanActivate, Controller, ExecutionContext, Get,
-  HttpCode, HttpException, Injectable, Post, Query, Req, UseGuards,
+  HttpCode, HttpException, Injectable, type OnModuleDestroy, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { Equals, IsBoolean, IsEnum, IsIn, IsUUID, ValidateIf } from 'class-validator';
 import type { Request, Response } from 'express';
 import { TrafficPage } from '../../generated/prisma/client.js';
 import { AccessGuard, BrowserOriginGuard, RoleGuard, Roles } from '../auth/access.guard.js';
-import { createRequestLimit } from '../auth/request-limit.js';
+import { RequestLimit } from '../auth/request-limit.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 
@@ -49,15 +49,21 @@ class TrafficQuery {
 }
 
 @Injectable()
-class TrafficRateGuard implements CanActivate {
+class TrafficRateGuard implements CanActivate, OnModuleDestroy {
   // Quotas volatils de protection, indépendants des données de fréquentation.
-  private readonly byAddress = createRequestLimit(30, 10_000);
-  private readonly total = createRequestLimit(600, 1);
+  private readonly byAddress = new RequestLimit(30, 10_000);
+  private readonly total = new RequestLimit(600, 1);
+
+  onModuleDestroy() {
+    this.byAddress.clear();
+    this.total.clear();
+  }
 
   canActivate(context: ExecutionContext) {
     const http = context.switchToHttp();
     const request = http.getRequest<Request>();
-    const retry = this.byAddress(request.ip ?? request.socket.remoteAddress ?? 'unknown') || this.total('traffic');
+    const retry = this.byAddress.retryAfter(request.ip ?? request.socket.remoteAddress ?? 'unknown') ||
+      this.total.retryAfter('traffic');
     if (retry) {
       http.getResponse<Response>().setHeader('Retry-After', retry);
       throw new HttpException('', 429);

@@ -19,6 +19,7 @@ import {
 } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
+import { HttpRequestLimit } from '../src/auth/request-limit.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { AccountsService } from '../src/users/accounts.service.js';
 
@@ -269,6 +270,7 @@ describe('Premier mot de passe sur un compte Google (e2e)', () => {
       controllers: [AuthController],
       providers: [
         AccountsService,
+        HttpRequestLimit,
         AuthService,
         GoogleService,
         {

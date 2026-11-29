@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
+import { HttpRequestLimit } from '../src/auth/request-limit.js';
 
 const privateData = 'donnee-confidentielle-de-test';
 
@@ -43,6 +44,7 @@ describe('Journal des erreurs serveur (e2e)', () => {
     const module = await Test.createTestingModule({
       controllers: [LoggingFixtureController],
       providers: [
+        HttpRequestLimit,
         {
           provide: RuntimeConfig,
           useValue: { frontOrigin: 'http://localhost:5173' },
