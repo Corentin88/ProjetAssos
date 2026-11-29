@@ -1,4 +1,4 @@
-import { open, readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { NotFoundException } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,8 +10,9 @@ import { TrailsService } from './trails.js';
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   open: vi.fn(),
-  readFile: vi.fn(),
 }));
+// Le flux de l'original n'est créé que si le fichier déposé est servi tel quel.
+const streamOriginal = vi.fn();
 
 const id = '00000000-0000-4000-a000-000000000000';
 function original(withAltitudes = false) {
@@ -22,10 +23,12 @@ function original(withAltitudes = false) {
 }
 
 function fixture(bytes: Buffer<ArrayBuffer>, elevations: Prisma.JsonValue, allowed = true) {
-  vi.mocked(readFile).mockResolvedValue(bytes);
+  streamOriginal.mockImplementation(() => Readable.from([bytes]));
   vi.mocked(open).mockResolvedValue({
     stat: async () => ({ size: bytes.length, isFile: () => true }),
-    createReadStream: () => Readable.from([bytes]),
+    readFile: async () => bytes,
+    close: async () => {},
+    createReadStream: streamOriginal,
   } as unknown as Awaited<ReturnType<typeof open>>);
   const findFirst = vi.fn().mockResolvedValue(allowed
     ? { type: 'PARAGRAPH', data: { kind: 'randonnee', trail: { gpxMediaId: id } } }
@@ -67,7 +70,7 @@ describe('Téléchargement automatique du GPX publié', () => {
     expect(enriched.toString()).toContain('<ele>348.83</ele>');
     expect(enriched.toString()).toContain('<ele>432.93</ele>');
     expect(bytes).toEqual(original());
-    expect(open).not.toHaveBeenCalled();
+    expect(streamOriginal).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -89,7 +92,22 @@ describe('Téléchargement automatique du GPX publié', () => {
         AND: expect.arrayContaining([{ data: { path: ['trail', 'visibility', 'download'], equals: true } }]),
       }),
     }));
-    expect(readFile).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('Carte publique du GPX', () => {
+  it('partage l’analyse du fichier entre affichages, mais revérifie la publication à chaque requête', async () => {
+    const { service, findFirst } = fixture(original(true), null);
+    findFirst.mockResolvedValue({ type: 'PARAGRAPH', data: { kind: 'randonnee', trail: {
+      gpxMediaId: id, visibility: { map: true, download: true, dates: true, altitude: true },
+    } } });
+    const [first, second] = await Promise.all([service.map(id, id), service.map(id, id)]);
+    expect(second).toEqual(first);
+    await service.map(id, id);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(findFirst).toHaveBeenCalledTimes(3);
+    findFirst.mockResolvedValue(null);
+    await expect(service.map(id, id)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

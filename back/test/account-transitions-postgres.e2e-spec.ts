@@ -244,6 +244,26 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
     await login(email).expect(401);
   });
 
+  it('trace la suppression d’une entrée du journal sans recopier sa description et la réserve aux admins', async () => {
+    const member = fromResponse(await register(mailbox(), '192.0.2.57').expect(201));
+    const memberId = (await get(profile, member).expect(200)).body.id;
+    await changeStatus(admin, memberId, 'SUSPENDED').expect(204);
+    const entry = await prisma.activityLog.findFirstOrThrow({
+      where: { targetId: memberId, action: 'SUSPEND' }, orderBy: { createdAt: 'desc' },
+    });
+    const removeEntry = (by: Session) => api().delete(`/api/v1/admin/journal/${entry.id}`).auth(by.access, bearer).send({ confirmed: true });
+    const other = fromResponse(await register(mailbox(), '192.0.2.58').expect(201));
+    await removeEntry(other).expect(403);
+    await removeEntry(admin).expect(204);
+    expect(await prisma.activityLog.findUnique({ where: { id: entry.id } })).toBeNull();
+    const trace = await prisma.activityLog.findFirstOrThrow({ where: { target: 'ACTIVITY_LOG', targetId: entry.id } });
+    expect(trace).toMatchObject({ action: 'DELETE', userId: adminId });
+    expect(trace.description).toBe(
+      `Entrée du journal supprimée manuellement (SUSPEND · ACCOUNT · ${entry.createdAt.toISOString()}).`,
+    );
+    await removeEntry(admin).expect(404);
+  });
+
   it('préserve le parcours e-mail et révoque les sessions lors du changement de mot de passe', async () => {
     const oldEmail = mailbox();
     const otherEmail = mailbox();

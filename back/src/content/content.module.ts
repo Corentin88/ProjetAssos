@@ -55,6 +55,7 @@ import type { PdfUpload } from './pdf-document.js';
 import { gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
 import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
+import { InvalidatePublicContent, PublicContentCache } from './public-content-cache.js';
 
 function snapshot(
   prisma: PrismaService,
@@ -140,11 +141,12 @@ class PublicContentController {
     private readonly articles: ArticlesService,
     private readonly media: MediaService,
     private readonly trails: TrailsService,
+    private readonly cache: PublicContentCache,
   ) {}
 
   @Get('content')
   content() {
-    return snapshot(this.prisma, this.articles, this.media, false);
+    return this.cache.get(() => snapshot(this.prisma, this.articles, this.media, false));
   }
 
   @Get('media/:id')
@@ -218,6 +220,7 @@ const gpxUploadOptions = {
 
 @Controller('admin/content')
 @UseGuards(AccessGuard, BrowserOriginGuard, RoleGuard)
+@UseInterceptors(InvalidatePublicContent)
 @Roles('ADMIN')
 class AdminContentController {
   constructor(

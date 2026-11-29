@@ -4,7 +4,9 @@ x-back-build: &back-build
   context: ./back
   dockerfile: Dockerfile.production
 
+# NestJS utilise un compte sans droit de structure ; seules les migrations utilisent le propriétaire.
 x-database-url: &database-url postgresql://projetassos_app:${APP_DB_PASSWORD:?Définissez APP_DB_PASSWORD}@db:5432/projetassos
+x-migrator-url: &migrator-url postgresql://projetassos_migrator:${MIGRATOR_DB_PASSWORD:?Définissez MIGRATOR_DB_PASSWORD}@db:5432/projetassos
 
 x-logging: &logging
   driver: json-file
@@ -21,6 +23,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définissez POSTGRES_PASSWORD}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Définissez APP_DB_PASSWORD}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?Définissez MIGRATOR_DB_PASSWORD}
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -40,7 +43,7 @@ services:
       <<: *back-build
       target: migrate
     environment:
-      DATABASE_URL: *database-url
+      DATABASE_URL: *migrator-url
     depends_on:
       db:
         condition: service_healthy

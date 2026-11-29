@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import pg from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,13 @@ const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
 vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail }) }));
 
 const isolatedUrl = process.env.PROJETASSOS_R02_TEST_DATABASE_URL;
+// Préparation des pannes simulées (triggers) : compte propriétaire du schéma, distinct du compte de l'API.
+// Par défaut, la même connexion que l'API, pour les bases de recette à compte unique.
+const fixtureUrl = process.env.PROJETASSOS_R02_FIXTURE_DATABASE_URL ?? isolatedUrl;
+const faultTriggers = [
+  ['r02_block_contact_update', 'contact_messages'],
+  ['r02_block_status_update', 'contact_replies'],
+] as const;
 const frontOrigin = 'http://localhost:5173';
 const root = '/api/v1/admin/contact';
 const email = 'contact@example.test';
@@ -25,7 +33,37 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   let prisma: PrismaService;
   let token: string;
   let memberToken: string;
+  let fixture: pg.Client;
+  let fixtureCanAlterSchema = false;
   const jwtSecret = randomBytes(32).toString('hex');
+
+  async function dropFaultTriggers() {
+    for (const [name, table] of faultTriggers) {
+      await fixture.query(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
+      await fixture.query(`DROP FUNCTION IF EXISTS ${name}()`);
+    }
+  }
+
+  /** Installe un trigger de panne limité à une ligne, exécute l'action, puis le retire dans tous les cas. */
+  async function withFault(name: (typeof faultTriggers)[number][0], timing: string, rowId: string, message: string,
+    action: () => Promise<unknown>) {
+    if (!fixtureCanAlterSchema)
+      throw new Error('Configuration de recette : PROJETASSOS_R02_FIXTURE_DATABASE_URL doit désigner le propriétaire du schéma.');
+    const table = faultTriggers.find(([trigger]) => trigger === name)![1];
+    // L'identifiant vient de Prisma (UUID) : son format est revérifié avant d'entrer dans le DDL.
+    if (!/^[0-9a-f-]{36}$/i.test(rowId)) throw new Error('Identifiant de recette invalide.');
+    await fixture.query(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.id = '${rowId}'::uuid THEN RAISE EXCEPTION '${message}'; END IF;
+        RETURN NEW;
+      END $$`);
+    try {
+      await fixture.query(`CREATE TRIGGER ${name} ${timing} ON ${table} FOR EACH ROW EXECUTE FUNCTION ${name}()`);
+      await action();
+    } finally {
+      await dropFaultTriggers();
+    }
+  }
 
   async function start() {
     const databaseUrl = new URL(isolatedUrl!);
@@ -43,6 +81,18 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   }
 
   beforeAll(async () => {
+    const fixtureDatabase = new URL(fixtureUrl!);
+    const appDatabase = new URL(isolatedUrl!);
+    if (fixtureDatabase.host !== appDatabase.host || fixtureDatabase.pathname !== appDatabase.pathname)
+      throw new Error('La connexion de préparation doit viser la même base jetable que l’API.');
+    fixture = new pg.Client({ connectionString: fixtureUrl });
+    await fixture.connect();
+    fixtureCanAlterSchema = (await fixture.query<{ owner: boolean }>(
+      `SELECT pg_has_role(current_user, tableowner, 'MEMBER') AS owner FROM pg_tables
+       WHERE schemaname = 'public' AND tablename = 'contact_messages'`,
+    )).rows[0]?.owner === true;
+    // Un trigger laissé par une exécution interrompue fausserait toute la suite.
+    if (fixtureCanAlterSchema) await dropFaultTriggers();
     await start();
     const sessions = app.get(SessionService);
     async function connect(role: 'ADMIN' | 'USER') {
@@ -56,7 +106,13 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
     token = await connect('ADMIN');
     memberToken = await connect('USER');
   });
-  afterAll(async () => { await app?.close(); });
+  afterAll(async () => {
+    await app?.close();
+    if (fixture) {
+      if (fixtureCanAlterSchema) await dropFaultTriggers();
+      await fixture.end();
+    }
+  });
   beforeEach(() => { sendMail.mockReset().mockResolvedValue(accepted); });
 
   function makeContact(subject = 'Contact de recette', repliedAt?: Date) {
@@ -113,22 +169,10 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   it('bloque les renvois après acceptation SMTP et rollback PostgreSQL, puis permet une confirmation manuelle', async () => {
     const contact = await makeContact('R02 finalisation');
     const operationId = randomUUID();
-    await prisma.$executeRaw`
-      CREATE OR REPLACE FUNCTION r02_block_contact_update() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF OLD.subject = 'R02 finalisation' AND NEW.replied_at IS DISTINCT FROM OLD.replied_at THEN
-          RAISE EXCEPTION 'Échec PostgreSQL de recette après acceptation';
-        END IF;
-        RETURN NEW;
-      END $$`;
-    await prisma.$executeRaw`
-      CREATE OR REPLACE TRIGGER r02_block_contact_update BEFORE UPDATE ON contact_messages
-      FOR EACH ROW EXECUTE FUNCTION r02_block_contact_update()`;
-    try {
-      await post(contact.id, operationId).expect(200).expect(response => expect(response.body.status).toBe('UNCERTAIN'));
-    } finally {
-      await prisma.$executeRaw`DROP TRIGGER r02_block_contact_update ON contact_messages`;
-    }
+    // Seule la date de réponse de ce message échoue après l'acceptation SMTP.
+    await withFault('r02_block_contact_update', 'BEFORE UPDATE OF replied_at', contact.id,
+      'Échec PostgreSQL de recette après acceptation',
+      () => post(contact.id, operationId).expect(200).expect(response => expect(response.body.status).toBe('UNCERTAIN')));
     expect(await getStatus(operationId)).toBe('UNCERTAIN');
     expect((await prisma.contactMessage.findUniqueOrThrow({ where: { id: contact.id } })).repliedAt).toBeNull();
     await post(contact.id, operationId).expect(200).expect(response => expect(response.body.status).toBe('UNCERTAIN'));
@@ -174,19 +218,9 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   it('conserve l’intention quand les deux écritures finales échouent et ne renvoie rien au redémarrage', async () => {
     const contact = await makeContact();
     const operationId = randomUUID();
-    await prisma.$executeRaw`
-      CREATE OR REPLACE FUNCTION r02_block_status_update() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        RAISE EXCEPTION 'Écriture du statut indisponible pour la recette';
-      END $$`;
-    await prisma.$executeRaw`
-      CREATE OR REPLACE TRIGGER r02_block_status_update BEFORE UPDATE OF status ON contact_replies
-      FOR EACH ROW EXECUTE FUNCTION r02_block_status_update()`;
-    try {
-      await post(contact.id, operationId).expect(500);
-    } finally {
-      await prisma.$executeRaw`DROP TRIGGER r02_block_status_update ON contact_replies`;
-    }
+    // Les deux écritures finales du statut de cette réponse échouent.
+    await withFault('r02_block_status_update', 'BEFORE UPDATE OF status', operationId,
+      'Écriture du statut indisponible pour la recette', () => post(contact.id, operationId).expect(500));
     expect(await getStatus(operationId)).toBe('PENDING');
     await prisma.contactReply.update({
       where: { id: operationId }, data: { createdAt: new Date(Date.now() - 121_000) },

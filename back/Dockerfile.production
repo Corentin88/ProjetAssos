@@ -14,7 +14,8 @@ ENV NODE_ENV=production
 COPY prisma ./prisma
 COPY prisma7.config.ts ./
 USER node
-CMD ["./node_modules/.bin/prisma", "migrate", "deploy", "--config", "prisma7.config.ts"]
+# Les droits du compte applicatif sont réappliqués après chaque migration (SEC-003).
+CMD ["sh", "-ec", "./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts && ./node_modules/.bin/prisma db execute --config prisma7.config.ts --file prisma/app-privileges.sql"]
 
 FROM dependencies AS build
 COPY . .

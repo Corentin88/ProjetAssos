@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { readStoredFile, StoredFileError } from '../stored-file.js';
 
 const logger = new Logger('AvatarFiles');
 const avatarPathPattern = /^avatars\/([a-f0-9-]{36}\.webp)$/;
@@ -27,7 +28,11 @@ export async function writeAvatarFile(
 export async function readAvatarFile(directory: string, path: string) {
   const match = path.match(avatarPathPattern);
   if (!match) return undefined;
-  return readFile(join(directory, match[1]));
+  // Fichier absent, lien symbolique ou fichier spécial : traité comme un avatar indisponible.
+  return readStoredFile(join(directory, match[1])).catch((error: unknown) => {
+    if (error instanceof StoredFileError) return undefined;
+    throw error;
+  });
 }
 
 export async function removeAvatarRecord(

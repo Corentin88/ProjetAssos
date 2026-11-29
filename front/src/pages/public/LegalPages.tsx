@@ -146,11 +146,11 @@ export function Confidentialite() {
           <section aria-labelledby="pc-services">
             <h2 id="pc-services" className="text-2xl text-forest">Services externes</h2>
             <ul className="mt-3 list-disc space-y-2 pl-5">
-              <li><strong>Google</strong> transmet l’identité et l’adresse vérifiée lors d’une connexion Google. La photo de profil peut être chargée depuis Google. Une liaison avec un compte existant se fait à votre demande.</li>
+              <li><strong>Google</strong> transmet l’identité et l’adresse vérifiée lors d’une connexion Google. Une liaison avec un compte existant se fait à votre demande. Si un membre choisit sa photo Google comme avatar, votre navigateur la charge depuis Google, sans adresse de page d’origine, quand cet avatar s’affiche.</li>
               <li><strong>Courriel</strong> utilise le relais configuré par l’association pour les invitations, les liens de sécurité et les réponses au contact.</li>
-              <li><strong>OpenStreetMap</strong> fournit le fond des cartes. Le navigateur contacte son serveur de tuiles lorsqu’une carte s’affiche.</li>
-              <li><strong>IGN</strong> reçoit les adresses recherchées en administration et les coordonnées des points à enrichir dans un parcours GPX.</li>
-              <li><strong>YouTube</strong> fournit le lecteur intégré aux articles qui proposent une vidéo. Le lecteur charge des ressources auprès de YouTube.</li>
+              <li><strong>OpenStreetMap</strong> fournit le fond des cartes. Le navigateur contacte son serveur de tuiles lorsqu’une carte devient visible à l’écran. Il reçoit alors votre adresse IP et le nom du site, sans l’adresse de la page.</li>
+              <li><strong>IGN</strong> reçoit, depuis le serveur de l’association et non depuis votre navigateur, les adresses recherchées en administration et les coordonnées des points à enrichir dans un parcours GPX.</li>
+              <li><strong>YouTube</strong> fournit le lecteur des vidéos d’articles. Aucun contenu YouTube n’est chargé tant que vous n’avez pas cliqué sur « Lire la vidéo ». Après ce clic, le lecteur (domaine youtube-nocookie.com) se connecte aux serveurs de Google et peut enregistrer des informations sur votre appareil, selon les règles de Google.</li>
             </ul>
           </section>
         </div>

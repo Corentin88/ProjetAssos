@@ -252,14 +252,18 @@ class AdminController {
   ) {
     await this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
-      await tx.activityLog.delete({ where: { id }, select: { id: true } });
+      const removed = await tx.activityLog.delete({
+        where: { id },
+        select: { action: true, target: true, createdAt: true },
+      });
+      // La trace conserve la nature et la date de l'entrée effacée, sans recopier sa description libre.
       await contentLog(
         tx,
         actor.userId,
         'ACTIVITY_LOG',
         id,
         'DELETE',
-        'Entrée du journal supprimée manuellement.',
+        `Entrée du journal supprimée manuellement (${removed.action} · ${removed.target} · ${removed.createdAt.toISOString()}).`,
       );
     });
   }

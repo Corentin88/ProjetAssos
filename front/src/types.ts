@@ -203,6 +203,17 @@ export type GpxPreview = TrailMapPreview & {
   elevationSource: ElevationSource
   enrichment: 'complete' | 'pending' | 'partial' | 'failed'
   enrichedAvailable: boolean
+  /** Informations du fichier d'origine absentes de la carte, signalées avant publication. */
+  fileMetadata?: GpxFileMetadata
+}
+
+export type GpxFileMetadata = {
+  times: boolean
+  author: boolean
+  creator: string
+  waypoints: number
+  notes: boolean
+  extensions: boolean
 }
 
 export interface LocationBlockFields {

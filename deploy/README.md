@@ -7,7 +7,7 @@ Caddy peut renvoyer le document HTML de la SPA avec un statut HTTP 200 quand Rea
 ## Préparer l’hôte
 
 - Installer Docker Engine et le plugin Compose v2 sur un hôte Linux. Publier l’enregistrement DNS du domaine vers cet hôte. Ouvrir TCP 80 et 443, et UDP 443 pour HTTP/3. Caddy obtient et renouvelle automatiquement les certificats. Conserver ses volumes `/data` et `/config`.
-- Créer `.env.production` à partir de [l’exemple](../.env.production.example). Restreindre ce fichier à `0600`. Choisir un domaine et un e-mail ACME valides. Générer trois secrets indépendants avec `openssl rand -hex 32`. Renseigner SMTP et l’expéditeur avant l’invitation du premier administrateur. Configurer Google si utilisé.
+- Créer `.env.production` à partir de [l’exemple](../.env.production.example). Restreindre ce fichier à `0600`. Choisir un domaine et un e-mail ACME valides. Générer quatre secrets indépendants avec `openssl rand -hex 32`. Renseigner SMTP et l’expéditeur avant l’invitation du premier administrateur. Configurer Google si utilisé.
 - Si le réseau Docker `172.30.72.0/24` chevauche un réseau de l’hôte, modifier ensemble `EDGE_SUBNET`, `EDGE_IP_RANGE` et `EDGE_IP`. `EDGE_IP` doit rester dans le sous-réseau mais hors de `EDGE_IP_RANGE`, réservée aux adresses dynamiques. Caddy remplace l’en-tête d’IP transmis à l’API. NestJS fait confiance à la seule IP de Caddy configurée par Compose. Si un CDN ou un autre proxy précède Caddy, adapter la chaîne de confiance et vérifier la limite par IP depuis deux clients avant ouverture.
 - `FRONT_ORIGIN` et `API_ORIGIN` ciblent le même domaine HTTPS. Les cookies gardent `HttpOnly`, `SameSite=Lax` et `Secure`. Si Google est activé, déclarer `https://<domaine>/api/v1/auth/google/callback` comme URI de redirection. Pour SMTP, utiliser TLS direct ou STARTTLS.
 
@@ -24,9 +24,38 @@ dc run --rm --no-deps migrate
 dc up -d --wait pdf-worker back front
 ```
 
-Le volume PostgreSQL 18 est monté sur `/var/lib/postgresql`. Son initialisation crée le compte `projetassos_app`, propriétaire de cette base et sans privilège superutilisateur. L’application et le conteneur Prisma utilisent ce compte. Modifier `.env.production` seul ne change pas les mots de passe d’un cluster déjà initialisé.
+Le volume PostgreSQL 18 est monté sur `/var/lib/postgresql`. Son initialisation ([postgres-init.sh](postgres-init.sh)) sépare trois comptes :
+
+| Compte | Usage | Droits |
+|---|---|---|
+| `postgres` | Administration, sauvegarde, restauration | Superutilisateur, jamais utilisé par l’API |
+| `projetassos_migrator` | Service `migrate` uniquement | Propriétaire de la base et du schéma `public` ; ni création de rôle ni de base |
+| `projetassos_app` | API NestJS | `SELECT`, `INSERT`, `UPDATE`, `DELETE` sur les tables, usage des séquences ; aucun DDL, ni `TRUNCATE`, ni table temporaire, ni accès à `_prisma_migrations` ; 40 connexions au plus |
+
+Les droits par défaut du migrateur donnent automatiquement ces droits limités sur les tables créées par les migrations suivantes. Après chaque `prisma migrate deploy`, le service `migrate` rejoue aussi [app-privileges.sql](../back/prisma/app-privileges.sql), idempotent, qui couvre les tables restaurées. Modifier `.env.production` seul ne change pas les mots de passe d’un cluster déjà initialisé.
 
 Le service ponctuel `migrate` exécute `prisma migrate deploy` avec la configuration et les fichiers du dépôt. Attendre son succès avant de démarrer l’API. Après le démarrage, vérifier `dc ps` et `curl -fsS https://<domaine>/api/v1/health`.
+
+### Contrôler et renouveler les comptes PostgreSQL
+
+Contrôle après le premier démarrage : le compte applicatif ne doit pas pouvoir modifier la structure.
+
+```sh
+dc exec -T db psql -XAt -U postgres -d projetassos -c \
+  "SELECT has_schema_privilege('projetassos_app','public','CREATE'), has_table_privilege('projetassos_app','_prisma_migrations','SELECT')"
+# Résultat attendu : f|f
+```
+
+Renouvellement d’un mot de passe (par exemple au départ d’une personne ayant eu accès au serveur) : générer une nouvelle valeur, la reporter dans `.env.production`, l’appliquer au cluster puis redémarrer le service concerné.
+
+```sh
+dc exec db psql -X -U postgres -d projetassos -c '\password projetassos_app'
+dc up -d --wait back
+```
+
+Pour `projetassos_migrator`, seul le prochain lancement de `migrate` utilise la nouvelle valeur. Les mots de passe restent uniquement dans `.env.production` (mode `0600`) et dans le cluster, jamais dans le dépôt ni dans un ticket.
+
+Une installation créée avant la séparation des comptes (ancien `projetassos_app` propriétaire) se convertit hors trafic : API arrêtée et sauvegarde vérifiée. En tant que `postgres`, créer `projetassos_migrator`, exécuter `REASSIGN OWNED BY projetassos_app TO projetassos_migrator`, rejouer [postgres-init.sh](postgres-init.sh) (idempotent) puis `dc run --rm --no-deps migrate`. Tester la conversion sur une copie restaurée avant de l’appliquer.
 
 `pdf-worker` exécute Poppler dans un conteneur sans interface IP externe ni accès aux médias. Le volume `pdf_socket` contient le socket Unix dédié. L’API utilise ce volume en lecture seule avec le groupe numérique `10001`. Les fichiers temporaires restent dans le `tmpfs` privé du worker, et le volume du socket reste hors sauvegarde.
 
@@ -67,6 +96,8 @@ Si une migration échoue, garder l’API arrêtée le temps du diagnostic. Prép
 
 Utiliser un hôte de récupération ou une installation de production neuve, avec une base et un volume médias vides. Le même projet Compose sur le même hôte réutilise les volumes existants. Démarrer uniquement `db` et garder `back` et `front` arrêtés jusqu’aux contrôles. Utiliser une archive issue d’une source de confiance.
 
+Une sauvegarde reflète l’état à sa date. La restaurer fait réapparaître ce qui a changé depuis : sessions révoquées, comptes et contenus supprimés, liens envoyés par e-mail, réponses au contact en cours d’envoi. La procédure ci-dessous neutralise ce qui donne un accès ou déclenche un envoi. Elle ne peut pas, à elle seule, effacer de nouveau les données supprimées après la sauvegarde.
+
 ```sh
 set -e
 backup=/srv/projetassos-backups/projetassos-HORODATAGE
@@ -75,14 +106,30 @@ dc up -d --wait db
 test -z "$(dc ps --status running -q back front)"
 test "$(dc exec -T db psql -XAt -U postgres -d projetassos -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = 0
 dc run --rm --no-deps -T --entrypoint sh back -ceu 'test -z "$(ls -A /app/storage)"'
-dc exec -T db pg_restore -U postgres -d projetassos --role=projetassos_app \
+dc exec -T db pg_restore -U postgres -d projetassos --role=projetassos_migrator \
   --no-owner --no-privileges --single-transaction --exit-on-error < "$backup/db.dump"
+# L'archive ne doit contenir que des fichiers et des répertoires ordinaires (ni lien, ni périphérique, ni FIFO).
+test -z "$(tar -tvzf "$backup/media.tar.gz" | grep -v '^[-d]')"
 dc run --rm --no-deps -T --entrypoint sh back -ceu \
   'test -z "$(ls -A /app/storage)"; umask 077; exec tar -xzf - --no-same-owner --no-same-permissions -C /app/storage' \
   < "$backup/media.tar.gz"
+dc run --rm --no-deps -T --entrypoint sh back -ceu \
+  'test -z "$(find /app/storage ! -type f ! -type d)"; test -z "$(find /app/storage ! -user node)"'
 dc run --rm --no-deps migrate
+dc exec -T db psql -X -U postgres -d projetassos < deploy/restore-neutralize.sql
 dc up -d --wait pdf-worker back front
 ```
+
+[restore-neutralize.sql](restore-neutralize.sql) s’exécute en une transaction, avant le démarrage de l’API :
+
+- les sessions et jetons de rafraîchissement restaurés sont révoqués : chacun se reconnecte ;
+- les liens d’invitation, de réinitialisation et de changement d’adresse antérieurs deviennent invalides : renvoyer depuis l’administration les invitations encore utiles ;
+- une réponse au contact restée `PENDING` passe `UNCERTAIN` : vérifier la boîte d’envoi SMTP avant de la confirmer ou de la renvoyer ;
+- le bilan affiché (comptes, administrateurs actifs, réponses à vérifier, dernière entrée du journal) est à conserver dans le registre de la restauration.
+
+L’API refuse de démarrer si un répertoire de stockage restauré est un lien symbolique, et ouvre les médias sans suivre de lien symbolique final.
+
+Réconciliation des suppressions. Avant de rouvrir le service, recenser les suppressions intervenues depuis la date de la sauvegarde : demandes d’effacement traitées (registre de l’association), entrées « Compte supprimé » et suppressions de contenus du journal d’administration si l’instance d’origine est encore lisible, demandes reçues par courriel. Rejouer chaque suppression depuis l’administration et la noter dans le registre. Sans ces sources, la restauration peut faire réapparaître des données personnelles effacées entre-temps : l’indiquer dans le registre et prévenir le responsable des données.
 
 Contrôler la santé de l’API, un article avec image et un téléchargement GPX réservé à un compte actif avant de basculer le trafic. Si une étape échoue, garder la destination hors service jusqu’à la reprise complète.
 
@@ -94,6 +141,10 @@ Le suivi démarre après un accord explicite dans « Confidentialité et mesure 
 - Une visite commence à la première page comptabilisée dans un onglet ou après 30 minutes sans nouvelle vue. Le navigateur conserve seulement l’heure de la dernière vue dans l’onglet. Les visites représentent des débuts de parcours mesurés auprès des personnes ayant accepté, avec les limites liées aux onglets distincts, aux requêtes perdues et aux robots non identifiés.
 - PostgreSQL conserve les agrégats par jour civil de Paris, type de page et identifiant d’article publié. Une clé primaire composite permet l’incrément atomique et les lectures par date. Les compteurs sortent de la fenêtre affichable après 90 jours calendaires et une tâche horaire les purge. La migration démarre avec des compteurs vides.
 - Le suivi ne transmet ni URL brute, ni recherche, ni cookie de connexion, ni identifiant de visiteur. L’API identifie les robots déclarés et limite la cadence par instance et par adresse réseau en mémoire. Une erreur de comptage laisse la navigation continuer.
+
+## Sécurité
+
+L’état de l’audit de sécurité, les risques résiduels acceptés, les contrôles à mener sur l’hébergement définitif et les validations juridiques restantes sont décrits dans [SECURITE-V1.md](SECURITE-V1.md).
 
 ## Références
 

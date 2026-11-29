@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BadRequestException,
@@ -16,6 +16,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
+import { openStoredFile, readStoredFile } from '../stored-file.js';
 import type {
   MediaDto,
   MediaClassificationDto,
@@ -285,14 +286,15 @@ export class MediaService {
     );
     if (!type) throw new NotFoundException();
     try {
+      const source = await readStoredFile(this.resolve(item.path));
       if (thumbnail) {
-        const data = await sharp(this.resolve(item.path))
+        const data = await sharp(source)
           .resize(360, 270, { fit: 'inside', withoutEnlargement: true })
           .webp()
           .toBuffer();
         return { data, mime: 'image/webp' };
       }
-      return { data: await readFile(this.resolve(item.path)), mime: type.mime };
+      return { data: source, mime: type.mime };
     } catch {
       throw new NotFoundException();
     }
@@ -397,19 +399,13 @@ export class MediaService {
   }
 
   private async openPdf(media: Pick<Media, 'path' | 'originalName'>, download: boolean) {
-    const file = await open(this.resolve(media.path), 'r').catch(() => null);
-    if (!file) throw new NotFoundException();
-    try {
-      const stats = await file.stat();
-      if (!stats.isFile() || !stats.size) throw new NotFoundException();
-      return {
-        stream: file.createReadStream(), length: stats.size,
-        disposition: pdfDisposition(media.originalName ?? 'document.pdf', download),
-      };
-    } catch {
-      await file.close();
+    const { file, size } = await openStoredFile(this.resolve(media.path)).catch(() => {
       throw new NotFoundException();
-    }
+    });
+    return {
+      stream: file.createReadStream(), length: size,
+      disposition: pdfDisposition(media.originalName ?? 'document.pdf', download),
+    };
   }
 
   private async storeContent(

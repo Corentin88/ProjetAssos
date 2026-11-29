@@ -6,7 +6,9 @@ import {
   Injectable,
   Patch,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { InvalidatePublicContent } from '../content/public-content-cache.js';
 import {
   ArrayMaxSize,
   ArrayUnique,
@@ -234,6 +236,7 @@ export class HomeBannerService {
 }
 
 @Controller()
+@UseInterceptors(InvalidatePublicContent)
 export class HomeBannerController {
   constructor(private readonly banner: HomeBannerService) {}
 
