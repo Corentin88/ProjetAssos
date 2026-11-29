@@ -19,6 +19,7 @@ import { associationSeed } from '../data/divers'
 import { commentsSeed } from '../data/comments'
 import { messagesSeed, notificationsSeed } from '../data/divers'
 import { usersSeed } from '../data/users'
+import { defaultFeaturedSeconds } from './homeBanner'
 
 export const MOTIFS_MODERATION = [
   'Spam',
@@ -38,16 +39,29 @@ export interface Database {
   messages: ContactMessage[]
   notifications: UserNotification[]
   association: AssociationPage
+  defaultArticleCoverId: string | null
+  featuredSeconds: number
 }
 
 function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-export type ContentSnapshot = Pick<Database, 'articles' | 'categories' | 'tags' | 'medias'>
-const emptyContent = (): ContentSnapshot => ({ articles: [], categories: [], tags: [], medias: [] })
+export type ContentSnapshot = Pick<Database, 'articles' | 'categories' | 'tags' | 'medias' | 'defaultArticleCoverId' | 'featuredSeconds'>
+const emptyContent = (): ContentSnapshot => ({
+  articles: [], categories: [], tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
+})
 export const publicContent = emptyContent()
 let adminContent: ContentSnapshot | null = null
+const selectedMedia = new Map<string, Media>()
+
+export function rememberMedia(media: Media) {
+  selectedMedia.set(media.id, media)
+}
+
+export function recalledMedia(id: string) {
+  return selectedMedia.get(id)
+}
 export const contentStatus = { public: 'loading', admin: 'loading' } as Record<'public' | 'admin', 'loading' | 'ready' | 'error'>
 
 function freshDatabase(): Database {
@@ -125,6 +139,7 @@ export function useDbVersion(): number {
 export function setContent(scope: 'public' | 'admin', data?: ContentSnapshot) {
   if (scope === 'admin') adminContent = data ?? null
   else if (data) Object.assign(publicContent, data)
+  if (scope === 'admin' && !data) selectedMedia.clear()
   contentStatus[scope] = data ? 'ready' : 'loading'
   Object.assign(db, adminContent ?? publicContent)
   emit(false)

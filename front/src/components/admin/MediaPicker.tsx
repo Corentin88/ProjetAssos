@@ -1,104 +1,103 @@
-import { ContentImage } from '../content/ContentImage'
-import { useMemo, useState } from 'react'
-import { CheckCircle2 } from 'lucide-react'
-import { useDb } from '../../lib/db'
-import { mediaUrl } from '../../lib/assets'
-import type { Media } from '../../types'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { LibraryImage, LibraryItem } from '../../types'
+import { rememberMedia } from '../../lib/db'
 import { Modal } from '../ui/overlay'
 import { Button } from '../ui/form'
-import { EmptyState } from '../ui/feedback'
+import { MediaLibrary, useMediaLibrary } from './MediaLibrary'
+import type { LibraryType } from './MediaLibrary'
+import { MediaImport } from './MediaImport'
+import { authErrorMessage } from '../../lib/auth'
+import { preparePdfVisual } from '../../lib/content'
+import { Alert } from '../ui/feedback'
 
-/** Sélecteur de média : réutilisable pour la couverture d'article, les blocs
- *  image et les galeries (§36 : la médiathèque est un espace commun) */
-export function MediaPicker({
-  open,
-  onClose,
-  onChoose,
-  titre = 'Choisir une image dans la médiathèque',
-  selectionActive,
-  sources,
-}: {
+type PickerSelection = { onChoose: (media: LibraryItem) => void; multiple?: false }
+  | { onChoose: (images: LibraryImage[]) => void; multiple: true; limit: number; excludedIds: string[] }
+
+type Options = {
   open: boolean
   onClose: () => void
-  onChoose: (media: Media) => void
   titre?: string
   selectionActive?: string | null
-  sources?: Media[]
-}) {
-  const database = useDb()
-  const bibliotheque = sources ?? database.medias
-  const [recherche, setRecherche] = useState('')
-  const medias = useMemo(
-    () =>
-      bibliotheque.filter(
-        (m) =>
-          !recherche.trim() ||
-          m.nom.toLowerCase().includes(recherche.toLowerCase()) ||
-          m.alt.toLowerCase().includes(recherche.toLowerCase()),
-      ),
-    [bibliotheque, recherche],
-  )
+  type?: LibraryType
+} & PickerSelection
 
-  return (
-    <Modal open={open} onClose={onClose} title={titre} size="large">
+/** Sélecteur partagé par les couvertures, les catégories et les blocs de contenu. */
+export function MediaPicker(props: Options) {
+  return props.open ? createPortal(<PickerContent {...props} />, document.body) : null
+}
+
+function PickerContent(props: Options) {
+  const { onClose, selectionActive, titre = 'Choisir une image dans la médiathèque', type = 'IMAGE' } = props
+  const library = useMediaLibrary(type)
+  const [choices, setChoices] = useState<LibraryItem[]>([])
+  const [importing, setImporting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const selected = new Set(choices.map(item => item.id))
+  const remaining = props.multiple ? props.limit - choices.length : 1
+
+  function choose(item: LibraryItem) {
+    if (busy) return
+    setError('')
+    if (!props.multiple) {
+      setChoices([item])
+      return
+    }
+    if ((item.type === 'IMAGE' || (type === 'VISUAL' && item.type === 'PDF')) && !props.excludedIds.includes(item.id)) setChoices(current => {
+      if (current.some(selected => selected.id === item.id)) return current.filter(selected => selected.id !== item.id)
+      return current.length < props.limit ? [...current, item] : current
+    })
+  }
+
+  async function confirm() {
+    setBusy(true)
+    setError('')
+    try {
+      const items: LibraryItem[] = []
+      for (const item of choices) {
+        if (type === 'VISUAL' && item.type === 'PDF') {
+          const preview = await preparePdfVisual(item.id)
+          items.push({ ...preview, type: 'IMAGE', folderId: item.folderId, thumbnail: preview.file })
+        } else items.push(item)
+      }
+      const images = items.filter((item): item is LibraryImage => item.type === 'IMAGE')
+      images.forEach(rememberMedia)
+      if (props.multiple) props.onChoose(images)
+      else if (items[0]) props.onChoose(items[0])
+      onClose()
+    } catch (reason) {
+      setError(authErrorMessage(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <>
+    <Modal open onClose={onClose} title={titre} size="large" preventClose={busy}>
       <div className="flex flex-col gap-4">
-        <div>
-          <label htmlFor="mediapicker-search" className="font-bold">
-            Rechercher une image
-          </label>
-          <input
-            id="mediapicker-search"
-            type="search"
-            value={recherche}
-            onChange={(e) => setRecherche(e.target.value)}
-            placeholder="Nom du fichier ou texte alternatif…"
-            className="mt-2 min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-[1.0625rem]"
-          />
-        </div>
-        {medias.length === 0 ? (
-          <EmptyState
-            title="Aucune image trouvée"
-            description="Aucun média ne correspond à cette recherche. Vous pouvez importer de nouvelles images dans la médiathèque."
-          />
-        ) : (
-          <ul className="scrollzone grid max-h-[26rem] gap-4 overflow-y-auto sm:grid-cols-3" aria-label="Images disponibles">
-            {medias.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChoose(m)
-                    onClose()
-                  }}
-                  aria-pressed={selectionActive === m.id}
-                  className={`group w-full rounded-xl border p-2 text-left transition-colors ${
-                    selectionActive === m.id ? 'border-ocre bg-ocre-pale' : 'border-line hover:border-forest'
-                  }`}
-                >
-                  <ContentImage
-                    src={mediaUrl(m.file)}
-                    alt={m.alt}
-                    className="h-32 w-full rounded-lg object-cover"
-                    loading="lazy"
-                  />
-                  <span className="mt-2 flex items-center justify-between gap-2">
-                    <span className="block truncate text-[0.875rem] font-bold">{m.nom}</span>
-                    {selectionActive === m.id ? (
-                      <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0 text-ocre" />
-                    ) : null}
-                  </span>
-                  <span className="block truncate text-[0.8125rem] text-mist">{m.alt}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex justify-end">
-          <Button variant="blanc" onClick={onClose}>
-            Annuler
+        {type !== 'GPX' && <Button className="self-start" variant="secondaire" disabled={busy || remaining <= 0} onClick={() => setImporting(true)}>
+          Importer des fichiers
+        </Button>}
+        <MediaLibrary library={library} activeId={props.multiple ? undefined : choices[0]?.id ?? selectionActive ?? undefined}
+          selected={props.multiple ? selected : undefined} onOpen={choose}
+          itemDisabled={item => busy || Boolean(props.multiple && (props.excludedIds.includes(item.id) || (remaining <= 0 && !selected.has(item.id))))} />
+        {error && <Alert kind="erreur" title="Aperçu PDF indisponible">{error}</Alert>}
+        <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white py-3">
+          {choices.length > 0 && <p className="mr-auto min-w-0 break-all text-sm" role="status">
+                {props.multiple ? `${choices.length} fichier(s) sélectionné(s)` : `Sélection : ${choices[0].nom}`}
+          </p>}
+          <Button variant="blanc" onClick={onClose} disabled={busy}>Annuler</Button>
+          <Button disabled={busy || !choices.length} onClick={() => void confirm()}>
+            {busy ? 'Préparation…' : props.multiple ? 'Ajouter la sélection' : 'Utiliser ce fichier'}
           </Button>
         </div>
       </div>
     </Modal>
-  )
+    {importing && <MediaImport library={library} type={type} maxFiles={remaining} onClose={() => setImporting(false)}
+      onUploaded={choose} onFinished={async complete => {
+        await library.results.refresh()
+        if (complete) setImporting(false)
+      }} />}
+  </>
 }

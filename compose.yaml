@@ -53,11 +53,15 @@ services:
       NODE_OPTIONS: "--import=/app/docker/database-url.mjs"
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
       API_ORIGIN: ${API_ORIGIN:-http://localhost:3000}
+      PDF_MAX_MIB: ${PDF_MAX_MIB:-20}
       FRONT_ORIGIN: ${FRONT_ORIGIN:-http://localhost:5173}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_FIRST_NAME: ${BOOTSTRAP_ADMIN_FIRST_NAME:-}
+      BOOTSTRAP_ADMIN_LAST_NAME: ${BOOTSTRAP_ADMIN_LAST_NAME:-}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

@@ -1,7 +1,7 @@
 import type { Article, Block, Comment, Media, User } from '../types'
 import { mediasSeed } from '../data/medias'
 import { articlesSeed } from '../data/articles'
-import { db, publicContent } from './db'
+import { db, publicContent, recalledMedia } from './db'
 
 // ------------------------------------------------------------
 // Sélecteurs de lecture (helpers réutilisables)
@@ -11,7 +11,7 @@ import { db, publicContent } from './db'
 export function publishedArticles(): Article[] {
   return publicContent.articles
     .filter((a) => a.statut === 'publie')
-    .sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt))
+    .sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt) || a.id.localeCompare(b.id))
 }
 
 export function getArticleById(id: string): Article | undefined {
@@ -37,16 +37,25 @@ export function getMedia(id: string | null | undefined): Media | undefined {
   if (!id) return undefined
   return publicContent.medias.find((m) => m.id === id)
     ?? db.medias.find((m) => m.id === id)
+    ?? recalledMedia(id)
     ?? mediasSeed.find((m) => m.id === id)
 }
 
 /** Visuel d'un article : couverture choisie > première image de l'article >
  *  visuel par défaut (§22) */
-export function articleCoverMediaId(article: Article): string | null {
-  if (article.coverMediaId) return article.coverMediaId
-  const blocks = publicBlocks(article)
-  const imgBlock = blocks.find((b) => b.type === 'image' && b.mediaId)
-  return imgBlock?.mediaId ?? getMedia('m-visuel-defaut')?.id ?? null
+export function articleCoverMediaId(article: Article, defaultCoverId = publicContent.defaultArticleCoverId): string | null {
+  return article.coverMediaId ?? firstArticleImage(publicBlocks(article)) ?? defaultCoverId
+}
+
+export function firstArticleImage(blocks: Block[]) {
+  for (const block of blocks) {
+    if (block.type === 'image' && block.mediaId) return block.mediaId
+    if (block.type === 'carrousel' && block.slides?.length) return block.slides[0].mediaId
+  }
+}
+
+export function articleExcerpt(blocks: Block[]) {
+  return blocks.find(block => block.type === 'paragraphe' && block.text)?.text?.slice(0, 220) ?? ''
 }
 
 export function getUser(id: string | null | undefined): User | undefined {
@@ -123,11 +132,13 @@ export interface ArticleQuery {
 }
 
 function articleText(a: Article): string {
-  const author = getUser(a.auteurId)
   return [
     a.titre,
-    publicBlocks(a).flatMap((b) => [b.text, ...(b.items ?? [])]).join(' '),
-    author ? `${author.prenom} ${author.nom}` : a.auteurLabel ?? '',
+    publicBlocks(a).flatMap((b) => [
+      b.text, ...(b.items ?? []), b.trail?.name, b.trail?.description,
+      b.location?.title, b.location?.address, b.location?.description,
+    ]).join(' '),
+    articleAuthorLabel(a),
     a.categorieIds.map((id) => getCategory(id)?.nom ?? '').join(' '),
     a.tagIds.map((id) => getTag(id)?.nom ?? '').join(' '),
   ]
@@ -152,17 +163,18 @@ export function searchArticles(query: ArticleQuery): Article[] {
   }
   const tri = query.tri ?? 'date'
   const ordre = query.ordre ?? 'decroissant'
+  if (tri === 'date' && ordre === 'decroissant') return list
   const dir = ordre === 'croissant' ? 1 : -1
-  list = [...list].sort((a, b) => {
-    if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr')
+  return list.sort((a, b) => {
+    const identifiants = a.id.localeCompare(b.id)
+    if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr') || identifiants
     if (tri === 'auteur') {
       const na = (a.auteurNom ?? getUser(a.auteurId)?.nom ?? '').toLowerCase()
       const nb = (b.auteurNom ?? getUser(b.auteurId)?.nom ?? '').toLowerCase()
-      return dir * na.localeCompare(nb, 'fr')
+      return dir * na.localeCompare(nb, 'fr') || identifiants
     }
-    return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt)
+    return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt) || identifiants
   })
-  return list
 }
 
 export function publishedYears(): string[] {

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import {
-  BadRequestException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +10,7 @@ import {
   IsEnum,
   IsInt,
   IsNumber,
+  isISO8601,
   IsString,
   IsUUID,
   Max,
@@ -21,7 +22,13 @@ import { Prisma, TrailDifficulty } from '../../generated/prisma/client.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { contentLog, lockAdmin } from './content.shared.js';
+import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
+import { ContentInputError } from './content-input.error.js';
+import { describeGpx, sampleGpx } from './gpx-details.js';
+import type { GpxPoint } from './gpx-details.js';
+import { defaultMapSettings, storedMapBlock } from './map-blocks.js';
+import { lookupElevations, mergeElevations } from './ign-altimetry.js';
+import type { ElevationAnchor } from './ign-altimetry.js';
 
 export class TrailDto {
   @IsString() @MaxLength(255) name: string;
@@ -34,21 +41,29 @@ export class TrailDto {
   @IsUUID() gpxMediaId: string;
 }
 
-type Point = [number, number];
 export const gpxSizeLimit = 5 * 1024 * 1024;
 const directory = 'storage/trails';
+const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const pointPaths = ['gpx/trk/trkseg/trkpt', 'gpx/rte/rtept'];
+const namePaths = ['gpx/trk/name', 'gpx/rte/name', 'gpx/metadata/name', 'gpx/name'];
+const gpxDecimal = new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 17 });
 
-export function parseGpx(file: Buffer) {
+function parseTrack(file: Buffer) {
   try {
     const parser = new SaxesParser({ xmlns: true });
     const path: string[] = [];
-    const segments: Point[][] = [];
-    let segment: Point[] | undefined;
+    const segments: GpxPoint[][] = [];
+    let segment: GpxPoint[] | undefined;
+    const names = new Map<string, string>();
+    let content = '';
     let namespace = '';
     parser.on('error', (error) => {
       throw error;
     });
     parser.on('doctype', () => {
+      throw new Error();
+    });
+    parser.on('processinginstruction', () => {
       throw new Error();
     });
     parser.on('opentag', (tag) => {
@@ -66,15 +81,16 @@ export function parseGpx(file: Buffer) {
           throw new Error();
       }
       const location = path.join('/');
+      if (namePaths.includes(location) || pointPaths.some(point => location === point + '/ele' || location === point + '/time'))
+        content = '';
       if (tag.uri !== namespace) return;
       if (location === 'gpx/trk/trkseg' || location === 'gpx/rte') segment = [];
       if (
         segment &&
-        (location === 'gpx/trk/trkseg/trkpt' || location === 'gpx/rte/rtept')
+        pointPaths.includes(location)
       ) {
         const lat = tag.attributes.lat?.value;
         const lon = tag.attributes.lon?.value;
-        const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
         if (
           !lat ||
           !lon ||
@@ -82,23 +98,45 @@ export function parseGpx(file: Buffer) {
           !decimal.test(lon.trim())
         )
           throw new Error();
-        const point: Point = [Number(lat), Number(lon)];
+        const point: GpxPoint['coordinates'] = [Number(lat), Number(lon)];
         if (
           !point.every(Number.isFinite) ||
           Math.abs(point[0]) > 90 ||
           Math.abs(point[1]) > 180
         )
           throw new Error();
-        segment.push(point);
+        segment.push({ coordinates: point });
       }
     });
+    const captureText = (value: string) => {
+      const location = path.join('/');
+      if (namePaths.includes(location) || pointPaths.some(point => location === point + '/ele' || location === point + '/time'))
+        content += value.slice(0, Math.max(0, 1024 - content.length));
+    };
+    parser.on('text', captureText);
+    parser.on('cdata', captureText);
     parser.on('closetag', (tag) => {
       const location = path.join('/');
+      if (namePaths.includes(location) && content.trim() && !names.has(location))
+        names.set(location, [...content.trim()].slice(0, 255).join(''));
+      const point = segment?.at(-1);
+      if (point && pointPaths.some(path => location === path + '/ele')) {
+        const raw = content.trim();
+        const elevation = Number(raw);
+        if (decimal.test(raw) && Math.abs(elevation) <= 12_000) point.elevation = elevation;
+      }
+      if (point && pointPaths.some(path => location === path + '/time')) {
+        const raw = content.trim();
+        const time = Date.parse(raw);
+        if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(raw)
+          && isISO8601(raw, { strict: true, strictSeparator: true })
+          && Number.isFinite(time)) point.time = time;
+      }
       if (
         tag.uri === namespace &&
         (location === 'gpx/trk/trkseg' || location === 'gpx/rte')
       ) {
-        if (segment && segment.length >= 2) segments.push(segment);
+        if (segment?.length) segments.push(segment);
         segment = undefined;
       }
       path.pop();
@@ -106,10 +144,28 @@ export function parseGpx(file: Buffer) {
     parser
       .write(new TextDecoder('utf-8', { fatal: true }).decode(file))
       .close();
-    if (!segments.length) throw new Error();
+    const drawable = segments.filter(points => points.length >= 2);
+    if (!drawable.length) throw new Error();
+    return { name: namePaths.map(path => names.get(path)).find(Boolean) ?? '', segments };
+  } catch {
+    throw new ContentInputError('Sélectionnez un fichier GPX valide contenant un tracé ou un itinéraire d’au moins deux points.');
+  }
+}
+
+function hasMissingElevations(segments: GpxPoint[][]) {
+  return segments.some(segment => segment.some(point => point.elevation === undefined));
+}
+
+function trackPreview(track: ReturnType<typeof parseTrack>, interactive: boolean, anchors?: ElevationAnchor[], failed = false) {
+    const segments = anchors ? mergeElevations(track.segments, anchors) : track.segments;
+    const drawable = segments.filter(points => points.length >= 2);
+    const missing = hasMissingElevations(segments);
+    const fromIgn = anchors?.some(anchor => anchor[2] !== null) ?? false;
+    const fromGpx = track.segments.some(segment => segment.some(point => point.elevation !== undefined));
+    const details = describeGpx(track.name, segments);
     // La carte reçoit un tracé simplifié, sans métadonnées ni fichier d’origine.
-    const segmentStride = Math.ceil(segments.length / 160);
-    const selection = segments.filter(
+    const segmentStride = Math.ceil(drawable.length / 160);
+    const selection = drawable.filter(
       (_points, index) => index % segmentStride === 0,
     );
     const stride = Math.ceil(
@@ -120,12 +176,28 @@ export function parseGpx(file: Buffer) {
         points.filter(
           (_point, index) =>
             index % stride === 0 || index === points.length - 1,
-        ),
+        ).map(point => point.coordinates),
       ),
+      details: {
+        ...details,
+        estimatedDurationSeconds: details.durationSeconds === null && details.elevationGain !== null && !missing
+          ? Math.round((details.distance / 5 + details.elevationGain / 600) * 60) * 60 : null,
+      },
+      samples: interactive ? sampleGpx(segments) : [],
+      elevationSource: fromIgn ? fromGpx ? 'mixed' as const : 'ign' as const : fromGpx ? 'gpx' as const : null,
+      enrichment: failed ? 'failed' as const : !missing ? 'complete' as const : anchors ? 'partial' as const : 'pending' as const,
+      enrichedAvailable: fromIgn,
     };
-  } catch {
-    throw new BadRequestException();
-  }
+}
+
+export function parseGpx(file: Buffer, interactive = true) {
+  return trackPreview(parseTrack(file), interactive);
+}
+
+export function parseGpxUpload(file?: Buffer) {
+  if (!file?.length || file.length > gpxSizeLimit)
+    throw new ContentInputError('Sélectionnez un fichier GPX de 5 Mio maximum.');
+  return parseGpx(file);
 }
 
 export const gpxLibrary = {
@@ -133,6 +205,17 @@ export const gpxLibrary = {
   format: 'GPX',
   path: { startsWith: 'trails/' },
 } satisfies Prisma.MediaWhereInput;
+
+const gpxBlocks = {
+  type: 'PARAGRAPH',
+  data: { path: ['kind'], equals: 'randonnee' },
+} satisfies Prisma.ArticleBlockWhereInput;
+
+export function gpxBlockUsage(tx: Prisma.TransactionClient, id: string) {
+  return tx.articleBlock.count({
+    where: { AND: [gpxBlocks, { data: { path: ['trail', 'gpxMediaId'], equals: id } }] },
+  });
+}
 
 export function gpxPath(key: string) {
   const filename = /^trails\/([a-f0-9-]{36}\.gpx)$/i.exec(key)?.[1];
@@ -142,6 +225,7 @@ export function gpxPath(key: string) {
 
 @Injectable()
 export class TrailsService {
+  private readonly pending = new Map<string, Promise<Awaited<ReturnType<TrailsService['enrichTrack']>>>>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
@@ -158,24 +242,32 @@ export class TrailsService {
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
+    const blocks = await this.prisma.$queryRaw<{ id: string | null; count: bigint }[]>`
+      SELECT data #>> '{trail,gpxMediaId}' AS id, COUNT(*) AS count
+      FROM article_blocks
+      WHERE type = 'PARAGRAPH' AND data ->> 'kind' = 'randonnee'
+      GROUP BY 1
+    `;
+    const usages = new Map(blocks.map(({ id, count }) => [id, Number(count)]));
     return files.map((file) => ({
       id: file.id,
       nom: file.name,
       tailleKo: Math.max(1, Math.round(Number(file.sizeBytes) / 1024)),
-      usages: file._count.trails,
+      usages: file._count.trails + (usages.get(file.id) ?? 0),
     }));
   }
 
-  async upload(actor: Principal, file?: Buffer, originalName?: string) {
-    if (!file?.length || file.length > gpxSizeLimit)
-      throw new BadRequestException();
-    parseGpx(file);
+  async upload(actor: Principal, file?: Buffer, originalName?: string, folderId?: string) {
+    const data = file ?? Buffer.alloc(0);
+    const original = parseGpxUpload(data);
     const path = `trails/${randomUUID()}.gpx`;
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(gpxPath(path), file, { flag: 'wx', mode: 0o600 });
+    await writeFile(gpxPath(path), data, { flag: 'wx', mode: 0o600 });
+    let id: string;
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      id = await this.prisma.$transaction(async (tx) => {
         await lockAdmin(tx, this.sessions, actor);
+        await lockMediaFolder(tx, folderId);
         const name =
           originalName
             ?.replace(/[\x00-\x1f\x7f]/g, '')
@@ -187,7 +279,8 @@ export class TrailsService {
             type: 'GPX',
             format: 'GPX',
             path,
-            sizeBytes: BigInt(file.length),
+            sizeBytes: BigInt(data.length),
+            folderId,
           },
         });
         await contentLog(
@@ -198,7 +291,7 @@ export class TrailsService {
           'CREATE',
           'Fichier GPX importé.',
         );
-        return { id: media.id };
+        return media.id;
       });
     } catch (error) {
       const stored = await this.prisma.media
@@ -207,44 +300,196 @@ export class TrailsService {
       if (stored === null) await unlink(gpxPath(path)).catch(() => {});
       throw error;
     }
+    const preview = original.enrichment === 'pending' ? await this.enrich(actor, id) : original;
+    return { id, preview };
   }
 
-  async data(tx: Prisma.TransactionClient, trail: TrailDto) {
-    if (!trail.name.trim()) throw new BadRequestException();
-    const media = await tx.media.findFirst({
-      where: { id: trail.gpxMediaId, ...gpxLibrary },
+  async preview(id: string) {
+    const media = await this.prisma.media.findFirst({
+      where: { id, ...gpxLibrary },
+      select: { path: true, gpxElevations: true },
     });
-    if (!media) throw new BadRequestException();
+    if (!media) throw new NotFoundException();
+    return this.readPreview(media.path, media.gpxElevations);
+  }
+
+  async enrich(actor: Principal, id: string) {
+    await this.prisma.$transaction(tx => lockAdmin(tx, this.sessions, actor));
+    const existing = this.pending.get(id);
+    if (existing) return existing;
+    if (this.pending.size >= 4) {
+      const preview = await this.preview(id);
+      return { ...preview, enrichment: 'failed' as const };
+    }
+    const task = this.enrichTrack(id).finally(() => this.pending.delete(id));
+    this.pending.set(id, task);
+    return task;
+  }
+
+  private async enrichTrack(id: string) {
+    const media = await this.prisma.media.findFirst({
+      where: { id, ...gpxLibrary }, select: { path: true, gpxElevations: true },
+    });
+    if (!media) throw new NotFoundException();
+    const track = await this.readTrack(media.path);
+    const previous = media.gpxElevations as ElevationAnchor[] | null;
+    const current = trackPreview(track, true, previous ?? undefined);
+    if (current.enrichment === 'complete') return current;
+    try {
+      const anchors = await lookupElevations(track.segments);
+      const preview = trackPreview(track, true, anchors);
+      if (previous && previous.filter(anchor => anchor[2] !== null).length > anchors.filter(anchor => anchor[2] !== null).length)
+        return { ...current, enrichment: 'partial' as const };
+      await this.prisma.media.updateMany({ where: { id, ...gpxLibrary }, data: { gpxElevations: anchors } });
+      return preview;
+    } catch {
+      return { ...current, enrichment: 'failed' as const };
+    }
+  }
+
+  private async readTrack(path: string) {
+    const file = await readFile(gpxPath(path)).catch(() => {
+      throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
+    });
+    return parseTrack(file);
+  }
+
+  private async readPreview(path: string, elevations: Prisma.JsonValue, interactive = true) {
+    return trackPreview(await this.readTrack(path), interactive, (elevations as ElevationAnchor[] | null) ?? undefined);
+  }
+
+  async blockPreview(tx: Prisma.TransactionClient, mediaId: string) {
+    const media = await tx.media.findFirst({
+      where: { id: mediaId, ...gpxLibrary },
+    });
+    if (!media) throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
     const locked = await tx.$queryRaw<
       { id: string }[]
     >`SELECT id FROM media WHERE id = ${media.id}::uuid FOR KEY SHARE`;
-    if (!locked.length) throw new BadRequestException();
-    const file = await readFile(gpxPath(media.path)).catch(() => {
-      throw new BadRequestException();
-    });
+    if (!locked.length) throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
+    const { segments, enrichedAvailable, elevationSource } = await this.readPreview(media.path, media.gpxElevations, false);
+    return { segments, enrichedAvailable, elevationSource };
+  }
+
+  async data(tx: Prisma.TransactionClient, trail: TrailDto) {
+    if (!trail.name.trim()) throw new ContentInputError('Renseignez le nom du parcours.');
     return {
       ...trail,
       name: trail.name.trim(),
       description: trail.description.trim(),
-      mapPreview: parseGpx(file),
+      mapPreview: await this.blockPreview(tx, trail.gpxMediaId),
     };
   }
 
-  async download(articleId: string) {
+  async download(articleId: string, blockId?: string) {
+    const { path, elevations } = await this.publishedTrail(articleId, blockId, 'download');
+    const enriched = await this.enrichedDownload(path, elevations);
+    return enriched ? { stream: Readable.from([enriched]), size: enriched.length } : this.openDownload(path);
+  }
+
+  private async enrichedDownload(path: string, elevations: Prisma.JsonValue) {
+    if (!Array.isArray(elevations) || !elevations.length) return;
+    const track = await this.readTrack(path).catch(() => undefined);
+    if (!track || !hasMissingElevations(track.segments)) return;
+    const anchors: ElevationAnchor[] = [];
+    for (const entry of elevations) {
+      if (!Array.isArray(entry) || entry.length !== 3) return;
+      const [segment, point, metres] = entry;
+      if (
+        typeof segment !== 'number' || !Number.isInteger(segment) ||
+        typeof point !== 'number' || !Number.isInteger(point) || !track.segments[segment]?.[point] ||
+        (metres !== null && (typeof metres !== 'number' || !Number.isFinite(metres) || Math.abs(metres) > 12_000))
+      ) return;
+      anchors.push([segment, point, metres]);
+    }
+    // Une réponse vide, hors couverture ou sans mesure ajoutée laisse l’original en téléchargement.
+    const enriched = mergeElevations(track.segments, anchors);
+    const hasAddedAltitude = enriched.some((segment, index) => segment.some((point, position) =>
+      point.elevation !== undefined && track.segments[index][position].elevation === undefined,
+    ));
+    if (!hasAddedAltitude) return;
+    const segments = enriched.map(segment =>
+      '<trkseg>' + segment.map(({ coordinates: [lat, lon], elevation, time }) =>
+        `<trkpt lat="${gpxDecimal.format(lat)}" lon="${gpxDecimal.format(lon)}">` +
+        (elevation === undefined ? '' : `<ele>${gpxDecimal.format(elevation)}</ele>`) +
+        (time === undefined ? '' : `<time>${new Date(time).toISOString()}</time>`) + '</trkpt>',
+      ).join('') + '</trkseg>',
+    ).join('');
+    return Buffer.from('<?xml version="1.0" encoding="UTF-8"?>' +
+      '<gpx version="1.1" creator="ProjetAssos" xmlns="http://www.topografix.com/GPX/1/1">' +
+      '<metadata><desc>Altitudes du GPX complétées par le modèle IGN RGE ALTI.</desc></metadata>' +
+      `<trk>${segments}</trk></gpx>`);
+  }
+
+  async map(articleId: string, blockId?: string) {
+    const { path, trail, elevations } = await this.publishedTrail(articleId, blockId, 'map');
+    const { samples } = await this.readPreview(path, elevations);
+    const settings = trail?.mapSettings ?? defaultMapSettings;
+    const withElevation = !trail || settings.profile || trail.visibility.altitude;
+    return { samples: samples.map(segment => segment.map(point => ({
+      ...point,
+      elevation: withElevation ? point.elevation : null,
+      elevationBreak: withElevation && point.elevationBreak,
+      time: !trail || trail.visibility.dates ? point.time : null,
+      slope: settings.slopes ? point.slope : null,
+    }))) };
+  }
+
+  private async publishedTrail(articleId: string, blockId: string | undefined, access: 'map' | 'download') {
+    const version = {
+      articleId,
+      kind: 'PUBLISHED',
+      article: { status: 'PUBLISHED' },
+    } satisfies Prisma.ArticleVersionWhereInput;
+    if (blockId) {
+      const block = await this.prisma.articleBlock.findFirst({
+        where: {
+          id: blockId,
+          AND: [
+            gpxBlocks,
+            { data: { path: ['trail', 'visibility', access], equals: true } },
+          ],
+          version,
+        },
+        select: { type: true, data: true },
+      });
+      const mapBlock = block && storedMapBlock(block.type, block.data);
+      if (mapBlock?.kind !== 'randonnee' || !mapBlock.trail.gpxMediaId) throw new NotFoundException();
+      const media = await this.prisma.media.findFirst({
+        where: { id: mapBlock.trail.gpxMediaId, ...gpxLibrary },
+        select: { path: true, gpxElevations: true },
+      });
+      if (!media) throw new NotFoundException();
+      return {
+        path: media.path,
+        trail: mapBlock.trail,
+        elevations: access === 'download' || mapBlock.trail.mapPreview?.enrichedAvailable ? media.gpxElevations : null,
+      };
+    }
     const trail = await this.prisma.trail.findFirst({
       where: {
-        version: {
-          articleId,
-          kind: 'PUBLISHED',
-          article: { status: 'PUBLISHED' },
-        },
+        version,
         gpxMedia: gpxLibrary,
       },
-      include: { gpxMedia: { select: { path: true } } },
+      include: { gpxMedia: { select: { path: true, gpxElevations: true } } },
     });
     if (!trail) throw new NotFoundException();
-    return readFile(gpxPath(trail.gpxMedia.path)).catch(() => {
+    return { path: trail.gpxMedia.path, elevations: trail.gpxMedia.gpxElevations };
+  }
+
+  private async openDownload(path: string | undefined) {
+    if (!path) throw new NotFoundException();
+    const file = await open(gpxPath(path), 'r').catch(() => {
       throw new NotFoundException();
     });
+    try {
+      const stats = await file.stat();
+      if (!stats.isFile() || stats.size < 1 || stats.size > gpxSizeLimit)
+        throw new NotFoundException();
+      return { stream: file.createReadStream(), size: stats.size };
+    } catch {
+      await file.close().catch(() => {});
+      throw new NotFoundException();
+    }
   }
 }

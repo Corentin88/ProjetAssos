@@ -1,16 +1,24 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { PublicNameFormat } from '../../generated/prisma/client.js';
 import { TrailDto } from './trails.js';
+import { LocationBlockDto, TrailBlockFieldsDto, TrailMapSettingsDto, TrailVisibilityDto } from './map-blocks.dto.js';
 import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
+  IsEnum,
+  IsInt,
   IsISO8601,
   IsNotEmpty,
+  IsObject,
   IsString,
   IsUUID,
   MaxLength,
+  Max,
+  Min,
+  ArrayMinSize,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -21,6 +29,9 @@ export class CarouselDto {
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   articleIds: string[];
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt() @Min(5) @Max(20) displaySeconds?: number;
 }
 
 export const blockTypes = {
@@ -28,15 +39,103 @@ export const blockTypes = {
   'sous-titre': 'SUBHEADING',
   paragraphe: 'PARAGRAPH',
   image: 'IMAGE',
+  carrousel: 'CAROUSEL',
+  pdf: 'PDF',
   video: 'YOUTUBE',
   liste: 'LIST',
   lien: 'LINK',
   citation: 'QUOTE',
 } as const;
 
-export class BlockDto {
-  @IsIn(Object.keys(blockTypes))
-  type: keyof typeof blockTypes;
+class PdfBlockDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsIn(['integrated', 'link'])
+  presentation?: 'integrated' | 'link';
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  display?: boolean;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  download?: boolean;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsString()
+  @MaxLength(4000)
+  description?: string;
+}
+
+class VisualPdfOptionsDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  viewPdf?: boolean;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  downloadPdf?: boolean;
+}
+
+export class BlockImageDto extends VisualPdfOptionsDto {
+  @IsUUID()
+  mediaId: string;
+
+  @IsString()
+  @MaxLength(1000)
+  alt: string;
+
+  @ValidateIf((_image, value) => value !== undefined)
+  @IsBoolean()
+  decorative?: boolean;
+
+  @ValidateIf((_block, value) => value !== undefined)
+  @IsString()
+  @MaxLength(1000)
+  caption?: string;
+}
+
+export class BlockDto extends VisualPdfOptionsDto {
+  @IsIn([...Object.keys(blockTypes), 'randonnee', 'localisation'])
+  type: keyof typeof blockTypes | 'randonnee' | 'localisation';
+
+  @ValidateIf((_block, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PdfBlockDto)
+  pdf?: PdfBlockDto;
+
+  @ValidateIf((block, value) => block.type === 'carrousel' || value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(24)
+  @ArrayUnique((slide: BlockImageDto) => slide?.mediaId)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => BlockImageDto)
+  slides?: BlockImageDto[];
+
+  @ValidateIf((block, value) => block.type === 'randonnee' || value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => TrailBlockFieldsDto)
+  trail?: TrailBlockFieldsDto;
+
+  @ValidateIf((block, value) => block.type === 'randonnee' || value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => TrailVisibilityDto)
+  visibility?: TrailVisibilityDto;
+
+  @ValidateIf((_block, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => TrailMapSettingsDto)
+  mapSettings?: TrailMapSettingsDto;
+
+  @ValidateIf((block, value) => block.type === 'localisation' || value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => LocationBlockDto)
+  location?: LocationBlockDto;
 
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
@@ -57,15 +156,25 @@ export class BlockDto {
   @MaxLength(1000)
   alt?: string;
 
+  @ValidateIf((_block, value) => value !== undefined)
+  @IsBoolean()
+  decorative?: boolean;
+
   @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
+  @ArrayMaxSize(100)
   @IsString({ each: true })
   @MaxLength(4000, { each: true })
   items?: string[];
 }
 
 export class ArticleDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsEnum(PublicNameFormat)
+  authorNameFormat?: PublicNameFormat;
+
   @ValidateIf((_parent, value) => value != null)
+  @IsObject()
   @ValidateNested()
   @Type(() => TrailDto)
   trail?: TrailDto | null;
@@ -74,16 +183,20 @@ export class ArticleDto {
   titre: string;
 
   @IsArray()
+  @ArrayMaxSize(200)
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => BlockDto)
   blocks: BlockDto[];
 
   @IsArray()
+  @ArrayMaxSize(100)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   categorieIds: string[];
 
   @IsArray()
+  @ArrayMaxSize(100)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   tagIds: string[];
@@ -127,9 +240,103 @@ export class NamedDto {
   nom: string;
 }
 
+class CategoryVisualDto {
+  @ValidateIf((_visual, value) => value !== undefined)
+  @IsIn([
+    'activity', 'baby', 'bike', 'book-open', 'calendar-days', 'camera', 'chef-hat',
+    'circle-dot', 'clapperboard', 'compass', 'dices', 'drama', 'dumbbell', 'footprints',
+    'hand-heart', 'heart', 'landmark', 'leaf', 'map-pin', 'mountain', 'music', 'palette',
+    'party-popper', 'person-standing', 'plane', 'spade', 'tree-pine', 'trophy', 'users', 'utensils',
+  ])
+  icon?: string;
+
+  @ValidateIf((_visual, value) => value !== undefined)
+  @IsUUID()
+  mediaId?: string;
+}
+
+export class ClassificationDto extends NamedDto {
+  @ValidateIf((_dto, value) => value != null)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CategoryVisualDto)
+  visual?: CategoryVisualDto | null;
+}
+
 export class MediaDto extends NamedDto {
   @IsString()
-  @IsNotEmpty()
   @MaxLength(1000)
   alt: string;
+
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @ValidateIf((_media, value) => value !== undefined)
+  @IsBoolean()
+  decorative?: boolean;
+}
+
+export class MediaLibraryQuery {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  category?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  tag?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsString()
+  @MaxLength(255)
+  q?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsIn(['IMAGE', 'GPX', 'PDF', 'VISUAL'])
+  type?: 'IMAGE' | 'GPX' | 'PDF' | 'VISUAL';
+
+  @ValidateIf((_dto, value) => value !== undefined && value !== 'unfiled')
+  @IsUUID()
+  folder?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsIn(['name', 'date', 'size'])
+  sort?: 'name' | 'date' | 'size';
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  page?: number;
+}
+
+export class MediaClassificationDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  categorieIds: string[];
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  tagIds: string[];
+}
+
+export class MediaFolderDto extends NamedDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  parentId?: string;
+}
+
+export class MoveMediaDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(1000)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  ids: string[];
+
+  @ValidateIf((_dto, value) => value !== null)
+  @IsUUID()
+  folderId: string | null;
 }

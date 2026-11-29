@@ -1,12 +1,14 @@
 import { authErrorMessage } from '../../lib/auth'
 import type { AssociationPage } from '../../types'
 import { loadContent } from '../../lib/content'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { CheckCircle2, Clock, MapPin, Pencil, Save, Users } from 'lucide-react'
 import { saveAssociation, useResource } from '../../lib/community'
 import { toInputDateTime } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { BlockEditor } from '../../components/admin/BlockEditor'
+import { AddressSearch } from '../../components/admin/AddressSearch'
+import { LocationMap } from '../../components/content/LocationMap'
 import { Button, Field, Input } from '../../components/ui/form'
 import { TabPanel, Tabs } from '../../components/ui/nav'
 import { useToast } from '../../hooks/useToast'
@@ -29,6 +31,15 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
   const [blocks, setBlocks] = useState(initial.blocks)
   const [coords, setCoords] = useState({ ...initial.coordonnees })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const query = [coords.adresse, coords.codePostal, coords.ville].map(value => value.trim()).filter(Boolean).join(' ')
+
+  const deplacerMarqueur = useCallback((latitude: number, longitude: number) => {
+    setCoords(current => ({
+      ...current, latitude: String(Number(latitude.toFixed(6))), longitude: String(Number(longitude.toFixed(6))),
+    }))
+    setErreurs(({ latitude: _latitude, longitude: _longitude, ...other }) => other)
+  }, [])
 
   const setCoord = (champ: keyof typeof coords, val: string) => {
     setCoords((c) => ({ ...c, [champ]: val }))
@@ -52,6 +63,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
     }
     if (Object.keys(errs).length) {
       setErreurs(errs)
+      if (errs.latitude || errs.longitude) setAdvancedOpen(true)
       toast('Le formulaire contient des erreurs : corrigez les champs signalés.', 'erreur')
       return
     }
@@ -105,16 +117,25 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
                 </h2>
                 <div className="mt-4 flex flex-col gap-5">
                   <Field label="Adresse" htmlFor="co-adresse">
-                    <Input id="co-adresse" value={coords.adresse} onChange={(e) => setCoord('adresse', e.target.value)} invalid={!!erreurs.adresse} describedBy={erreurs.adresse ? 'co-adresse-err' : undefined} />
+                    <Input id="co-adresse" maxLength={300} value={coords.adresse} onChange={(e) => setCoord('adresse', e.target.value)} />
                   </Field>
                   <div className="grid grid-cols-2 gap-4">
                     <Field label="Code postal" htmlFor="co-cp">
-                      <Input id="co-cp" value={coords.codePostal} onChange={(e) => setCoord('codePostal', e.target.value)} invalid={!!erreurs.codePostal} describedBy={erreurs.codePostal ? 'co-cp-err' : undefined} />
+                      <Input id="co-cp" maxLength={25} value={coords.codePostal} onChange={(e) => setCoord('codePostal', e.target.value)} />
                     </Field>
                     <Field label="Ville" htmlFor="co-ville">
-                      <Input id="co-ville" value={coords.ville} onChange={(e) => setCoord('ville', e.target.value)} invalid={!!erreurs.ville} describedBy={erreurs.ville ? 'co-ville-err' : undefined} />
+                      <Input id="co-ville" maxLength={100} value={coords.ville} onChange={(e) => setCoord('ville', e.target.value)} />
                     </Field>
                   </div>
+                  <AddressSearch query={query} focusTarget="co-adresse" onSelect={match => {
+                    setCoords(current => ({
+                      ...current,
+                      adresse: match.address ?? match.label.slice(0, 300),
+                      codePostal: match.postalCode ?? current.codePostal,
+                      ville: match.city ?? current.ville,
+                    }))
+                    deplacerMarqueur(match.latitude, match.longitude)
+                  }} />
                   <Field label="Numéro de téléphone" htmlFor="co-tel">
                     <Input id="co-tel" type="tel" value={coords.telephone} onChange={(e) => setCoord('telephone', e.target.value)} invalid={!!erreurs.telephone} describedBy={erreurs.telephone ? 'co-tel-err' : undefined} />
                   </Field>
@@ -132,17 +153,27 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
                   Position de la carte interactive
                 </h2>
                 <p className="mt-2 text-[0.9375rem] text-mist">
-                  Latitude et longitude utilisées par la carte de la page publique et par le lien
-                  OpenStreetMap.
+                  Choisissez une adresse, puis faites glisser le marqueur pour affiner la position.
                 </p>
-                <div className="mt-4 grid grid-cols-2 gap-4">
-                  <Field label="Latitude" htmlFor="co-lat" error={erreurs.latitude}>
-                    <Input id="co-lat" value={coords.latitude} onChange={(e) => setCoord('latitude', e.target.value)} placeholder="48.0723" invalid={!!erreurs.latitude} describedBy={erreurs.latitude ? 'co-lat-err' : undefined} />
-                  </Field>
-                  <Field label="Longitude" htmlFor="co-lon" error={erreurs.longitude}>
-                    <Input id="co-lon" value={coords.longitude} onChange={(e) => setCoord('longitude', e.target.value)} placeholder="6.8796" invalid={!!erreurs.longitude} describedBy={erreurs.longitude ? 'co-lon-err' : undefined} />
-                  </Field>
+                <div className="mt-4">
+                  <LocationMap onMove={deplacerMarqueur} location={{
+                    title: 'Aperçu de la position de l’association', address: coords.adresse, description: '',
+                    latitude: coords.latitude.trim() ? Number(coords.latitude) : null,
+                    longitude: coords.longitude.trim() ? Number(coords.longitude) : null,
+                  }} />
                 </div>
+                <details className="mt-4 rounded-lg border border-line p-3" open={advancedOpen}
+                  onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
+                  <summary className="cursor-pointer font-bold text-forest">Options avancées</summary>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <Field label="Latitude" htmlFor="co-lat" error={erreurs.latitude}>
+                      <Input id="co-lat" inputMode="decimal" maxLength={32} value={coords.latitude} onChange={(e) => setCoord('latitude', e.target.value)} placeholder="48.0723" invalid={!!erreurs.latitude} describedBy={erreurs.latitude ? 'co-lat-err' : undefined} />
+                    </Field>
+                    <Field label="Longitude" htmlFor="co-lon" error={erreurs.longitude}>
+                      <Input id="co-lon" inputMode="decimal" maxLength={32} value={coords.longitude} onChange={(e) => setCoord('longitude', e.target.value)} placeholder="6.8796" invalid={!!erreurs.longitude} describedBy={erreurs.longitude ? 'co-lon-err' : undefined} />
+                    </Field>
+                  </div>
+                </details>
                 <h2 className="mt-8 text-xl text-forest">Réseaux sociaux</h2>
                 <div className="mt-4 flex flex-col gap-5">
                   <Field label="Page Facebook" htmlFor="co-fb" hint="Laisser vide si la page n'existe pas.">

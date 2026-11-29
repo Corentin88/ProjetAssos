@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Camera, CheckCircle2, Info } from 'lucide-react'
-import type { Avatar as AvatarSpec } from '../../types'
-import { authErrorMessage, requestEmailChange, updateAvatar, updateProfile, useCurrentUser } from '../../lib/auth'
+import type { Avatar as AvatarSpec, PublicNameFormat } from '../../types'
+import { authErrorMessage, requestEmailChange, updateAvatar, updateProfile, updatePublicName, uploadAvatar, useCurrentUser } from '../../lib/auth'
+import { publicNameOptions } from '../../lib/publicName'
 import { Avatar } from '../../components/ui/misc'
-import { Button, Field, Input } from '../../components/ui/form'
+import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 import { validateEmail } from '../../hooks/common'
@@ -20,8 +21,14 @@ export function Profil() {
   const [nouvelEmail, setNouvelEmail] = useState('')
   const [errEmail, setErrEmail] = useState('')
   const [enCours, setEnCours] = useState(false)
+  const [fichierAvatar, setFichierAvatar] = useState<File>()
+  const [photoGoogleEnEchec, setPhotoGoogleEnEchec] = useState<string>()
+  const [publicFormat, setPublicFormat] = useState<PublicNameFormat>()
 
   if (!user) return null
+  const currentFormat = user.publicNameFormat ?? 'INITIAL'
+  const chosenFormat = publicFormat ?? currentFormat
+  const publicOptions = publicNameOptions(user.prenom, user.nom)
 
   const couleurParDefaut = user.avatar.colorIndex ?? 0
   const avatarsPredefinis: AvatarSpec[] = [0, 1, 2, 3, 4, 5].map((i) => ({
@@ -100,19 +107,47 @@ export function Profil() {
         </form>
       </section>
 
+      <section aria-labelledby="titre-nom-public" className="rounded-2xl border border-line bg-white p-6">
+        <h2 id="titre-nom-public" className="text-xl text-forest">Identité publique</h2>
+        <form className="mt-4 flex flex-col items-start gap-3" onSubmit={async event => {
+          event.preventDefault()
+          if (enCours || chosenFormat === currentFormat) return
+          setEnCours(true)
+          try {
+            await updatePublicName(chosenFormat)
+            setPublicFormat(undefined)
+            toast('Votre nom public préféré a été enregistré.')
+          } catch (error) {
+            toast(authErrorMessage(error), 'erreur')
+          } finally {
+            setEnCours(false)
+          }
+        }}>
+          <Field label="Nom public préféré" htmlFor="profil-nom-public">
+            <Select id="profil-nom-public" value={chosenFormat} disabled={enCours}
+              onChange={event => setPublicFormat(event.target.value as PublicNameFormat)}>
+              <option value="FULL">{publicOptions.FULL}</option>
+              <option value="INITIAL">{publicOptions.INITIAL}</option>
+              {user.role === 'administrateur' && <option value="ADMIN">Admin</option>}
+            </Select>
+          </Field>
+          <p className="text-sm text-mist">Utilisé sur votre profil et pour vos nouvelles contributions publiques.</p>
+          <Button type="submit" disabled={enCours || chosenFormat === currentFormat}>Enregistrer le nom public</Button>
+        </form>
+      </section>
+
       {/* Avatar (§13.2) */}
       <section aria-labelledby="titre-avatar" className="rounded-2xl border border-line bg-white p-6">
         <h2 id="titre-avatar" className="text-xl text-forest">
           Mon avatar
         </h2>
         <p className="mt-2 text-[0.9375rem] text-mist">
-          Choisissez un avatar prédéfini ou l'avatar par défaut du site. L'image personnelle sera
-          importable depuis la médiathèque en phase de développement.
+          Choisissez la photo ou l’avatar affiché sur votre profil.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-4">
           <Avatar user={user} size="lg" />
           <fieldset disabled={enCours}>
-            <legend className="mb-2 font-bold">Avatars prédéfinis</legend>
+            <legend className="mb-2 font-bold">Avatars disponibles</legend>
             <ul className="flex flex-wrap gap-3">
               {avatarsPredefinis.map((av, i) => (
                 <li key={i}>
@@ -121,21 +156,36 @@ export function Profil() {
                     onClick={() => void choisirAvatar(av)}
                     aria-label={`Choisir l'avatar prédéfini ${i + 1}`}
                     aria-pressed={user.avatar.type === 'initiales' && couleurParDefaut === i}
-                    className={`h-14 w-14 rounded-full border-4 ${
+                    className={`inline-grid h-14 w-14 place-items-center rounded-full border-4 ${
                       user.avatar.type === 'initiales' && couleurParDefaut === i
                         ? 'border-ocre'
                         : 'border-transparent'
                     }`}
                   >
-                    <span
-                      className="flex h-full w-full items-center justify-center rounded-full font-bold text-white"
-                      style={{ background: ['#244D3B', '#426B50', '#9A5B22', '#5D8468', '#7C4A1B', '#24332B'][i] }}
-                    >
-                      {`${user.prenom.charAt(0)}${user.nom.charAt(0)}`.toUpperCase()}
-                    </span>
+                    <Avatar user={{ ...user, avatar: av }} size="sm" />
                   </button>
                 </li>
               ))}
+              {user.hasPersonalAvatar && (
+                <li>
+                  <Button variant="secondaire" aria-pressed={user.avatar.type === 'image'}
+                    onClick={() => void choisirAvatar({ type: 'image' })}>
+                    <Camera aria-hidden="true" className="h-5 w-5" />
+                    Ma photo personnelle
+                  </Button>
+                </li>
+              )}
+              {user.googleAvatar && user.googleAvatar !== photoGoogleEnEchec && (
+                <li>
+                  <Button variant="secondaire" aria-pressed={user.avatar.type === 'google'}
+                    onClick={() => void choisirAvatar({ type: 'google' })}>
+                    <img src={user.googleAvatar} alt="" referrerPolicy="no-referrer"
+                      className="h-7 w-7 rounded-full object-cover"
+                      onError={() => setPhotoGoogleEnEchec(user.googleAvatar)} />
+                    Photo Google
+                  </Button>
+                </li>
+              )}
               <li>
                 <button
                   type="button"
@@ -152,6 +202,31 @@ export function Profil() {
             </ul>
           </fieldset>
         </div>
+        {user.authMethods.includes('google') && (!user.googleAvatar || user.googleAvatar === photoGoogleEnEchec) && (
+          <p role="status" className="mt-3 text-mist">La photo Google est indisponible. Vous pouvez choisir un autre avatar.</p>
+        )}
+        <form className="mt-5 flex flex-col items-start gap-3" onSubmit={async event => {
+          event.preventDefault()
+          if (!fichierAvatar || enCours) return
+          const form = event.currentTarget
+          setEnCours(true)
+          try {
+            await uploadAvatar(fichierAvatar)
+            form.reset()
+            setFichierAvatar(undefined)
+            toast('Votre image personnelle a été enregistrée.')
+          } catch (error) {
+            toast(authErrorMessage(error), 'erreur')
+          } finally {
+            setEnCours(false)
+          }
+        }}>
+          <Field label="Image personnelle" htmlFor="profil-avatar" hint="JPEG, PNG ou WebP. 2 Mio maximum.">
+            <Input id="profil-avatar" type="file" accept="image/jpeg,image/png,image/webp" disabled={enCours}
+              onChange={event => setFichierAvatar(event.target.files?.[0])} />
+          </Field>
+          <Button type="submit" variant="secondaire" disabled={enCours || !fichierAvatar}>Importer mon image</Button>
+        </form>
       </section>
 
       {/* Adresse e-mail (§8) */}

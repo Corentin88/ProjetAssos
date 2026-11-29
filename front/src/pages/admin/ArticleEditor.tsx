@@ -1,5 +1,5 @@
 import { ContentImage } from '../../components/content/ContentImage'
-import { ApiError, protectedRequest } from '../../lib/auth'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -8,25 +8,31 @@ import {
   Eye,
   FileText,
   Paperclip,
+  Pencil,
   Save,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
-import type { Article, TrailFields } from '../../types'
+import type { Article, Category, PublicNameFormat } from '../../types'
+import { useCurrentUser } from '../../lib/auth'
+import { publicNameOptions } from '../../lib/publicName'
 import { db, useDb } from '../../lib/db'
 import { articleAction, saveArticle, useContentAction } from '../../lib/content'
-import { articleAuthorLabel, getMedia } from '../../lib/selectors'
+import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
+import { editableArticleBlocks } from '../../lib/mapBlocks'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
-import { TrailEditor } from '../../components/admin/TrailEditor'
 import { TrailDetails } from '../../components/content/TrailDetails'
 import { BlockEditor } from '../../components/admin/BlockEditor'
 import { MediaPicker } from '../../components/admin/MediaPicker'
+import { QuickClassification } from '../../components/admin/QuickClassification'
+import { CategoryEditDialog } from '../../components/admin/CategoryEditDialog'
+import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
-import { BlockView } from '../../components/content/BlockRenderer'
-import { Button, Field, Input, buttonClasses } from '../../components/ui/form'
+import { BlockView, estLienAutorise, youtubeId } from '../../components/content/BlockRenderer'
+import { Button, Field, Input, Select, buttonClasses } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
@@ -45,13 +51,8 @@ export function ArticleEditor() {
   return <ArticleForm key={id ?? 'nouveau'} existant={existant} />
 }
 
-function editableTrail(trail: Article['trail']): (TrailFields & { gpxMediaId?: string }) | null {
-  if (!trail) return null
-  const { name, description, distance, elevationGain, elevationLoss, duration, difficulty, gpxMediaId } = trail
-  return { name, description, distance, elevationGain, elevationLoss, duration, difficulty, gpxMediaId }
-}
-
 function ArticleForm({ existant }: { existant?: Article }) {
+  const user = useCurrentUser()
   const navigate = useNavigate()
   const { toast } = useToast()
   const effectuer = useContentAction()
@@ -59,13 +60,18 @@ function ArticleForm({ existant }: { existant?: Article }) {
 
   // État local du formulaire
   const [titre, setTitre] = useState(existant?.titre ?? '')
-  const [blocks, setBlocks] = useState(existant?.blocks ?? [])
-  const [trail, setTrail] = useState(() => editableTrail(existant?.trail))
-  const [gpxFile, setGpxFile] = useState<File | null>(null)
+  const [blocks, setBlocks] = useState(() => editableArticleBlocks(existant))
+  const [gpxEnCours, setGpxEnCours] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
-  const pendingSave = useRef(false)
+  const [validation, setValidation] = useState<'draft' | 'publish' | 'schedule' | 'reprogram' | null>(null)
   const [categorieIds, setCategorieIds] = useState<string[]>(existant?.categorieIds ?? [])
+  const [editingCategory, setEditingCategory] = useState<Category>()
+  const categoryTrigger = useRef<HTMLButtonElement>()
   const [tagIds, setTagIds] = useState<string[]>(existant?.tagIds ?? [])
+  const [authorNameFormat, setAuthorNameFormat] = useState<PublicNameFormat>(
+    existant?.authorNameFormat ?? user?.publicNameFormat ?? 'INITIAL',
+  )
+  const authorOptions = existant?.authorNameOptions ?? publicNameOptions(user?.prenom ?? '', user?.nom ?? '')
   const [coverMediaId, setCoverMediaId] = useState<string | null>(existant?.coverMediaId ?? null)
   const [pickerCouverture, setPickerCouverture] = useState(false)
   const [dateProgrammation, setDateProgrammation] = useState(
@@ -76,48 +82,101 @@ function ArticleForm({ existant }: { existant?: Article }) {
   const [parametresOuverts, setParametresOuverts] = useState(false)
 
   const enCorbeille = existant?.statut === 'corbeille'
+  const actionsBloquees = saving || gpxEnCours.length > 0
+  const dateId = existant?.statut === 'programme' ? 'art-prog-reprog' : 'art-prog'
 
-  const sauver = async () => {
-    if (blocks.some(block => block.type === 'image' && (!block.mediaId || !block.alt?.trim()))) {
-      throw new ApiError(400, 'Sélectionnez une image et renseignez son texte alternatif dans chaque bloc image.')
+  function verifier(mode: typeof validation) {
+    const errors: Record<string, string> = {}
+    if (!mode) return errors
+    if ((mode === 'schedule' || mode === 'reprogram') && !(new Date(dateProgrammation).getTime() > Date.now()))
+      errors[dateId] = 'Choisissez une date et une heure de publication futures.'
+    if (mode === 'reprogram') return errors
+    const publication = mode !== 'draft' || existant?.statut === 'programme'
+    if (publication && !titre.trim()) errors['art-titre'] = 'Renseignez le titre de l’article.'
+    for (const block of blocks) {
+      const url = block.url?.trim() ?? ''
+      if (block.type === 'image' && (!block.mediaId || (!block.decorative && !block.alt?.trim())))
+        errors[`blk-alt-${block.id}`] = 'Choisissez une image et renseignez son texte alternatif.'
+      if (block.type === 'carrousel') {
+        const slides = block.slides ?? []
+        if (publication && slides.length < 2) errors[`blk-${block.id}-slides`] = 'Ajoutez au moins deux images au carrousel.'
+        slides.forEach((slide, index) => {
+          if (!slide.decorative && !slide.alt.trim()) errors[`blk-${block.id}-slide-${index}-alt`] = 'Renseignez le texte alternatif de l’image.'
+        })
+      }
+      if (block.type === 'pdf') {
+        if (!block.mediaId || !block.text?.trim()) errors[`blk-${block.id}-pdf-title`] = 'Choisissez un PDF et renseignez son titre.'
+        else if (block.pdf?.display === false && block.pdf.download === false)
+          errors[`blk-${block.id}-pdf-access`] = 'Activez la consultation ou le téléchargement.'
+      }
+      if (block.type === 'video' && (url ? !youtubeId(url) : publication))
+        errors[`blk-${block.id}`] = url ? 'Saisissez une adresse YouTube valide.' : 'Renseignez l’adresse de la vidéo YouTube.'
+      if (block.type === 'lien' && (url ? !estLienAutorise(url) : publication))
+        errors[`blk-url-${block.id}`] = url ? 'Saisissez une adresse de lien valide.' : 'Renseignez l’adresse du lien.'
+      if (block.type === 'liste') {
+        const items = block.items?.filter(item => item.trim()) ?? []
+        if (items.length > 100 || items.some(item => Array.from(item).length > 4000))
+          errors[`blk-${block.id}`] = 'Limitez la liste à 100 éléments de 4 000 caractères chacun.'
+      }
+      if (block.type === 'randonnee') {
+        if (publication && !block.trail?.name.trim()) errors[`blk-${block.id}-name`] = 'Renseignez le nom du parcours.'
+        if (publication && !block.mediaId) errors[`blk-${block.id}-file`] = 'Importez ou choisissez un fichier GPX.'
+        const trail = block.trail
+        if (trail) {
+          for (const champ of ['distance', 'elevationGain', 'elevationLoss'] as const) {
+            if (trail[champ] != null && trail[champ] < 0)
+              errors[`blk-${block.id}-${champ}`] = 'Saisissez un nombre positif ou nul.'
+          }
+          if (trail.durationSeconds != null && (!Number.isSafeInteger(trail.durationSeconds) || trail.durationSeconds < 0))
+            errors[`blk-${block.id}-durationSeconds`] = 'Saisissez une durée en secondes entières, positive ou nulle.'
+          if (trail.elevationMin != null && trail.elevationMax != null && trail.elevationMax < trail.elevationMin)
+            errors[`blk-${block.id}-elevationMax`] = 'Saisissez une altitude supérieure ou égale au minimum.'
+          if (trail.departureAt && trail.arrivalAt && Date.parse(trail.arrivalAt) < Date.parse(trail.departureAt))
+            errors[`blk-${block.id}-arrivalAt`] = 'Saisissez une arrivée postérieure ou égale au départ.'
+        }
+      }
+      if (block.type === 'localisation') {
+        const { latitude, longitude } = block.location ?? {}
+        if ((latitude != null && Math.abs(latitude) > 90) || (longitude != null && Math.abs(longitude) > 180))
+          errors[`blk-${block.id}-latitude`] = 'Saisissez une latitude entre −90 et 90 et une longitude entre −180 et 180.'
+        else if (publication && (latitude == null || longitude == null))
+          errors[`blk-${block.id}-latitude`] = 'Placez le marqueur en recherchant l’adresse ou en saisissant les coordonnées.'
+      }
     }
-    if (pendingSave.current) throw new ApiError(409, 'Un enregistrement est déjà en cours.')
-    pendingSave.current = true
+    return errors
+  }
+
+  const erreurs = verifier(validation)
+  const soumettre = (mode: NonNullable<typeof validation>, action: () => Promise<void>) => effectuer(async () => {
+    if (actionsBloquees) return
+    const premierChamp = Object.keys(verifier(mode))[0]
+    if (premierChamp) {
+      setValidation(mode)
+      if (premierChamp === dateId) setParametresOuverts(true)
+      requestAnimationFrame(() => document.getElementById(premierChamp)?.focus())
+      return
+    }
+    setValidation(null)
     setSaving(true)
     try {
-      let gpxMediaId = trail?.gpxMediaId
-      if (trail) {
-        if (!trail.name.trim()) throw new ApiError(400, 'Renseignez le nom du parcours.')
-        if (gpxFile) {
-          if (gpxFile.size > 5 * 1024 * 1024) throw new ApiError(400, 'Le fichier GPX dépasse 5 Mio.')
-          const body = new FormData()
-          body.set('file', gpxFile)
-          gpxMediaId = (await protectedRequest<{ id: string }>('/admin/content/gpx', 'POST', body)).id
-          setTrail({ ...trail, gpxMediaId })
-          setGpxFile(null)
-        }
-        if (!gpxMediaId) throw new ApiError(400, 'Sélectionnez un fichier GPX pour le parcours.')
-      }
-      return await saveArticle({ titre, blocks, categorieIds, tagIds, coverMediaId,
-        trail: trail && gpxMediaId ? { ...trail, gpxMediaId } : null }, existant?.id)
+      await action()
     } finally {
-      pendingSave.current = false
       setSaving(false)
     }
-  }
-  const enregistrer = () => effectuer(async () => {
+  })
+  const sauver = () => saveArticle({ titre, blocks, categorieIds, tagIds, coverMediaId, authorNameFormat }, existant?.id)
+  const enregistrer = () => soumettre('draft', async () => {
     const article = await sauver()
     if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true })
     toast(existant?.statut === 'publie'
       ? 'Version de travail enregistrée. La version publique reste visible.'
       : 'Article enregistré.')
   })
-  const previsualiser = () => effectuer(async () => {
+  const previsualiser = () => soumettre('draft', async () => {
     const article = await sauver()
     navigate(`/admin/articles/${article.id}/preview`)
   })
-  const publier = () => effectuer(async () => {
-    if (!titre.trim()) throw new ApiError(400, 'Donnez un titre à l’article avant publication.')
+  const publier = () => soumettre('publish', async () => {
     const article = await sauver()
     if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true })
     await articleAction(article.id, 'publish')
@@ -129,23 +188,17 @@ function ArticleForm({ existant }: { existant?: Article }) {
       ? await articleAction(existant.id, 'discard-work', { confirmed: true }) : existant
     if (!article) return
     setTitre(article.titre)
-    setBlocks(article.blocks)
-    setTrail(editableTrail(article.trail))
-    setGpxFile(null)
+    setBlocks(editableArticleBlocks(article))
     setCategorieIds(article.categorieIds)
     setTagIds(article.tagIds)
+    setAuthorNameFormat(article.authorNameFormat ?? 'FULL')
     setCoverMediaId(article.coverMediaId)
+    setValidation(null)
     toast('Modifications annulées. La version publique reste inchangée.', 'info')
   })
-  const programmer = (sauverAvant: boolean) => effectuer(async () => {
-    if (!existant || !dateProgrammation) {
-      toast('Choisissez une date de publication.', 'erreur')
-      return
-    }
-    if (sauverAvant) {
-      if (!titre.trim()) throw new ApiError(400, 'Donnez un titre à l’article avant de le programmer.')
-      await sauver()
-    }
+  const programmer = (sauverAvant: boolean) => soumettre(sauverAvant ? 'schedule' : 'reprogram', async () => {
+    if (!existant) return
+    if (sauverAvant) await sauver()
     await articleAction(existant.id, 'schedule', { at: new Date(dateProgrammation).toISOString() })
     toast('Programmation enregistrée.')
   })
@@ -172,23 +225,24 @@ function ArticleForm({ existant }: { existant?: Article }) {
         }
       />
 
-      {/* Barre d'actions collante : reste accessible pendant la rédaction */}
+      {/* Barre d'actions collante dès 1024 px. En dessous, elle occupe plusieurs lignes et masquerait
+          l’éditeur et le menu d’ajout ; Enregistrer et Prévisualiser restent aussi disponibles sous le contenu. */}
       {!enCorbeille ? (
-        <div className="sticky top-[72px] z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:top-0">
+        <div className="relative z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:sticky lg:top-0">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:px-8">
             <Link to="/admin/articles" className={buttonClasses('blanc', 'petit')}>
               <ArrowLeft aria-hidden="true" className="h-4 w-4" />
               Retour
             </Link>
             <span className="mr-auto flex items-center gap-2">{statutBadge}</span>
-            <Button size="petit" onClick={() => enregistrer()} disabled={saving}>
+            <Button size="petit" onClick={() => enregistrer()} disabled={actionsBloquees}>
               <Save aria-hidden="true" className="h-4 w-4" />
               {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
             </Button>
             <Button
               size="petit"
               variant="secondaire"
-              onClick={previsualiser} disabled={saving}
+              onClick={previsualiser} disabled={actionsBloquees}
             >
               <Eye aria-hidden="true" className="h-4 w-4" />
               Prévisualiser
@@ -197,7 +251,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               <>
                 <Button
                   size="petit"
-                  onClick={publier} disabled={saving}
+                  onClick={publier} disabled={actionsBloquees}
                 >
                   Valider la nouvelle version
                 </Button>
@@ -205,6 +259,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
                   size="petit"
                   variant="blanc"
                   onClick={annuler}
+                  disabled={actionsBloquees}
                 >
                   Annuler les modifications
                 </Button>
@@ -215,6 +270,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
                 size="petit"
                 variant="ocre"
                 onClick={publier}
+                disabled={actionsBloquees}
               >
                 Publier
               </Button>
@@ -223,7 +279,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               size="petit"
               variant="danger"
               onClick={() => setCorbeilleConfirme(true)}
-              disabled={nouveau}
+              disabled={nouveau || actionsBloquees}
             >
               <Trash2 aria-hidden="true" className="h-4 w-4" />
               Corbeille
@@ -232,7 +288,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
         </div>
       ) : null}
 
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-[1fr_20rem]">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Colonne principale : titre + contenu par blocs */}
         <div className="flex flex-col gap-6">
           {enCorbeille ? (
@@ -268,10 +324,14 @@ function ArticleForm({ existant }: { existant?: Article }) {
               label="Titre de l'article"
               htmlFor="art-titre"
               required
+              error={erreurs['art-titre']}
             >
               <Input
                 id="art-titre"
                 value={titre}
+                maxLength={255}
+                invalid={Boolean(erreurs['art-titre'])}
+                describedBy={erreurs['art-titre'] ? 'art-titre-err' : undefined}
                 onChange={(e) => setTitre(e.target.value)}
                 placeholder="Exemple : fête du village, assemblée générale…"
                 className="text-lg"
@@ -283,22 +343,56 @@ function ArticleForm({ existant }: { existant?: Article }) {
             </p>
           </div>
 
-          <div className="carte p-6">
-            <BlockEditor blocks={blocks} onChange={setBlocks} />
-          </div>
-          <TrailEditor trail={trail} file={gpxFile} onChange={setTrail} onFile={setGpxFile} disabled={enCorbeille || saving} />
+          <section className="carte p-6">
+            <h2 className="text-xl text-forest">Résumé automatique</h2>
+            <p className="mt-2 break-words text-mist">{articleExcerpt(blocks) || 'Le premier paragraphe fournit l’extrait affiché dans les actualités.'}</p>
+          </section>
+
+          <section className="carte min-w-0 p-6">
+            <h2 className="text-xl text-forest">Image de couverture</h2>
+            {/* Priorité (§22) : couverture choisie > première image du contenu > visuel par défaut */}
+            {cover ? (
+              <figure className="mt-3">
+                <ContentImage src={mediaUrl(cover.file)} alt={cover.alt}
+                  className="aspect-video w-full rounded-xl border border-line bg-sand object-contain" />
+                {(cover.fromPdf || cover.alt) && <figcaption className="mt-2 break-words text-sm text-mist">
+                  {cover.fromPdf && <span className="block">Première page du PDF · {cover.nom}</span>}
+                  {cover.alt && <span className="block">Texte alternatif · {cover.alt}</span>}
+                </figcaption>}
+              </figure>
+            ) : (
+              <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
+                La première image du contenu sert de couverture si elle existe. Sinon, le site utilise son image par défaut ou le visuel neutre.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="secondaire" size="petit" disabled={actionsBloquees || enCorbeille} onClick={() => setPickerCouverture(true)}>
+                <Paperclip aria-hidden="true" className="h-4 w-4" />
+                {coverMediaId ? 'Remplacer la couverture' : 'Choisir une couverture'}
+              </Button>
+              {coverMediaId && <Button variant="fantome" size="petit" disabled={actionsBloquees || enCorbeille} onClick={() => setCoverMediaId(null)}>
+                Retirer la couverture
+              </Button>}
+            </div>
+          </section>
+
+          <fieldset className="carte min-w-0 p-6" disabled={enCorbeille || saving}>
+            <BlockEditor article blocks={blocks} onChange={setBlocks} errors={erreurs}
+              onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
+          </fieldset>
 
           {/* Réafficher la barre d'actions en fin de contenu : éviter de
               remonter tout l'article pour enregistrer ou publier */}
           {!enCorbeille ? (
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => enregistrer()} disabled={saving}>
+              <Button onClick={() => enregistrer()} disabled={actionsBloquees}>
                 <Save aria-hidden="true" className="h-5 w-5" />
                 {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
               </Button>
               <Button
                 variant="secondaire"
                 onClick={previsualiser}
+                disabled={actionsBloquees}
               >
                 <Eye aria-hidden="true" className="h-5 w-5" />
                 Prévisualiser
@@ -307,14 +401,14 @@ function ArticleForm({ existant }: { existant?: Article }) {
           ) : null}
         </div>
 
-        {/* Panneau de paramètres : repliable sur mobile (brief V3 §4) */}
+        {/* Panneau de paramètres repliable sous 1280 px : à côté de la barre latérale admin, deux colonnes rendraient l’éditeur trop étroit (brief V3 §4) */}
         <div className="flex flex-col gap-4">
           <button
             type="button"
             onClick={() => setParametresOuverts((o) => !o)}
             aria-expanded={parametresOuverts}
             aria-controls="panneau-parametres"
-            className="inline-flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale lg:hidden"
+            className="inline-flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale xl:hidden"
           >
             <span className="inline-flex items-center gap-2">
               <SlidersHorizontal aria-hidden="true" className="h-5 w-5" />
@@ -332,7 +426,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
           <aside
             id="panneau-parametres"
             aria-label="Propriétés de l'article"
-            className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 lg:flex`}
+            className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 xl:flex`}
           >
             <section className="carte p-6">
               <h2 className="text-xl text-forest">Statut</h2>
@@ -347,16 +441,20 @@ function ArticleForm({ existant }: { existant?: Article }) {
                   <Field
                     label="Modifier la date de publication prévue"
                     htmlFor="art-prog-reprog"
+                    error={erreurs[dateId]}
                   >
                     <Input
                       id="art-prog-reprog"
                       type="datetime-local"
                       value={dateProgrammation}
+                      invalid={Boolean(erreurs[dateId])}
+                      describedBy={erreurs[dateId] ? `${dateId}-err` : undefined}
                       onChange={(e) => setDateProgrammation(e.target.value)}
                     />
                   </Field>
                   <Button
                     variant="ocre"
+                    disabled={actionsBloquees}
                     onClick={() => programmer(false)}
                   >
                     <CalendarClock aria-hidden="true" className="h-5 w-5" />
@@ -364,6 +462,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
                   </Button>
                   <Button
                     variant="secondaire"
+                    disabled={actionsBloquees}
                     onClick={() => effectuer(async () => {
                       await articleAction(existant.id, 'cancel-schedule')
                       toast("Programmation annulée : l'article est de nouveau un brouillon.", 'info')
@@ -379,17 +478,20 @@ function ArticleForm({ existant }: { existant?: Article }) {
                     label="Programmer la publication"
                     htmlFor="art-prog"
                     hint="Date et heure futures : l'article sera publié automatiquement."
+                    error={erreurs[dateId]}
                   >
                     <div className="flex flex-col gap-3">
                       <Input
                         id="art-prog"
                         type="datetime-local"
                         value={dateProgrammation}
+                        invalid={Boolean(erreurs[dateId])}
+                        describedBy={`${dateId}-hint${erreurs[dateId] ? ` ${dateId}-err` : ''}`}
                         onChange={(e) => setDateProgrammation(e.target.value)}
                       />
                       <Button
                         variant="ocre"
-                        disabled={!existant}
+                        disabled={actionsBloquees}
                         onClick={() => programmer(true)}
                       >
                         <CalendarClock aria-hidden="true" className="h-5 w-5" />
@@ -403,10 +505,14 @@ function ArticleForm({ existant }: { existant?: Article }) {
 
             <section className="carte p-6">
               <h2 className="text-xl text-forest">Catégories</h2>
+              {!db.categories.length && (
+                <p className="mt-3 text-mist">Aucune catégorie créée. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
+              )}
               <fieldset className="mt-3 flex flex-col gap-2">
                 <legend className="sr-only">Catégories de l'article</legend>
                 {db.categories.map((c) => (
-                  <label key={c.id} className="flex items-center gap-3 rounded-xl bg-sand p-3 font-bold">
+                  <div key={c.id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-sand p-3">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 font-bold">
                     <input
                       type="checkbox"
                       checked={categorieIds.includes(c.id)}
@@ -415,20 +521,27 @@ function ArticleForm({ existant }: { existant?: Article }) {
                           e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id),
                         )
                       }
-                      className="h-5 w-5 accent-forest"
+                      className="h-5 w-5 shrink-0 accent-forest"
                     />
-                    {c.nom}
+                    <CategoryVisualMark visual={c.visual} />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{c.nom}</span>
                   </label>
+                  <button type="button" className="grid size-11 shrink-0 place-items-center rounded-lg text-forest hover:bg-leaf-pale"
+                    aria-label={`Modifier la catégorie ${c.nom}`} disabled={actionsBloquees || enCorbeille} onClick={event => {
+                      categoryTrigger.current = event.currentTarget
+                      setEditingCategory(c)
+                    }}><Pencil aria-hidden="true" className="size-5" /></button>
+                  </div>
                 ))}
               </fieldset>
-              <p className="mt-2 text-[0.875rem] text-mist">
-                Point à confirmer (cahier des charges §46) : le nombre exact de catégories
-                autorisées par article.
-              </p>
+              <QuickClassification kind="categories" onCreated={id => setCategorieIds(ids => [...ids, id])} />
             </section>
 
             <section className="carte p-6">
               <h2 className="text-xl text-forest">Tags</h2>
+              {!db.tags.length && (
+                <p className="mt-3 text-mist">Aucun tag créé. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
+              )}
               <fieldset className="mt-3 flex flex-wrap gap-2">
                 <legend className="sr-only">Tags de l'article</legend>
                 {db.tags.map((t) => {
@@ -453,36 +566,23 @@ function ArticleForm({ existant }: { existant?: Article }) {
                   )
                 })}
               </fieldset>
-              <p className="mt-2 text-[0.875rem] text-mist">
-                Le nombre maximal de tags reste à préciser.
-              </p>
+              <QuickClassification kind="tags" onCreated={id => setTagIds(ids => [...ids, id])} />
             </section>
 
             <section className="carte p-6">
-              <h2 className="text-xl text-forest">Image de couverture</h2>
-              {/* Priorité (§22) : couverture choisie > première image du contenu > visuel par défaut */}
-              {cover ? (
-                <ContentImage
-                  src={mediaUrl(cover.file)}
-                  alt={cover.alt}
-                  className="mt-3 h-40 w-full rounded-xl border border-line object-cover"
-                />
-              ) : (
-                <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-[0.9375rem] text-mist">
-                  Aucune couverture choisie : la première image du contenu sera utilisée, sinon le
-                  visuel par défaut du site.
-                </p>
-              )}
+              <Field label="Nom affiché comme auteur" htmlFor="art-auteur">
+                <Select id="art-auteur" value={authorNameFormat} onChange={event => setAuthorNameFormat(event.target.value as PublicNameFormat)}>
+                  <option value="FULL">{authorOptions.FULL}</option>
+                  <option value="INITIAL">{authorOptions.INITIAL}</option>
+                  {user?.role === 'administrateur' && <option value="ADMIN">Admin</option>}
+                </Select>
+              </Field>
+              <p className="mt-2 text-sm text-mist">Aperçu public · {authorOptions[authorNameFormat]}</p>
+            </section>
+
+            <section className="carte p-6">
+              <h2 className="text-xl text-forest">À la une</h2>
               <div className="mt-3">
-                <Button variant="secondaire" size="petit" onClick={() => setPickerCouverture(true)}>
-                  <Paperclip aria-hidden="true" className="h-4 w-4" />
-                  {cover ? 'Changer la couverture' : 'Choisir une couverture'}
-                </Button>
-                {cover ? <Button variant="fantome" size="petit" onClick={() => setCoverMediaId(null)}>
-                  Retirer la couverture
-                </Button> : null}
-              </div>
-              <div className="mt-5 border-t border-line pt-4">
                 <p className="mb-2 text-[0.9375rem] text-mist">
                   {existant?.positionCarrousel != null
                     ? `Article sélectionné à la une, position ${existant.positionCarrousel}.`
@@ -523,11 +623,16 @@ function ArticleForm({ existant }: { existant?: Article }) {
         </div>
       </div>
 
+      {editingCategory && <CategoryEditDialog category={editingCategory} onClose={() => {
+        setEditingCategory(undefined)
+        requestAnimationFrame(() => categoryTrigger.current?.focus({ preventScroll: true }))
+      }} />}
       <MediaPicker
         open={pickerCouverture}
         onClose={() => setPickerCouverture(false)}
-        titre="Choisir l'image de couverture"
-        selectionActive={coverMediaId}
+        titre="Choisir une image ou un PDF pour la couverture"
+        type="VISUAL"
+        selectionActive={cover?.sourcePdfId ?? coverMediaId}
         onChoose={(m) => setCoverMediaId(m.id)}
       />
 
@@ -573,7 +678,7 @@ export function ArticlePreview() {
   }
 
   const blocks = article.blocks
-  const cover = getMedia(article.coverMediaId ?? blocks.find(block => block.type === 'image' && block.mediaId)?.mediaId ?? 'm-visuel-defaut')
+  const cover = getMedia(article.coverMediaId ?? firstArticleImage(blocks) ?? db.defaultArticleCoverId)
 
   return (
     <div>
@@ -610,15 +715,16 @@ export function ArticlePreview() {
           <ContentImage
             src={mediaUrl(cover.file)}
             alt={cover.alt}
-            className="mt-6 aspect-[16/8] w-full rounded-2xl border border-line object-cover"
+            className={`mt-6 aspect-[16/8] w-full rounded-2xl border border-line ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
           />
-        ) : null}
+        ) : <NeutralArticleVisual className="mt-6 h-24 w-full rounded-2xl border border-line sm:h-32" />}
         <div className="mt-8 rounded-2xl border border-line bg-white p-6 md:p-10">
           <div className="block-content">
             {blocks.length === 0 ? (
               <p className="text-mist">Aucun bloc de contenu : ajoutez du contenu dans l'éditeur.</p>
             ) : (
-              blocks.map((b) => <BlockView key={b.id} block={b} />)
+              blocks.map((b) => <BlockView key={b.id} block={b}
+                articleId={['pdf', 'image', 'carrousel'].includes(b.type) ? article.id : undefined} adminPreview />)
             )}
           </div>
         </div>

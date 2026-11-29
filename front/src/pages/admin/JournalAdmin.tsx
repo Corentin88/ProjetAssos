@@ -12,6 +12,7 @@ import { ConfirmDialog } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
 
 const VARIANTS = {
+  HOME_BANNER: 'gris',
   ACCOUNT: 'vert', ARTICLE: 'bleu-vert', CATEGORY: 'gris', TAG: 'gris', COMMENT: 'ocre',
   MEDIA: 'gris', ASSOCIATION: 'gris', CONTACT_MESSAGE: 'gris', ACTIVITY_LOG: 'rouge',
 } as const

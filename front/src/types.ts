@@ -11,6 +11,7 @@ export type UserStatus = 'actif' | 'suspendu'
 
 /** Méthodes d'authentification (§5 : mot de passe, compte Google, ou les deux) */
 export type AuthMethod = 'motdepasse' | 'google'
+export type PublicNameFormat = 'FULL' | 'INITIAL' | 'ADMIN'
 
 export type ApiAvatar =
   | { kind: 'DEFAULT' }
@@ -34,18 +35,25 @@ export interface User {
   role: Role
   statut: UserStatus
   avatar: Avatar
+  hasPersonalAvatar?: boolean
+  googleAvatar?: string
   authMethods: AuthMethod[]
+  publicNameFormat?: PublicNameFormat
   createdAt: string
   lastActivityAt: string
   /** Nouvelle adresse en attente de validation (§8) */
   pendingEmail?: string
 }
 
+export type CategoryVisual = { icon: string; mediaId?: never } | { mediaId: string; icon?: never }
+
 export interface Category {
   id: string
   nom: string
   slug: string
   articleCount?: number
+  mediaCount?: number
+  visual?: CategoryVisual | null
 }
 
 export interface Tag {
@@ -53,6 +61,7 @@ export interface Tag {
   nom: string
   slug: string
   articleCount?: number
+  mediaCount?: number
 }
 
 /** Blocs de l'éditeur d'article (§18) */
@@ -61,12 +70,19 @@ export type BlockType =
   | 'sous-titre'
   | 'paragraphe'
   | 'image'
+  | 'carrousel'
+  | 'pdf'
   | 'video'
   | 'liste'
   | 'lien'
   | 'citation'
+  | 'randonnee'
+  | 'localisation'
 
-export interface Block {
+export type VisualPdfOptions = { viewPdf?: boolean; downloadPdf?: boolean }
+export type BlockImage = VisualPdfOptions & { mediaId: string; alt: string; caption?: string; decorative?: boolean }
+
+export interface Block extends VisualPdfOptions {
   id: string
   type: BlockType
   /** texte du bloc (titre, sous-titre, paragraphe, citation, libellé du lien) */
@@ -76,7 +92,17 @@ export interface Block {
   mediaId?: string
   /** texte alternatif obligatoire pour les images */
   alt?: string
+  decorative?: boolean
+  slides?: BlockImage[]
+  pdf?: { display: boolean; download: boolean; description?: string; presentation?: 'integrated' | 'link' }
   items?: string[]
+  trail?: TrailBlockFields
+  visibility?: TrailVisibility
+  mapSettings?: TrailMapSettings
+  mapPreview?: Trail['mapPreview'] | null
+  gpxAvailable?: boolean
+  elevationSource?: ElevationSource
+  location?: LocationBlockFields
 }
 
 export type ArticleStatus = 'brouillon' | 'programme' | 'publie' | 'corbeille'
@@ -89,6 +115,8 @@ export interface Article {
   auteurId: string
   auteurLabel?: string
   auteurNom?: string
+  authorNameFormat?: PublicNameFormat
+  authorNameOptions?: Record<PublicNameFormat, string>
   createdAt: string
   /** Date de publication effective (§17) */
   publishedAt: string | null
@@ -122,16 +150,68 @@ export interface TrailFields {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD'
 }
 
-export interface GpxMedia {
-  id: string
-  nom: string
-  tailleKo: number
-  usages: number
+export interface Trail extends TrailFields {
+  mapPreview: TrailMapPreview
+  gpxMediaId?: string
 }
 
-export interface Trail extends TrailFields {
-  mapPreview: { segments: [number, number][][] }
-  gpxMediaId?: string
+export interface TrailMeasurements {
+  name: string
+  distance: number | null
+  durationSeconds: number | null
+  estimatedDurationSeconds?: number | null
+  departureAt: string | null
+  arrivalAt: string | null
+  elevationGain: number | null
+  elevationLoss: number | null
+  elevationMin: number | null
+  elevationMax: number | null
+}
+
+export interface TrailBlockFields extends TrailMeasurements {
+  description: string
+  difficulty: TrailFields['difficulty'] | null
+}
+
+export type TrailVisibility = Record<
+  'distance' | 'duration' | 'dates' | 'elevation' | 'altitude' | 'difficulty' | 'description' | 'map' | 'download',
+  boolean
+> & Partial<Record<'departure' | 'arrival' | 'elevationGain' | 'elevationLoss' | 'elevationMin' | 'elevationMax' | 'estimatedDuration', boolean>>
+
+export type TrailMapSettings = {
+  slopes: boolean
+  profile: boolean
+  initialMode: 'classic' | 'slopes'
+}
+
+export type TrailSample = {
+  coordinates: [number, number]
+  distanceKm: number | null
+  elevation: number | null
+  time: string | null
+  slope: 'up' | 'down' | 'flat' | null
+  elevationBreak: boolean
+}
+
+export type TrailMapPreview = {
+  segments: [number, number][][]
+  samples?: TrailSample[][]
+}
+
+export type ElevationSource = 'gpx' | 'ign' | 'mixed' | null
+export type GpxPreview = TrailMapPreview & {
+  details: TrailMeasurements
+  elevationSource: ElevationSource
+  enrichment: 'complete' | 'pending' | 'partial' | 'failed'
+  enrichedAvailable: boolean
+}
+
+export interface LocationBlockFields {
+  title: string
+  address: string
+  description: string
+  latitude: number | null
+  longitude: number | null
 }
 
 export interface CommentEditHistory {
@@ -159,6 +239,7 @@ export interface Comment {
   /** « Utilisateur supprimé » ou nom conservé après suspension (§10, §12) */
   auteurLabel: string
   auteurAvatar?: ApiAvatar
+  isOwn?: boolean
   contenu: string
   createdAt: string
   updatedAt: string | null
@@ -174,16 +255,42 @@ export interface Comment {
 }
 
 export interface Media {
+  fromPdf?: boolean
+  sourcePdfId?: string
   id: string
   file: string
   nom: string
   tailleKo: number
   format: 'JPG' | 'PNG' | 'WebP'
   alt: string
+  decorative?: boolean
   largeur: number
   hauteur: number
   createdAt: string
   usage?: { articles: string[]; avatars: number; association: boolean }
+}
+
+interface LibraryItemFields {
+  id: string
+  nom: string
+  createdAt: string
+  tailleKo: number
+  folderId: string | null
+}
+
+export type LibraryImage = Media & LibraryItemFields & { type: 'IMAGE'; thumbnail: string }
+export type LibraryPdf = LibraryItemFields & { type: 'PDF'; originalName: string }
+export type LibraryItem = LibraryImage | LibraryPdf | (LibraryItemFields & { type: 'GPX' })
+export type LibraryDetails = LibraryItem & {
+  categorieIds: string[]
+  tagIds: string[]
+  usage: { articles: string[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[] }
+}
+
+export interface MediaFolder {
+  id: string
+  name: string
+  parentId: string | null
 }
 
 export interface ContactMessage {

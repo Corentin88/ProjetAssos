@@ -7,10 +7,13 @@ import {
   Get,
   HttpCode,
   Module,
+  NotFoundException,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   StreamableFile,
   UploadedFile,
   UseGuards,
@@ -35,12 +38,23 @@ import {
   ArticleActionDto,
   ArticleDto,
   CarouselDto,
+  ClassificationDto,
   MediaDto,
+  MediaClassificationDto,
+  MediaFolderDto,
+  MediaLibraryQuery,
+  MoveMediaDto,
   NamedDto,
 } from './content.dto.js';
 import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
+import { ContentInputError } from './content-input.error.js';
 import { MediaService } from './media.service.js';
-import { gpxSizeLimit, TrailsService } from './trails.js';
+import { pdfMaxBytes } from '../config/runtime.module.js';
+import { pdfMime } from './pdf-document.js';
+import type { PdfUpload } from './pdf-document.js';
+import { gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
+import { AddressSearchDto } from './map-blocks.dto.js';
+import { searchAddress } from './location-search.js';
 
 function snapshot(
   prisma: PrismaService,
@@ -55,15 +69,20 @@ function snapshot(
         name: true,
         slug: true,
         articles: { select: { version: { select: { articleId: true } } } },
+        _count: { select: { media: true } },
       } as const;
       const items = await articles.list(admin, tx);
       const categories = await tx.category.findMany({
-        select,
+        select: { ...select, icon: true, visualMediaId: true },
         orderBy: { name: 'asc' },
       });
       const tags = await tx.tag.findMany({ select, orderBy: { name: 'asc' } });
       const medias = await media.list(admin, tx);
-      const classify = (item: (typeof categories)[number]) => ({
+      const home = await tx.homeBanner.findUnique({
+        where: { id: 1 },
+        select: { defaultArticleCoverId: true, featuredSeconds: true },
+      });
+      const classify = (item: (typeof tags)[number]) => ({
         id: item.id,
         nom: item.name,
         slug: item.slug,
@@ -72,14 +91,21 @@ function snapshot(
               articleCount: new Set(
                 item.articles.map((a) => a.version.articleId),
               ).size,
+              mediaCount: item._count.media,
             }
           : {}),
       });
+      const visibleCategories = new Set(items.flatMap(article => article.categorieIds));
       return {
         articles: items,
-        categories: categories.map(classify),
+        categories: categories.map(item => ({
+          ...classify(item),
+          visual: admin || visibleCategories.has(item.id) ? categoryVisual(item) : null,
+        })),
         tags: tags.map(classify),
         medias,
+        defaultArticleCoverId: home?.defaultArticleCoverId ?? null,
+        featuredSeconds: home?.featuredSeconds ?? 8,
       };
     },
     {
@@ -87,6 +113,24 @@ function snapshot(
       timeout: 15000,
     },
   );
+}
+
+function pdfDownload(mode: string) {
+  if (mode !== 'view' && mode !== 'download') throw new NotFoundException();
+  return mode === 'download';
+}
+
+function pdfResponse(file: Awaited<ReturnType<MediaService['articlePdf']>>) {
+  return new StreamableFile(file.stream, { type: pdfMime, length: file.length, disposition: file.disposition });
+}
+
+async function articlePdfResponse(media: MediaService, id: string, blockId: string, mode: string, admin: boolean, slide?: number, page?: number) {
+  if (mode === 'info' || mode === 'page') {
+    if (mode === 'page' && page === undefined) throw new BadRequestException();
+    const result = await media.articlePdfRaster(id, blockId, admin, mode === 'page' ? page : undefined, slide);
+    return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'image/png' }) : result;
+  }
+  return pdfResponse(await media.articlePdf(id, blockId, pdfDownload(mode), admin, slide));
 }
 
 @Controller()
@@ -109,10 +153,38 @@ class PublicContentController {
     return new StreamableFile(file.data, { type: file.mime });
   }
 
+  @Get('articles/:id/blocks/:blockId/pdf/:mode')
+  articlePdf(@Param('id', ParseUUIDPipe) id: string, @Param('blockId', ParseUUIDPipe) blockId: string, @Param('mode') mode: string,
+    @Query('slide', new ParseIntPipe({ optional: true })) slide?: number, @Query('page', new ParseIntPipe({ optional: true })) page?: number) {
+    return articlePdfResponse(this.media, id, blockId, mode, false, slide, page);
+  }
+
   @Get('articles/:id/gpx')
   @UseGuards(AccessGuard)
-  async gpx(@Param('id', ParseUUIDPipe) id: string) {
-    return new StreamableFile(await this.trails.download(id), {
+  gpx(@Param('id', ParseUUIDPipe) id: string) {
+    return this.gpxFile(id);
+  }
+
+  @Get('articles/:id/gpx/map')
+  gpxMap(@Param('id', ParseUUIDPipe) id: string) {
+    return this.trails.map(id);
+  }
+
+  @Get('articles/:id/blocks/:blockId/gpx/map')
+  gpxBlockMap(@Param('id', ParseUUIDPipe) id: string, @Param('blockId', ParseUUIDPipe) blockId: string) {
+    return this.trails.map(id, blockId);
+  }
+
+  @Get('articles/:id/blocks/:blockId/gpx')
+  @UseGuards(AccessGuard)
+  gpxBlock(@Param('id', ParseUUIDPipe) id: string, @Param('blockId', ParseUUIDPipe) blockId: string) {
+    return this.gpxFile(id, blockId);
+  }
+
+  private async gpxFile(id: string, blockId?: string) {
+    const { stream, size } = await this.trails.download(id, blockId);
+    return new StreamableFile(stream, {
+      length: size,
       type: 'application/gpx+xml',
       disposition: 'attachment; filename="parcours.gpx"',
     });
@@ -120,13 +192,28 @@ class PublicContentController {
 }
 
 type Classification = 'categories' | 'tags';
+function categoryVisual(category: { icon: string | null; visualMediaId: string | null }) {
+  if (category.icon) return { icon: category.icon };
+  if (category.visualMediaId) return { mediaId: category.visualMediaId };
+  return null;
+}
+
 function classification(kind: string): Classification {
   if (kind !== 'categories' && kind !== 'tags') throw new BadRequestException();
   return kind;
 }
 
 const uploadOptions = {
-  limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 2 },
+  limits: {
+    fileSize: 8 * 1024 * 1024,
+    files: 1,
+    fields: 3,
+    fieldSize: 4096,
+    parts: 5,
+  },
+};
+const gpxUploadOptions = {
+  limits: { fileSize: gpxSizeLimit, files: 1, fields: 0, parts: 2 },
 };
 
 @Controller('admin/content')
@@ -149,7 +236,7 @@ class AdminContentController {
   @Patch('carousel')
   @HttpCode(204)
   carousel(@CurrentUser() actor: Principal, @Body() dto: CarouselDto) {
-    return this.articles.updateCarousel(actor, dto.articleIds);
+    return this.articles.updateCarousel(actor, dto.articleIds, dto.displaySeconds);
   }
 
   @Post('articles')
@@ -180,9 +267,9 @@ class AdminContentController {
   createClassification(
     @CurrentUser() actor: Principal,
     @Param('kind') kind: string,
-    @Body() dto: NamedDto,
+    @Body() dto: ClassificationDto,
   ) {
-    return this.classify(actor, classification(kind), dto.nom);
+    return this.classify(actor, classification(kind), dto);
   }
 
   @Patch('classification/:kind/:id')
@@ -190,9 +277,9 @@ class AdminContentController {
     @CurrentUser() actor: Principal,
     @Param('kind') kind: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: NamedDto,
+    @Body() dto: ClassificationDto,
   ) {
-    return this.classify(actor, classification(kind), dto.nom, id);
+    return this.classify(actor, classification(kind), dto, id);
   }
 
   @Delete('classification/:kind/:id')
@@ -220,21 +307,94 @@ class AdminContentController {
     });
   }
 
+  @Get('media')
+  browseMedia(@Query() query: MediaLibraryQuery) {
+    return this.media.browse(query);
+  }
+
+  @Get('media-folders')
+  mediaFolders() {
+    return this.media.folders();
+  }
+
+  @Post('media-folders')
+  createMediaFolder(@CurrentUser() actor: Principal, @Body() dto: MediaFolderDto) {
+    return this.media.createFolder(actor, dto);
+  }
+
+  @Patch('media-folders/:id')
+  @HttpCode(204)
+  renameMediaFolder(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: NamedDto) {
+    return this.media.renameFolder(actor, id, dto);
+  }
+
+  @Delete('media-folders/:id')
+  @HttpCode(204)
+  deleteMediaFolder(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ConfirmDto) {
+    return this.media.deleteFolder(actor, id, dto.confirmed);
+  }
+
+  @Patch('media/move')
+  @HttpCode(204)
+  moveMedia(@CurrentUser() actor: Principal, @Body() dto: MoveMediaDto) {
+    return this.media.move(actor, dto);
+  }
+
+  @Patch('media/:id/classification')
+  @HttpCode(204)
+  classifyMedia(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MediaClassificationDto) {
+    return this.media.classify(actor, id, dto);
+  }
+
+  @Get('media/:id')
+  mediaDetails(@Param('id', ParseUUIDPipe) id: string) {
+    return this.media.details(id);
+  }
+
+  @Get('media/:id/thumbnail')
+  async thumbnail(@Param('id', ParseUUIDPipe) id: string) {
+    const file = await this.media.file(id, true, true);
+    return new StreamableFile(file.data, { type: file.mime });
+  }
+
   @Get('media/:id/file')
   async image(@Param('id', ParseUUIDPipe) id: string) {
     const file = await this.media.file(id, true);
     return new StreamableFile(file.data, { type: file.mime });
   }
 
+  @Get('media/:id/pdf')
+  async libraryPdf(@Param('id', ParseUUIDPipe) id: string) {
+    return pdfResponse(await this.media.libraryPdf(id));
+  }
+
+  @Get('articles/:id/blocks/:blockId/pdf/:mode')
+  articlePdf(@Param('id', ParseUUIDPipe) id: string, @Param('blockId', ParseUUIDPipe) blockId: string, @Param('mode') mode: string,
+    @Query('slide', new ParseIntPipe({ optional: true })) slide?: number, @Query('page', new ParseIntPipe({ optional: true })) page?: number) {
+    return articlePdfResponse(this.media, id, blockId, mode, true, slide, page);
+  }
+
+  @Post('media/:id/pdf-visual')
+  pdfVisual(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.media.pdfVisual(actor, id);
+  }
+
+  @Post('media/pdf')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: pdfMaxBytes + 1, files: 1, fields: 1, fieldSize: 4096, parts: 3 } }))
+  uploadPdf(@CurrentUser() actor: Principal, @UploadedFile() file: PdfUpload, @Body() dto: NamedDto,
+    @Query('folderId', new ParseUUIDPipe({ optional: true })) folderId?: string) {
+    return this.media.uploadPdf(actor, file, dto, folderId);
+  }
+
   @Post('media')
-  @HttpCode(204)
   @UseInterceptors(FileInterceptor('image', uploadOptions))
   upload(
     @CurrentUser() actor: Principal,
     @UploadedFile() file: { buffer: Buffer },
     @Body() dto: MediaDto,
+    @Query('folderId', new ParseUUIDPipe({ optional: true })) folderId?: string,
   ) {
-    return this.media.write(actor, file?.buffer, dto);
+    return this.media.write(actor, file?.buffer, dto, undefined, folderId);
   }
 
   @Get('gpx')
@@ -242,10 +402,38 @@ class AdminContentController {
     return this.trails.list();
   }
 
+  @Post('locations/search')
+  @HttpCode(200)
+  findAddress(@Body() dto: AddressSearchDto) {
+    return searchAddress(dto.address);
+  }
+
+  @Get('gpx/:id/preview')
+  gpxPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.trails.preview(id);
+  }
+
+  @Post('gpx/:id/elevation')
+  @HttpCode(200)
+  enrichGpx(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.trails.enrich(actor, id);
+  }
+
+  @Post('gpx/preview')
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor('file', gpxUploadOptions))
+  previewGpxUpload(@UploadedFile() file?: { buffer: Buffer }) {
+    return parseGpxUpload(file?.buffer);
+  }
+
   @Post('gpx')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: gpxSizeLimit, files: 1, fields: 0 } }))
-  uploadGpx(@CurrentUser() actor: Principal, @UploadedFile() file?: { buffer: Buffer; originalname: string }) {
-    return this.trails.upload(actor, file?.buffer, file?.originalname);
+  @UseInterceptors(FileInterceptor('file', gpxUploadOptions))
+  uploadGpx(
+    @CurrentUser() actor: Principal,
+    @UploadedFile() file?: { buffer: Buffer; originalname: string },
+    @Query('folderId', new ParseUUIDPipe({ optional: true })) folderId?: string,
+  ) {
+    return this.trails.upload(actor, file?.buffer, file?.originalname, folderId);
   }
 
   @Patch('media/:id')
@@ -262,7 +450,7 @@ class AdminContentController {
   @HttpCode(204)
   @UseInterceptors(
     FileInterceptor('image', {
-      limits: { ...uploadOptions.limits, fields: 0 },
+      limits: { ...uploadOptions.limits, fields: 0, parts: 2 },
     }),
   )
   replace(
@@ -285,22 +473,42 @@ class AdminContentController {
   private classify(
     actor: Principal,
     kind: Classification,
-    label: string,
+    dto: ClassificationDto,
     id?: string,
   ) {
-    const name = label.trim();
+    const name = dto.nom.trim();
     if (!name) throw new BadRequestException();
+    if (dto.visual !== undefined && kind !== 'categories') throw new BadRequestException();
+    if (dto.visual && Boolean(dto.visual.icon) === Boolean(dto.visual.mediaId))
+      throw new ContentInputError('Choisissez une icône ou une image pour la catégorie.');
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
+      // Deux administrateurs peuvent créer un même libellé en parallèle.
+      const lock = kind === 'categories' ? 8476104 : 8476105;
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${lock}::bigint)`;
+      const where = { name: { equals: name, mode: 'insensitive' as const }, ...(id ? { id: { not: id } } : {}) };
+      const duplicates = kind === 'categories' ? await tx.category.count({ where }) : await tx.tag.count({ where });
+      if (duplicates) throw new ConflictException();
       const slug = contentSlug(name);
-      const item =
-        kind === 'categories'
-          ? id
-            ? await tx.category.update({ where: { id }, data: { name } })
-            : await tx.category.create({ data: { name, slug } })
-          : id
-            ? await tx.tag.update({ where: { id }, data: { name } })
-            : await tx.tag.create({ data: { name, slug } });
+      const visual = dto.visual === undefined ? {} : {
+        icon: dto.visual?.icon ?? null,
+        visualMediaId: dto.visual?.mediaId ?? null,
+      };
+      if (visual.visualMediaId && !(await tx.media.findFirst({
+        where: { id: visual.visualMediaId, type: 'IMAGE', path: { startsWith: 'content/' } },
+        select: { id: true },
+      }))) throw new ContentInputError('L’image sélectionnée est indisponible.');
+      let item: { id: string; name: string; slug: string; visual?: ReturnType<typeof categoryVisual> };
+      if (kind === 'categories') {
+        const category = id
+          ? await tx.category.update({ where: { id }, data: { name, ...visual } })
+          : await tx.category.create({ data: { name, slug, ...visual } });
+        item = { ...category, visual: categoryVisual(category) };
+      } else {
+        item = id
+          ? await tx.tag.update({ where: { id }, data: { name } })
+          : await tx.tag.create({ data: { name, slug } });
+      }
       await contentLog(
         tx,
         actor.userId,
@@ -309,7 +517,7 @@ class AdminContentController {
         id ? 'UPDATE' : 'CREATE',
         'Classement enregistré.',
       );
-      return { id: item.id, nom: item.name, slug: item.slug };
+      return { id: item.id, nom: item.name, slug: item.slug, visual: item.visual };
     });
   }
 }

@@ -22,7 +22,7 @@ export function SkipLink({ cible }: { cible: string }) {
 }
 
 // ============================================================
-// Pagination accessible (RGAA — liste de liens, page courante indiquée)
+// Pagination accessible avec état de page courante
 // ============================================================
 interface PaginationProps {
   page: number
@@ -32,7 +32,8 @@ interface PaginationProps {
 }
 
 export function Pagination({ page, totalPages, onPageChange, label = 'Pagination' }: PaginationProps) {
-  if (totalPages <= 1) return null
+  const resume = <p role="status" className="text-center font-bold text-forest">Page {page} sur {totalPages}</p>
+  if (totalPages <= 1) return <div className="mt-6">{resume}</div>
 
   const pages: (number | '...')[] = []
   if (totalPages <= 7) {
@@ -47,6 +48,7 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
 
   return (
     <nav aria-label={label} className="mt-10 flex flex-wrap items-center justify-center gap-2">
+      <div className="basis-full">{resume}</div>
       <button
         type="button"
         onClick={() => onPageChange(page - 1)}

@@ -1,21 +1,24 @@
 import { useCurrentUser } from '../../lib/auth'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, Newspaper, Search, SlidersHorizontal } from 'lucide-react'
-import { useDb } from '../../lib/db'
+import { publicContent, useDb } from '../../lib/db'
 import { articlesDuCarrousel } from '../../lib/carousel'
-import { getMedia, publishedArticles } from '../../lib/selectors'
+import { publishedArticles } from '../../lib/selectors'
 import { ArticleCarousel } from '../../components/content/ArticleCarousel'
 import { ArticleCard } from '../../components/content/ArticleCard'
+import { ArticleCategories } from '../../components/content/ArticleCategories'
 import { Button, Input, buttonClasses } from '../../components/ui/form'
 import { EmptyState } from '../../components/ui/feedback'
 import { mediaUrl } from '../../lib/assets'
 import { useScrollMemory } from '../../hooks/common'
+import { useResource } from '../../lib/community'
+import { defaultBanner } from '../../lib/homeBanner'
+import type { HomeBannerResponse } from '../../lib/homeBanner'
+import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
 
-/** Page d'accueil (§26) : priorité aux actualités — bannière d'accueil
- *  équilibrée, articles mis en avant, 5 dernières actualités, présentation
- *  courte de l'association et accès à la recherche (intégrée à la page
- *  des actualités depuis la V3). */
+/** Accueil (§26) : présentation, articles à la une, recherche et six dernières actualités. */
 export function Accueil() {
   useDb()
   useScrollMemory('accueil')
@@ -23,58 +26,73 @@ export function Accueil() {
   const utilisateur = useCurrentUser()
 
   const articles = publishedArticles()
-  const derniers = articles.slice(0, 5) // 5 derniers articles (§26)
+  const derniers = articles.slice(0, 6)
   const aLaUne = articlesDuCarrousel(articles)
-  const presentation = getMedia('m-village')
+  const [recherche, setRecherche] = useState('')
+  const criteres = new URLSearchParams()
+  if (recherche.trim()) criteres.set('q', recherche.trim())
+  const rechercheAvancee = new URLSearchParams(criteres)
+  rechercheAvancee.set('avancee', '1')
+  const { data } = useResource<HomeBannerResponse>('/home-banner')
+  const banner = data?.banner ?? defaultBanner
+  const sources = data?.banner?.images.map(image => mediaUrl(image.file)) ?? []
+  const photoSeconds = banner.photoSeconds ?? defaultBanner.photoSeconds
+  const internalLink = banner.buttonHref.startsWith('/')
+  const buttonContent = <><Newspaper aria-hidden="true" className="h-5 w-5 shrink-0" />{banner.buttonLabel}</>
 
   const lancerRecherche = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const q = String(new FormData(e.currentTarget).get('q') ?? '').trim()
-    navigate(q ? `/actualites?q=${encodeURIComponent(q)}` : '/actualites')
+    navigate({ pathname: '/actualites', search: criteres.toString() })
   }
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-5 sm:space-y-10 sm:py-8">
-      <div className="space-y-4">
+      <div>
         {/* Bannière de bienvenue équilibrée (sans monopoliser l'écran) */}
         <section
           aria-labelledby="titre-accueil"
-          className={`overflow-hidden rounded-2xl bg-forest-dark text-white ${presentation ? 'md:grid md:grid-cols-[1.1fr_1fr]' : ''}`}
+          className="overflow-hidden rounded-2xl bg-forest-dark text-white md:flex"
         >
-          <div className="focus-inverse px-5 py-4 sm:p-8 lg:px-10">
+          <div className="focus-inverse min-w-0 flex-[1.1] self-center px-5 py-6 [overflow-wrap:anywhere] sm:p-8 lg:px-10">
             <h1 id="titre-accueil" className="text-[1.75rem] leading-tight sm:text-4xl lg:text-[2.625rem]">
-              Foyer Rural d’Arches
+              {banner.title}
             </h1>
-            <p className="mt-3 max-w-lg text-base text-white/90 sm:text-lg">
-              Ateliers, culture et solidarité font vivre le village. Retrouvez les événements
-              et les nouvelles de l’association.
+            <p className="mt-3 max-w-lg whitespace-pre-line text-base text-white/90 sm:text-lg">
+              {banner.description}
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 sm:mt-5">
-              <Link to="/actualites" className={buttonClasses('blanc', 'petit')}>
-                <Newspaper aria-hidden="true" className="h-5 w-5" />
-                Voir les actualités
-              </Link>
-              {!utilisateur ? (
-                <Link
-                  to="/inscription"
-                  className="inline-flex min-h-11 items-center rounded-lg text-base font-bold text-white underline underline-offset-4 hover:text-leaf-pale"
-                >
-                  Créer un compte
-                </Link>
-              ) : null}
-            </div>
+            {(banner.buttonHref || !utilisateur) && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 sm:mt-5">
+                {banner.buttonHref && (internalLink ? (
+                  <Link to={banner.buttonHref} className={buttonClasses('blanc', 'petit')}>{buttonContent}</Link>
+                ) : (
+                  <a href={banner.buttonHref} rel="noopener noreferrer" className={buttonClasses('blanc', 'petit')}>{buttonContent}</a>
+                ))}
+                {!utilisateur ? (
+                  <Link
+                    to="/inscription"
+                    className="inline-flex min-h-11 items-center rounded-lg text-base font-bold text-white underline underline-offset-4 hover:text-leaf-pale"
+                  >
+                    Créer un compte
+                  </Link>
+                ) : null}
+              </div>
+            )}
           </div>
-          {presentation ? (
-            <div className="relative h-28 md:h-auto">
-              <img
-                src={mediaUrl(presentation.file)}
-                alt={presentation.alt}
-                className="absolute inset-0 h-full w-full object-cover object-center"
-              />
-            </div>
-          ) : null}
+          {sources.length > 0 && (
+            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} />
+          )}
         </section>
+      </div>
 
+      {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
+      {aLaUne.length > 0 ? (
+        <section aria-labelledby="titre-une">
+          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
+          <ArticleCarousel articles={aLaUne} seconds={publicContent.featuredSeconds} />
+        </section>
+      ) : null}
+
+      <div className="space-y-4">
         {/* Accès à la recherche (§26) */}
         <form
           role="search"
@@ -88,6 +106,8 @@ export function Accueil() {
               id="accueil-recherche"
               name="q"
               type="search"
+              value={recherche}
+              onChange={e => setRecherche(e.target.value)}
               placeholder="Rechercher un article"
               className="min-w-0"
             />
@@ -97,24 +117,17 @@ export function Accueil() {
             </Button>
           </div>
           <Link
-            to="/actualites?avancee=1"
+            to={{ pathname: '/actualites', search: rechercheAvancee.toString() }}
             className="inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg px-2 text-base font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale"
           >
             <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
             Recherche avancée
           </Link>
         </form>
+        <ArticleCategories filters={criteres} />
       </div>
 
-      {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
-      {aLaUne.length > 0 ? (
-        <section aria-labelledby="titre-une">
-          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
-          <ArticleCarousel articles={aLaUne} />
-        </section>
-      ) : null}
-
-      {/* Les cinq dernières actualités (§26) */}
+      {/* Les six dernières actualités (§26) */}
       <section aria-labelledby="titre-derniers">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 sm:mb-4">
           <h2 id="titre-derniers" className="text-2xl text-forest">Les dernières actualités</h2>
@@ -122,14 +135,14 @@ export function Accueil() {
             to="/actualites"
             className="inline-flex min-h-11 items-center gap-2 rounded-lg text-base font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale"
           >
-            Toutes les actualités
+            Voir toutes les actualités
             <ArrowRight aria-hidden="true" className="h-5 w-5" />
           </Link>
         </div>
         {derniers.length ? (
-          <ul className="flex flex-wrap justify-center gap-4 sm:gap-6">
+          <ul className="grid gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
             {derniers.map((a) => (
-              <li key={a.id} className="min-w-0 basis-full sm:basis-[calc((100%-1.5rem)/2)] lg:basis-[calc((100%-3rem)/3)]">
+              <li key={a.id} className="min-w-0">
                 <ArticleCard article={a} />
               </li>
             ))}

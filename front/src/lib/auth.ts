@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { ApiAvatar, Avatar, User } from '../types'
+import type { ApiAvatar, Avatar, PublicNameFormat, User } from '../types'
 
 const api = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '')
 const sessionLock = `projetassos-auth:${api}`
@@ -16,12 +16,16 @@ type ApiProfile = {
   pendingEmail: string | null
   authMethods: ('password' | 'google')[]
   avatar: ApiAvatar
+  hasPersonalAvatar?: boolean
+  publicNameFormat?: PublicNameFormat
+  googleAvatar?: string | null
 }
 
 type ApiPublicProfile = {
   id: string
   firstName: string
   lastInitial: string
+  publicName?: string
   createdAt: string
   avatar: ApiAvatar
   commentCount: number
@@ -82,6 +86,9 @@ function mapProfile(profile: ApiProfile): User {
     role: profile.role === 'ADMIN' ? 'administrateur' : 'utilisateur',
     statut: profile.status === 'ACTIVE' ? 'actif' : 'suspendu',
     avatar: mapAvatar(profile.avatar),
+    hasPersonalAvatar: profile.hasPersonalAvatar ?? profile.avatar.kind === 'PERSONAL',
+    publicNameFormat: profile.publicNameFormat ?? 'INITIAL',
+    googleAvatar: profile.googleAvatar ?? undefined,
     authMethods: profile.authMethods.map(method => method === 'password' ? 'motdepasse' : 'google'),
     createdAt: profile.createdAt,
     lastActivityAt: profile.lastActiveAt ?? profile.createdAt,
@@ -100,7 +107,7 @@ export function apiUrl(path: string) {
   return `${api}${path}`
 }
 
-export async function request<T>(path: string, method = 'GET', data?: object, token?: string, binary = false): Promise<T> {
+export async function request<T>(path: string, method = 'GET', data?: object, token?: string, binary = false, timeoutMs = 25_000): Promise<T> {
   const headers = new Headers()
   if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
@@ -109,7 +116,7 @@ export async function request<T>(path: string, method = 'GET', data?: object, to
     response = await fetch(apiUrl(path), {
       method, headers, credentials: 'include',
       body: data instanceof FormData ? data : data === undefined ? undefined : JSON.stringify(data),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     throw new ApiError(0, 'Impossible de joindre le serveur. Réessayez.')
@@ -163,15 +170,15 @@ async function activeToken() {
   return requireSameAccount(expectedId)
 }
 
-export async function protectedRequest<T>(path: string, method = 'GET', data?: object, binary = false): Promise<T> {
+export async function protectedRequest<T>(path: string, method = 'GET', data?: object, binary = false, timeoutMs?: number): Promise<T> {
   const expectedId = snapshot.user?.id
   const token = await activeToken()
   try {
-    return await request<T>(path, method, data, token, binary)
+    return await request<T>(path, method, data, token, binary, timeoutMs)
   } catch (error) {
     if (method !== 'GET' || !(error instanceof ApiError) || error.status !== 401) throw error
     await restoreSession()
-    return request<T>(path, method, data, requireSameAccount(expectedId), binary)
+    return request<T>(path, method, data, requireSameAccount(expectedId), binary, timeoutMs)
   }
 }
 
@@ -217,11 +224,25 @@ export async function updateProfile(firstName: string, lastName: string) {
   if (snapshot.user?.id === profile.id) publish({ status: 'ready', user: profile })
 }
 
+export async function updatePublicName(publicNameFormat: PublicNameFormat) {
+  const profile = mapProfile(await protectedRequest<ApiProfile>('/profiles/me/public-name', 'PATCH', { publicNameFormat }))
+  if (snapshot.user?.id === profile.id) publish({ status: 'ready', user: profile })
+}
+
 export async function updateAvatar(avatar: Avatar) {
-  const body = avatar.type === 'initiales'
-    ? { kind: 'PRESET', preset: avatar.colorIndex }
-    : { kind: 'DEFAULT' }
-  const profile = mapProfile(await protectedRequest<ApiProfile>('/profiles/me/avatar', 'PATCH', body))
+  const body = avatar.type === 'initiales' ? { kind: 'PRESET', preset: avatar.colorIndex }
+    : { kind: avatar.type === 'image' ? 'PERSONAL' : avatar.type === 'google' ? 'GOOGLE' : 'DEFAULT' }
+  await saveAvatar('PATCH', body)
+}
+
+export function uploadAvatar(file: File) {
+  const form = new FormData()
+  form.set('image', file)
+  return saveAvatar('POST', form)
+}
+
+async function saveAvatar(method: 'PATCH' | 'POST', body: object) {
+  const profile = mapProfile(await protectedRequest<ApiProfile>('/profiles/me/avatar', method, body))
   if (snapshot.user?.id === profile.id) publish({ status: 'ready', user: profile })
 }
 
@@ -234,8 +255,12 @@ export function requestPasswordReset(email: string) {
   return request('/auth/password/forgot', 'POST', { email })
 }
 
-export async function resetPassword(token: string, password: string, passwordConfirmation: string) {
-  await request('/auth/password/reset', 'POST', { token, password, passwordConfirmation })
+export function requestFirstPassword() {
+  return protectedRequest<void>('/auth/password/setup/request', 'POST')
+}
+
+export async function completePassword(token: string, password: string, passwordConfirmation: string, firstPassword: boolean) {
+  await request(`/auth/password/${firstPassword ? 'setup' : 'reset'}`, 'POST', { token, password, passwordConfirmation })
   await revalidateSession()
 }
 
@@ -277,12 +302,12 @@ export async function getPublicProfile(id: string) {
   const profile = await protectedRequest<ApiPublicProfile>(`/profiles/${encodeURIComponent(id)}`)
   return {
     id: profile.id, prenom: profile.firstName, nom: profile.lastInitial,
-    avatar: mapAvatar(profile.avatar), createdAt: profile.createdAt, commentCount: profile.commentCount,
+    avatar: mapAvatar(profile.avatar), createdAt: profile.createdAt, commentCount: profile.commentCount, publicName: profile.publicName,
   }
 }
 
 export async function fetchAvatar(path: string, signal: AbortSignal) {
-  if (!/^\/api\/v1\/profiles\/[a-f0-9-]{36}\/avatar$/i.test(path)) throw new Error('Avatar invalide')
+  if (!/^\/api\/v1\/profiles\/[a-f0-9-]{36}\/avatar(?:\?v=[a-f0-9-]{36})?$/i.test(path)) throw new Error('Avatar invalide')
   const token = await activeToken()
   const response = await fetch(`${api}${path.slice('/api/v1'.length)}`, {
     headers: { Authorization: `Bearer ${token}` }, credentials: 'include', signal,

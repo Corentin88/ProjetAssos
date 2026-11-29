@@ -3,6 +3,11 @@ import type { Block } from '../../types'
 import { Link } from 'react-router-dom'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
+import { TrailDetails } from './TrailDetails'
+import { LocationDetails } from './LocationMap'
+import { BlockCarousel } from './BlockCarousel'
+import { PdfActions } from './PdfActions'
+import { PdfReader } from './PdfReader'
 
 function lireAdresse(url: string): URL | null {
   try {
@@ -15,55 +20,95 @@ function lireAdresse(url: string): URL | null {
 /** Extrait l'identifiant YouTube d'une URL (§19 : vérification de l'URL) */
 export function youtubeId(url: string | undefined): string | null {
   const adresse = lireAdresse(url?.trim() ?? '')
-  if (!adresse || !['http:', 'https:'].includes(adresse.protocol)) return null
-  const [, route, segment] = adresse.pathname.split('/')
-  const domaine = adresse.hostname
+  if (!adresse || adresse.username || adresse.password || !['http:', 'https:'].includes(adresse.protocol)) return null
+  const domaine = adresse.host
   let id: string | null | undefined
-  if (domaine === 'youtu.be') id = route
+  if (domaine === 'youtu.be') id = adresse.pathname.slice(1)
   else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'www.youtube-nocookie.com'].includes(domaine)) {
-    if (route === 'watch') id = adresse.searchParams.get('v')
-    if (route === 'embed' || route === 'shorts') id = segment
+    id = adresse.pathname === '/watch'
+      ? adresse.searchParams.get('v')
+      : adresse.pathname.match(/^\/(?:embed|shorts)\/([^/]+)$/)?.[1]
   }
   return id && /^[\w-]{11}$/.test(id) ? id : null
 }
 
+export function estLienInterne(url: string) {
+  return /^\/(?![\/\\])[^\\\r\n\t]*$/.test(url)
+}
+
+export function estLienAutorise(url: string) {
+  if (estLienInterne(url)) return true
+  const adresse = lireAdresse(url)
+  return Boolean(adresse && !adresse.username && !adresse.password
+    && ['http:', 'https:', 'mailto:', 'tel:'].includes(adresse.protocol))
+}
+
 /** Rendu public d'une liste de blocs (§18) */
-export function BlockRenderer({ blocks }: { blocks: Block[] }) {
+export function BlockRenderer({ blocks, articleId }: { blocks: Block[]; articleId?: string }) {
   return (
     <div className="block-content [overflow-wrap:anywhere]">
       {blocks.map((b) => (
-        <BlockView key={b.id} block={b} sousPage />
+        <BlockView key={b.id} block={b} articleId={articleId} sousPage />
       ))}
     </div>
   )
 }
 
-export function BlockView({ block, sousPage = false }: { block: Block; sousPage?: boolean }) {
+export function BlockView({ block, sousPage = false, articleId, adminPreview = false }: { block: Block; sousPage?: boolean; articleId?: string; adminPreview?: boolean }) {
   const Titre = sousPage ? 'h2' : 'h3'
   const SousTitre = sousPage ? 'h3' : 'h4'
+  const pdfPath = articleId ? `${adminPreview ? '/admin/content' : ''}/articles/${articleId}/blocks/${block.id}/pdf` : undefined
   switch (block.type) {
+    case 'randonnee':
+      return block.trail ? <TrailDetails trail={block.trail} mapPreview={block.mapPreview} visibility={block.visibility}
+        mapSettings={block.mapSettings} mediaId={block.mediaId} gpxAvailable={block.gpxAvailable}
+        elevationSource={block.elevationSource}
+        articleId={articleId} blockId={block.id} /> : null
+    case 'localisation':
+      return block.location ? <LocationDetails location={block.location} /> : null
     case 'titre':
       return <Titre className="mt-8 text-forest first:mt-0">{block.text}</Titre>
     case 'sous-titre':
       return <SousTitre className="text-forest">{block.text}</SousTitre>
     case 'paragraphe':
       return <p className="whitespace-pre-line text-base leading-relaxed sm:text-lg">{block.text}</p>
+    case 'carrousel':
+      return <BlockCarousel slides={block.slides ?? []} pdfPath={pdfPath} secure={adminPreview} />
+    case 'pdf': {
+      if (!pdfPath || !block.pdf || (!block.pdf.display && !block.pdf.download)) return null
+      const title = block.text || 'Document PDF'
+      return <section className="grid min-w-0 gap-3 rounded-xl border border-line bg-sand p-4">
+        <Titre className="text-xl text-forest">{title}</Titre>
+        {block.pdf.description && <p className="whitespace-pre-line text-mist">{block.pdf.description}</p>}
+        {block.pdf.display && block.pdf.presentation === 'integrated' && <PdfReader key={pdfPath} title={title} path={pdfPath} secure={adminPreview} />}
+        <PdfActions title={title} viewPath={block.pdf.display ? `${pdfPath}/view` : undefined}
+          downloadPath={block.pdf.download ? `${pdfPath}/download` : undefined} secure={adminPreview} />
+      </section>
+    }
     case 'image': {
       const media = block.mediaId ? getMedia(block.mediaId) : undefined
       if (!media) return null
-      return (
-        <figure className="overflow-hidden rounded-2xl border border-line">
-          <ContentImage
+      // Les anciens blocs affichaient leur texte alternatif comme légende.
+      const alt = block.decorative ? '' : (block.alt || media.alt)
+      const caption = block.text ?? alt
+      const image = <ContentImage
             src={mediaUrl(media.file)}
-            alt={block.alt || media.alt}
+            alt={alt}
             width={media.largeur || undefined}
             height={media.hauteur || undefined}
             className="mx-auto h-auto max-h-[36rem] w-auto max-w-full object-contain"
             loading="lazy"
           />
-          {block.alt || media.alt ? (
+      const viewPath = pdfPath && media.fromPdf && block.viewPdf ? `${pdfPath}/view` : undefined
+      const downloadPath = pdfPath && media.fromPdf && block.downloadPdf ? `${pdfPath}/download` : undefined
+      return (
+        <figure className="overflow-hidden rounded-2xl border border-line">
+          {viewPath ? <PdfActions title={media.nom} viewPath={viewPath} downloadPath={downloadPath} secure={adminPreview}
+            preview={image} /> : image}
+          {!viewPath && downloadPath && <PdfActions title={media.nom} downloadPath={downloadPath} secure={adminPreview} />}
+          {caption ? (
             <figcaption className="bg-sand px-4 py-2 text-[0.9375rem] text-mist">
-              {block.alt || media.alt}
+              {caption}
             </figcaption>
           ) : null}
         </figure>
@@ -105,7 +150,7 @@ export function BlockView({ block, sousPage = false }: { block: Block; sousPage?
     case 'liste':
       return (
         <ul className="text-base leading-relaxed marker:text-forest sm:text-lg">
-          {(block.items ?? []).map((item, i) => (
+          {(block.items ?? []).filter(item => item.trim() !== '').map((item, i) => (
             <li key={i}>{item}</li>
           ))}
         </ul>
@@ -115,16 +160,15 @@ export function BlockView({ block, sousPage = false }: { block: Block; sousPage?
       const libelle = block.text || url
       const classe = 'inline-flex min-h-11 items-center rounded-lg font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale'
       // Les routes internes restent compatibles avec HashRouter. Les liens édités autorisent seulement les protocoles usuels.
-      if (/^\/(?![\/\\])/.test(url)) {
+      if (estLienInterne(url)) {
         return <p><Link to={url} className={classe}>{libelle}</Link></p>
       }
-      const adresse = lireAdresse(url)
-      if (!adresse || !['http:', 'https:', 'mailto:', 'tel:'].includes(adresse.protocol)) {
+      if (!estLienAutorise(url)) {
         return libelle ? <p>{libelle}</p> : null
       }
       return (
         <p>
-          <a href={adresse.href} className={classe}>{libelle}</a>
+          <a href={url} className={classe}>{libelle}</a>
         </p>
       )
     }

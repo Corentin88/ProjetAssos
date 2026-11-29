@@ -1,13 +1,13 @@
-import { useEffect } from 'react'
+import { lazy, useEffect, useRef } from 'react'
 import { loadNotifications } from './lib/community'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { matchPath, Route, Routes, useLocation } from 'react-router-dom'
 import { ErreurBoundary } from './components/ErreurBoundary'
 import { ToastProvider } from './hooks/useToast'
 import { PublicLayout } from './components/layout/PublicLayout'
 import { AdminLayout } from './components/layout/AdminLayout'
 import { RequireAdmin, RequireAuth } from './components/layout/guards'
 import { restoreSession, revalidateSession, useCurrentUser } from './lib/auth'
-import { clearAdminContent, loadContent } from './lib/content'
+import { clearAdminContent, ensureContent } from './lib/content'
 import { ContentGate } from './components/content/ContentGate'
 
 // Pages publiques
@@ -16,9 +16,10 @@ import { AssociationPage, Contact } from './pages/public/Contact'
 import { Actualites } from './pages/public/Actualites'
 import { RedirectionRecherche } from './pages/public/Recherche'
 import { ArticleDetail } from './pages/public/ArticleDetail'
-import { Connexion, Inscription, MotDePasseOublie, ReinitialiserMotDePasse } from './pages/public/AuthPages'
+import { ConfirmerMotDePasse, Connexion, Inscription, MotDePasseOublie } from './pages/public/AuthPages'
 import { ProfilPublic, ProfilPublicCommentaires } from './pages/public/ProfilPublic'
-import { Accessibilite, Confidentialite, MentionsLegales, PageIntrouvable } from './pages/public/LegalPages'
+import { Accessibilite, Confidentialite, MentionsLegales } from './pages/public/LegalPages'
+import { PageConflit, PageIntrouvable } from './pages/public/ErrorPages'
 
 // Espace personnel (§13)
 import { MonCompte } from './pages/compte/MonCompte'
@@ -29,21 +30,25 @@ import { NotificationsPage } from './pages/compte/NotificationsPage'
 import { SuppressionCompte } from './pages/compte/SuppressionCompte'
 
 // Administration
-import { Dashboard } from './pages/admin/Dashboard'
-import { ArticlesAdmin } from './pages/admin/ArticlesAdmin'
-import { ArticleEditor, ArticlePreview } from './pages/admin/ArticleEditor'
-import { CategoriesTagsAdmin } from './pages/admin/CategoriesTagsAdmin'
-import { CommentairesAdmin } from './pages/admin/CommentairesAdmin'
-import { MediasAdmin } from './pages/admin/MediasAdmin'
-import { UtilisateursAdmin, UtilisateurDetail } from './pages/admin/UtilisateursAdmin'
-import { MessagesAdmin } from './pages/admin/MessagesAdmin'
-import { AssociationAdmin } from './pages/admin/AssociationAdmin'
-import { StatistiquesAdmin } from './pages/admin/StatistiquesAdmin'
-import { JournalAdmin } from './pages/admin/JournalAdmin'
+const Dashboard = lazy(() => import('./pages/admin/Dashboard').then(module => ({ default: module.Dashboard })))
+const ArticlesAdmin = lazy(() => import('./pages/admin/ArticlesAdmin').then(module => ({ default: module.ArticlesAdmin })))
+const ArticleEditor = lazy(() => import('./pages/admin/ArticleEditor').then(module => ({ default: module.ArticleEditor })))
+const ArticlePreview = lazy(() => import('./pages/admin/ArticleEditor').then(module => ({ default: module.ArticlePreview })))
+const CategoriesTagsAdmin = lazy(() => import('./pages/admin/CategoriesTagsAdmin').then(module => ({ default: module.CategoriesTagsAdmin })))
+const CommentairesAdmin = lazy(() => import('./pages/admin/CommentairesAdmin').then(module => ({ default: module.CommentairesAdmin })))
+const MediasAdmin = lazy(() => import('./pages/admin/MediasAdmin').then(module => ({ default: module.MediasAdmin })))
+const UtilisateursAdmin = lazy(() => import('./pages/admin/UtilisateursAdmin').then(module => ({ default: module.UtilisateursAdmin })))
+const UtilisateurDetail = lazy(() => import('./pages/admin/UtilisateursAdmin').then(module => ({ default: module.UtilisateurDetail })))
+const MessagesAdmin = lazy(() => import('./pages/admin/MessagesAdmin').then(module => ({ default: module.MessagesAdmin })))
+const AssociationAdmin = lazy(() => import('./pages/admin/AssociationAdmin').then(module => ({ default: module.AssociationAdmin })))
+const AccueilAdmin = lazy(() => import('./pages/admin/AccueilAdmin').then(module => ({ default: module.AccueilAdmin })))
+const StatistiquesAdmin = lazy(() => import('./pages/admin/StatistiquesAdmin').then(module => ({ default: module.StatistiquesAdmin })))
+const JournalAdmin = lazy(() => import('./pages/admin/JournalAdmin').then(module => ({ default: module.JournalAdmin })))
 
 export default function App() {
   const { key, pathname } = useLocation()
   const user = useCurrentUser()
+  const adminOwner = useRef<string>()
   useEffect(() => {
     void restoreSession()
     const refreshProfile = () => { void revalidateSession() }
@@ -57,14 +62,19 @@ export default function App() {
     refresh()
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
-  }, [key, notificationOwner])
-  useEffect(() => { void loadContent('public') }, [pathname])
+  }, [key, pathname, notificationOwner])
   useEffect(() => {
-    if (user?.role !== 'administrateur' || user.statut !== 'actif') {
-      clearAdminContent()
-      return
+    if (matchPath('/', pathname) || matchPath('/actualites/*', pathname) || matchPath('/association', pathname)) {
+      void ensureContent('public')
     }
-    if (pathname.startsWith('/admin')) void loadContent('admin')
+  }, [pathname])
+  useEffect(() => {
+    const owner = user?.role === 'administrateur' && user.statut === 'actif' ? user.id : undefined
+    if (adminOwner.current !== owner) {
+      clearAdminContent()
+      adminOwner.current = owner
+    }
+    if (owner && matchPath('/admin/*', pathname)) void ensureContent('admin')
   }, [pathname, user?.id, user?.role, user?.statut])
 
   return (
@@ -86,7 +96,8 @@ export default function App() {
             <Route path="/connexion" element={<Connexion />} />
             <Route path="/inscription" element={<Inscription />} />
             <Route path="/mot-de-passe-oublie" element={<MotDePasseOublie />} />
-            <Route path="/reinitialiser-mot-de-passe" element={<ReinitialiserMotDePasse />} />
+            <Route path="/reinitialiser-mot-de-passe" element={<ConfirmerMotDePasse />} />
+            <Route path="/definir-mot-de-passe" element={<ConfirmerMotDePasse premierMotDePasse />} />
 
             {/* Profils publics (§14, §15) — réservés aux utilisateurs connectés */}
             <Route
@@ -120,6 +131,7 @@ export default function App() {
               <Route path="supprimer" element={<SuppressionCompte />} />
             </Route>
 
+            <Route path="/erreur/409" element={<PageConflit />} />
             <Route path="*" element={<PageIntrouvable />} />
           </Route>
 
@@ -144,9 +156,9 @@ export default function App() {
             <Route path="utilisateurs/:id" element={<UtilisateurDetail />} />
             <Route path="messages" element={<MessagesAdmin />} />
             <Route path="association" element={<AssociationAdmin />} />
+            <Route path="accueil" element={<AccueilAdmin />} />
             <Route path="statistiques" element={<StatistiquesAdmin />} />
             <Route path="journal" element={<JournalAdmin />} />
-            <Route path="*" element={<Navigate to="/admin" replace />} />
           </Route>
         </Routes>
       </ToastProvider>

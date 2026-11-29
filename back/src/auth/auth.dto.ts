@@ -3,7 +3,6 @@ import {
   Equals,
   IsEmail,
   IsEnum,
-  IsIn,
   IsInt,
   IsString,
   Length,
@@ -11,13 +10,16 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateIf,
 } from 'class-validator';
 import {
   AvatarKind,
+  PublicNameFormat,
   UserRole,
   UserStatus,
 } from '../../generated/prisma/client.js';
+import { NewPasswordLength, PasswordMaxLength } from './password-validation.js';
 
 export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -44,6 +46,11 @@ export class NamesDto {
   lastName: string;
 }
 
+export class PublicNameDto {
+  @IsEnum(PublicNameFormat)
+  publicNameFormat: PublicNameFormat;
+}
+
 export class AdminProfileDto extends NamesDto {
   @ValidateIf((_input, value) => value !== undefined)
   @Transform(({ value }) =>
@@ -56,7 +63,8 @@ export class AdminProfileDto extends NamesDto {
 
 export class LoginDto extends EmailDto {
   @IsString()
-  @Length(1, 128)
+  @MinLength(1)
+  @PasswordMaxLength()
   password: string;
 }
 
@@ -81,7 +89,7 @@ export class RegisterDto extends NamesDto {
   email: string;
 
   @IsString()
-  @Length(12, 128)
+  @NewPasswordLength()
   password: string;
 }
 
@@ -93,25 +101,26 @@ export class TokenDto {
 
 export class CompletePasswordDto extends TokenDto {
   @IsString()
-  @Length(12, 128)
+  @NewPasswordLength()
   password: string;
 
   @IsString()
-  @Length(12, 128)
+  @NewPasswordLength()
   passwordConfirmation: string;
 }
 
 export class ChangePasswordDto {
   @IsString()
-  @Length(1, 128)
+  @MinLength(1)
+  @PasswordMaxLength()
   currentPassword: string;
 
   @IsString()
-  @Length(12, 128)
+  @NewPasswordLength()
   password: string;
 
   @IsString()
-  @Length(12, 128)
+  @NewPasswordLength()
   passwordConfirmation: string;
 }
 
@@ -134,8 +143,8 @@ export class ChangeStatusDto {
 }
 
 export class AvatarDto {
-  @IsIn([AvatarKind.DEFAULT, AvatarKind.PRESET, AvatarKind.GOOGLE])
-  kind: 'DEFAULT' | 'PRESET' | 'GOOGLE';
+  @IsEnum(AvatarKind)
+  kind: AvatarKind;
 
   @ValidateIf(
     (dto) => dto.kind === AvatarKind.PRESET || dto.preset !== undefined,

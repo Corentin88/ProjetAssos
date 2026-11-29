@@ -1,12 +1,15 @@
 import { Link, useLocation, useMatch } from 'react-router-dom'
-import { CalendarDays, Newspaper, User } from 'lucide-react'
+import { CalendarDays, User } from 'lucide-react'
 import type { Article, Tag as TagType } from '../../types'
-import { articleAuthorLabel, articleCoverMediaId, getCategory, getMedia, getTag, publicBlocks } from '../../lib/selectors'
+import { articleAuthorLabel, articleCoverMediaId, articleExcerpt, getCategory, getMedia, getTag, publicBlocks } from '../../lib/selectors'
 import { formatDate } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Badge } from '../ui/feedback'
 import type { BadgeVariant } from '../ui/feedback'
+import { articleCategoryLink } from './ArticleCategories'
+import { CategoryVisualMark } from './CategoryVisualMark'
+import { NeutralArticleVisual } from './NeutralArticleVisual'
 
 /** Nombre de tags affichés directement sur la carte ; au-delà, un « +N »
  *  évite de masquer la photographie (brief §2 : traitement élégant) */
@@ -23,12 +26,6 @@ export function ArticleStatutBadge({ statut }: { statut: Article['statut'] }) {
   }
   const { label, variant } = map[statut]
   return <Badge variant={variant}>{label}</Badge>
-}
-
-function extrait(article: Article): string {
-  const blocks = publicBlocks(article)
-  const p = blocks.find((b) => b.type === 'paragraphe' && b.text)
-  return p?.text?.slice(0, 220) ?? ''
 }
 
 /** Carte d'article moderne et compacte (§25) :
@@ -56,10 +53,10 @@ export function ArticleCard({ article }: { article: Article }) {
   const origine = depuisListe || location.pathname === '/' ? `${location.pathname}${location.search}` : undefined
   const navigationArticle = origine ? { from: origine } : undefined
 
-  const lienFiltre = (critere: 'cat' | 'tag', id: string) => {
-    // Depuis les résultats, le badge remplace seulement son critère et repart à la première page.
-    const params = normaliserParametresArticles(new URLSearchParams(depuisListe ? location.search : ''))
-    params.set(critere, id)
+  const filtres = new URLSearchParams(depuisListe ? location.search : '')
+  const lienTag = (id: string) => {
+    const params = normaliserParametresArticles(filtres)
+    params.set('tag', id)
     params.delete('page')
     params.set('avancee', '1')
     return `/actualites?${params}`
@@ -74,22 +71,21 @@ export function ArticleCard({ article }: { article: Article }) {
             <img
               src={mediaUrl(cover.file)}
               alt=""
-              className="carte-article-image h-full w-full object-cover"
+              className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain' : 'carte-article-image object-cover'}`}
               loading="lazy"
             />
           ) : (
-            <span className="flex h-full w-full items-center justify-center bg-gradient-to-br from-forest to-forest-dark">
-              <Newspaper aria-hidden="true" className="h-14 w-14 text-white/20" />
-            </span>
+            <NeutralArticleVisual className="h-full w-full" />
           )}
 
           {/* Badge de catégorie, haut à gauche, toujours lisible */}
           {categorie ? (
             <Link
-              to={lienFiltre('cat', categorie.id)}
-              className="carte-article-badge absolute left-3 top-3 z-10 inline-flex min-h-8 max-w-[calc(100%-1.5rem)] items-center rounded-full bg-white px-3 text-sm font-bold text-forest shadow-sm hover:bg-leaf-pale hover:underline"
+              to={articleCategoryLink(categorie.id, filtres)}
+              className="carte-article-badge absolute left-3 top-3 z-10 inline-flex min-h-8 max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full bg-white px-3 text-sm font-bold text-forest shadow-sm hover:bg-leaf-pale hover:underline"
               title={categorie.nom}
             >
+              <CategoryVisualMark visual={categorie.visual} size="h-4 w-4" />
               <span className="truncate">{categorie.nom}</span>
               <span className="sr-only"> — filtrer les actualités par cette catégorie</span>
             </Link>
@@ -104,7 +100,7 @@ export function ArticleCard({ article }: { article: Article }) {
               {tagsVisibles.map((t) => (
                 <li key={t.id} className="min-w-0">
                   <Link
-                    to={lienFiltre('tag', t.id)}
+                    to={lienTag(t.id)}
                     className="carte-article-badge pointer-events-auto flex min-h-8 items-center rounded-full bg-bark px-2.5 text-xs font-bold text-white hover:bg-forest-dark hover:underline"
                     title={`#${t.nom}`}
                   >
@@ -153,7 +149,7 @@ export function ArticleCard({ article }: { article: Article }) {
             </Link>
           </h3>
           <p className="line-clamp-3 text-[0.9375rem] leading-relaxed text-bark/90">
-            {extrait(article)}
+            {articleExcerpt(publicBlocks(article))}
           </p>
           <p className="mt-auto pt-1">
             <span

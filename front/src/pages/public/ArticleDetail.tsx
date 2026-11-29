@@ -1,10 +1,13 @@
+import { articleCategoryLink } from '../../components/content/ArticleCategories'
+import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { useCurrentUser } from '../../lib/auth'
 import type { Comment } from '../../types'
 import { isDeletedComment, useResource } from '../../lib/community'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, Eye, MessageCircle, PencilLine, User } from 'lucide-react'
 import { useDb } from '../../lib/db'
+import { ensureContent } from '../../lib/content'
 import {
   articleAuthorLabel,
   articleCoverMediaId,
@@ -17,12 +20,14 @@ import {
 import { formatDate, formatDateTime, formatNombre } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
 import { BlockRenderer } from '../../components/content/BlockRenderer'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { TrailDetails } from '../../components/content/TrailDetails'
 import { CommentsSection } from '../../components/content/Comments'
-import { Alert, ErrorState } from '../../components/ui/feedback'
+import { Alert } from '../../components/ui/feedback'
 import { Breadcrumb } from '../../components/ui/nav'
 import { CategoryChip, TagChip } from '../../components/ui/misc'
 import { buttonClasses } from '../../components/ui/form'
+import { PageIntrouvable } from './ErrorPages'
 
 /** Détail d'un article publié (§17) + commentaires (§28) */
 export function ArticleDetail() {
@@ -52,20 +57,7 @@ export function ArticleDetail() {
   const retourListe = depuisAccueil ? '/actualites' : retourArticle
 
   if (!article) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
-        <ErrorState
-          title="Article introuvable"
-          description="Cet article n'existe pas ou n'est plus publié. Il a peut-être été retiré du site ou placé dans la corbeille."
-        />
-        <p className="mt-6 text-center">
-          <Link to={retourArticle} className="inline-flex min-h-[48px] items-center rounded-xl bg-forest px-6 font-bold text-white hover:bg-forest-dark">
-            <ArrowLeft aria-hidden="true" className="mr-2 h-5 w-5" />
-            {depuisAccueil ? 'Retour à l’accueil' : 'Retour aux actualités'}
-          </Link>
-        </p>
-      </div>
-    )
+    return <ArticleAbsent key={slug} actualites={retourListe} />
   }
 
   const coverId = articleCoverMediaId(article)
@@ -113,16 +105,12 @@ export function ArticleDetail() {
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.9375rem] text-mist">
           <span className="inline-flex items-center gap-1.5">
             <User aria-hidden="true" className="h-4 w-4" />
-            {auteur ? (
-              compteActif ? (
+            {auteur && compteActif ? (
                 <Link to={`/profil/${auteur.id}`} className="font-bold underline underline-offset-4 hover:text-forest">
                   {articleAuthorLabel(article)}
                 </Link>
-              ) : (
-                <span className="font-bold">{articleAuthorLabel(article)}</span>
-              )
             ) : (
-              <span>Utilisateur supprimé</span>
+              <span className="font-bold">{articleAuthorLabel(article)}</span>
             )}
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -153,12 +141,12 @@ export function ArticleDetail() {
         <img
           src={mediaUrl(cover.file)}
           alt={cover.alt}
-          className="mt-5 aspect-video w-full rounded-2xl border border-line object-cover sm:aspect-[2/1]"
+          className={`mt-5 aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
         />
-      ) : null}
+      ) : <NeutralArticleVisual className="mt-5 h-24 w-full rounded-2xl border border-line sm:h-32" />}
 
       <div className="mt-5 rounded-2xl border border-line bg-white p-4 sm:p-7 md:p-9">
-        <BlockRenderer blocks={publicBlocks(article)} />
+        <BlockRenderer blocks={publicBlocks(article)} articleId={article.id} />
         <div className="mt-8 border-t border-line pt-6">
           <h2 className="text-lg">Catégories et tags de l'article</h2>
           <ul className="mt-3 flex flex-wrap items-center gap-2" aria-label="Catégories et tags">
@@ -166,7 +154,7 @@ export function ArticleDetail() {
               const c = getCategory(cid)
               return c ? (
                 <li key={cid}>
-                  <CategoryChip to={`/actualites?cat=${encodeURIComponent(c.id)}`}>{c.nom}</CategoryChip>
+                  <CategoryChip to={articleCategoryLink(c.id)}><span className="inline-flex items-center gap-1.5"><CategoryVisualMark visual={c.visual} size="h-4 w-4" />{c.nom}</span></CategoryChip>
                 </li>
               ) : null
             })}
@@ -196,4 +184,22 @@ export function ArticleDetail() {
       </p>
     </article>
   )
+}
+
+function ArticleAbsent({ actualites }: { actualites: string }) {
+  const [verificationTerminee, setVerificationTerminee] = useState(false)
+
+  useEffect(() => {
+    let actif = true
+    // Un article absent du cache peut apparaître à la fin de l’actualisation en cours.
+    void Promise.resolve(ensureContent('public')).then(() => {
+      if (actif) setVerificationTerminee(true)
+    })
+    return () => { actif = false }
+  }, [])
+
+  if (!verificationTerminee) {
+    return <p className="mx-auto max-w-4xl px-4 py-10" role="status">Chargement des contenus…</p>
+  }
+  return <PageIntrouvable description="Cet article n’existe pas ou n’est plus publié." actualites={actualites} />
 }

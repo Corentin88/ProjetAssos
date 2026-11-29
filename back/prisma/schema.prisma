@@ -59,6 +59,8 @@ enum BlockType {
   SUBHEADING
   PARAGRAPH
   IMAGE
+  CAROUSEL
+  PDF
   YOUTUBE
   LIST
   LINK
@@ -147,6 +149,7 @@ enum ActivityTarget {
   ASSOCIATION
   CONTACT_MESSAGE
   ACTIVITY_LOG
+  HOME_BANNER
 
   @@map("activity_target")
 }
@@ -178,6 +181,14 @@ model User {
   @@map("users")
 }
 
+enum PublicNameFormat {
+  FULL
+  INITIAL
+  ADMIN
+
+  @@map("public_name_format")
+}
+
 model Profile {
   id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId        String     @unique @map("user_id") @db.Uuid
@@ -187,6 +198,7 @@ model Profile {
   avatarMediaId String?    @map("avatar_media_id") @db.Uuid
   avatarPreset  String?    @map("avatar_preset")
   googleAvatar  String?    @map("google_avatar")
+  publicNameFormat PublicNameFormat @default(INITIAL) @map("public_name_format")
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -262,6 +274,7 @@ model Article {
   versions      ArticleVersion[]
   comments      Comment[]
   notifications Notification[]
+  homeBannerLinks HomeBanner[]
 
   @@index([userId], map: "idx_articles_user_id")
   @@index([status, publishedAt])
@@ -274,6 +287,7 @@ model ArticleVersion {
   articleId    String             @map("article_id") @db.Uuid
   kind         ArticleVersionKind
   title        String             @db.VarChar(255)
+  authorNameFormat PublicNameFormat? @map("author_name_format")
   coverMediaId String?            @map("cover_media_id") @db.Uuid
   createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -300,10 +314,28 @@ model ArticleBlock {
 
   version ArticleVersion @relation(fields: [versionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   media   Media?         @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  slides  ArticleBlockImage[]
 
   @@unique([versionId, position])
   @@index([mediaId])
   @@map("article_blocks")
+}
+
+model ArticleBlockImage {
+  blockId  String  @map("block_id") @db.Uuid
+  position Int
+  mediaId  String  @map("media_id") @db.Uuid
+  alt      String  @db.VarChar(1000)
+  caption  String? @db.VarChar(1000)
+  viewPdf Boolean @default(false) @map("view_pdf")
+  downloadPdf Boolean @default(false) @map("download_pdf")
+
+  block ArticleBlock @relation(fields: [blockId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  media Media        @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([blockId, position])
+  @@index([mediaId])
+  @@map("article_block_images")
 }
 
 model Category {
@@ -312,9 +344,14 @@ model Category {
   slug      String   @unique @db.VarChar(255)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  icon      String?  @db.VarChar(40)
+  visualMediaId String? @map("visual_media_id") @db.Uuid
 
   articles ArticleCategory[]
+  media    Media[] @relation("MediaCategories")
+  visualMedia Media? @relation("CategoryVisual", fields: [visualMediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([visualMediaId])
   @@map("categories")
 }
 
@@ -326,6 +363,7 @@ model Tag {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   articles ArticleTag[]
+  media    Media[] @relation("MediaTags")
 
   @@map("tags")
 }
@@ -360,6 +398,7 @@ model Comment {
   articleId String        @map("article_id") @db.Uuid
   parentId  String?       @map("parent_id") @db.Uuid
   content   String?
+  publicNameFormat PublicNameFormat? @map("public_name_format")
   status    CommentStatus @default(PUBLISHED)
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -446,6 +485,52 @@ model AssociationBlock {
   @@map("association_blocks")
 }
 
+model MediaFolder {
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name     String  @db.VarChar(255)
+  parentId String? @map("parent_id") @db.Uuid
+
+  parent   MediaFolder? @relation("MediaFolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  children MediaFolder[] @relation("MediaFolderHierarchy")
+  media    Media[]
+
+  @@index([parentId], map: "idx_media_folders_parent_id")
+  @@map("media_folders")
+}
+
+model HomeBanner {
+  id          Int      @id
+  title       String   @db.VarChar(120)
+  description String   @db.VarChar(600)
+  buttonLabel String   @map("button_label") @db.VarChar(60)
+  buttonHref  String   @map("button_href") @db.VarChar(2048)
+  buttonArticleId String? @map("button_article_id") @db.Uuid
+  villagePhotoPosition Int? @map("village_photo_position")
+  photoSeconds Int @default(6) @map("photo_seconds")
+  featuredSeconds Int @default(8) @map("featured_seconds")
+  defaultArticleCoverId String? @map("default_article_cover_id") @db.Uuid
+  buttonArticle Article? @relation(fields: [buttonArticleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  defaultArticleCover Media? @relation(fields: [defaultArticleCoverId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  images      HomeBannerImage[]
+
+  @@index([buttonArticleId])
+  @@index([defaultArticleCoverId])
+  @@map("home_banner")
+}
+
+model HomeBannerImage {
+  bannerId Int        @map("banner_id")
+  mediaId  String     @map("media_id") @db.Uuid
+  position Int
+  banner   HomeBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  media    Media      @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([bannerId, mediaId])
+  @@unique([bannerId, position])
+  @@index([mediaId])
+  @@map("home_banner_images")
+}
+
 model Media {
   id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name      String      @db.VarChar(255)
@@ -454,15 +539,29 @@ model Media {
   path      String      @unique
   sizeBytes BigInt      @map("size_bytes")
   altText   String?     @map("alt_text")
+  originalName String? @map("original_name") @db.VarChar(255)
+  previewOfId String? @unique @map("preview_of_id") @db.Uuid
+  previewOf Media? @relation("PdfPreview", fields: [previewOfId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  preview Media? @relation("PdfPreview")
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  folderId  String?     @map("folder_id") @db.Uuid
+  folder    MediaFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  gpxElevations Json? @map("gpx_elevations")
+  categories Category[] @relation("MediaCategories")
+  tags Tag[] @relation("MediaTags")
 
   profiles          Profile[]
   articleCovers     ArticleVersion[]
   articleBlocks     ArticleBlock[]
+  articleBlockImages ArticleBlockImage[]
+  categoryVisuals   Category[] @relation("CategoryVisual")
   associationBlocks AssociationBlock[]
+  homeBannerImages HomeBannerImage[]
+  defaultArticleCoverBanners HomeBanner[]
   trails            Trail[]
 
+  @@index([folderId], map: "idx_media_folder_id")
   @@map("media")
 }
 

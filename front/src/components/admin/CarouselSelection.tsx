@@ -8,12 +8,14 @@ import { publicContent, useDb } from '../../lib/db'
 import { Button, Field, Select } from '../ui/form'
 import { Modal } from '../ui/overlay'
 import { Alert } from '../ui/feedback'
+import { DurationField } from './DurationField'
 
 export function CarouselSelection({ onClose }: { onClose: () => void }) {
-  const { articles } = useDb()
+  const { articles, featuredSeconds } = useDb()
   const { toast } = useToast()
   const publies = articles.filter(article => article.statut === 'publie')
   const [selection, setSelection] = useState(() => articlesSelectionnes(publies).map(article => article.id))
+  const [seconds, setSeconds] = useState(featuredSeconds)
   const [aAjouter, setAAjouter] = useState('')
   const [enCours, setEnCours] = useState(false)
   const [erreur, setErreur] = useState('')
@@ -39,8 +41,8 @@ export function CarouselSelection({ onClose }: { onClose: () => void }) {
     setEnCours(true)
     setErreur('')
     try {
-      await saveCarousel(selection)
-      toast('Sélection du carrousel enregistrée.')
+      await saveCarousel(selection, seconds)
+      toast('Articles à la une et durée enregistrés.')
       onClose()
     } catch (error) {
       setErreur(authErrorMessage(error))
@@ -53,7 +55,7 @@ export function CarouselSelection({ onClose }: { onClose: () => void }) {
     <Modal open onClose={onClose} title="Gérer le carrousel de l’accueil" footer={
       <>
         <Button variant="secondaire" disabled={enCours} onClick={onClose}>Annuler</Button>
-        <Button disabled={enCours} onClick={() => void enregistrer()}>Enregistrer la sélection</Button>
+        <Button disabled={enCours} onClick={() => void enregistrer()}>Enregistrer</Button>
       </>
     }>
       {erreur ? <Alert kind="erreur" title="Sélection non enregistrée">{erreur}</Alert> : null}
@@ -100,6 +102,11 @@ export function CarouselSelection({ onClose }: { onClose: () => void }) {
           }}>Ajouter</Button>
         </div>
       ) : null}
+      <fieldset disabled={enCours} className="mt-5 border-t border-line pt-4">
+        <DurationField id="featured-seconds" label="Temps d’affichage des articles à la une"
+          hint="Temps de lecture accordé à chaque article avant le passage automatique au suivant."
+          value={seconds} min={5} max={20} onChange={setSeconds} />
+      </fieldset>
     </Modal>
   )
 }

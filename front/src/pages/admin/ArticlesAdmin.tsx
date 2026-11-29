@@ -1,4 +1,5 @@
 import { ContentImage } from '../../components/content/ContentImage'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { CarouselSelection } from '../../components/admin/CarouselSelection'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -356,7 +357,7 @@ export function ArticlesAdmin() {
                 </thead>
                 <tbody>
                   {articles.map((a) => {
-                    const cover = getMedia(articleCoverMediaId(a))
+                    const cover = getMedia(articleCoverMediaId(a, db.defaultArticleCoverId))
                     return (
                       <tr key={a.id} className="border-b border-line align-top">
                         <td className="px-4 py-3">
@@ -367,7 +368,7 @@ export function ArticlesAdmin() {
                               className="h-14 w-20 rounded-lg object-cover"
                             />
                           ) : (
-                            <div className="h-14 w-20 rounded-lg bg-leaf-pale" aria-hidden="true" />
+                            <NeutralArticleVisual className="h-14 w-20 rounded-lg" />
                           )}
                         </td>
                         <td className="max-w-[22rem] px-4 py-3">
@@ -421,7 +422,7 @@ export function ArticlesAdmin() {
                 <li key={a.id} className="carte p-5">
                   <div className="flex gap-4">
                     {(() => {
-                      const cover = getMedia(articleCoverMediaId(a))
+                      const cover = getMedia(articleCoverMediaId(a, db.defaultArticleCoverId))
                       return cover ? (
                         <ContentImage
                           src={mediaUrl(cover.file)}
@@ -429,7 +430,7 @@ export function ArticlesAdmin() {
                           className="h-20 w-24 shrink-0 rounded-xl object-cover"
                         />
                       ) : (
-                        <div className="h-20 w-24 shrink-0 rounded-xl bg-leaf-pale" aria-hidden="true" />
+                        <NeutralArticleVisual className="h-20 w-24 shrink-0 rounded-xl" />
                       )
                     })()}
                     <div className="min-w-0">

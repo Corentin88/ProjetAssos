@@ -22,5 +22,4 @@ export const mediasSeed: Media[] = [
   { id: 'm-plan', file: 'plan-deau-foret.jpg', nom: 'plan-deau-foret.jpg', tailleKo: 398, format: 'JPG', alt: 'Plan d\'eau entouré de forêts dans les Vosges, reflets sur l\'eau', largeur: 1600, hauteur: 1067, createdAt: '2026-09-10T15:44:00' },
   { id: 'm-foret', file: 'foret-vosgienne.jpg', nom: 'foret-vosgienne.jpg', tailleKo: 356, format: 'JPG', alt: 'Sous-bois vosgien baigné de lumière traversant les sapins', largeur: 1600, hauteur: 1067, createdAt: '2026-09-02T09:14:00' },
   { id: 'm-automne', file: 'cretes-automne.jpg', nom: 'cretes-automne.jpg', tailleKo: 445, format: 'JPG', alt: 'Collines boisées aux couleurs de l\'automne, fougères dorées', largeur: 1600, hauteur: 1067, createdAt: '2026-09-10T15:40:00' },
-  { id: 'm-visuel-defaut', file: 'visuel-defaut.jpg', nom: 'visuel-defaut.jpg', tailleKo: 210, format: 'JPG', alt: 'Visuel par défaut : sentier de forêt traversant des collines boisées sous un ciel clair', largeur: 1600, hauteur: 900, createdAt: '2026-03-01T08:00:00' },
 ]
