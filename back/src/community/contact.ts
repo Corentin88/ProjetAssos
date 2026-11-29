@@ -209,6 +209,9 @@ export class AdminContactController {
   ) {
     const text = dto.message.trim();
     if (!text) throw new BadRequestException();
+    // Idempotence : l'interface génère operationId une fois par réponse rédigée. Un double clic ou une
+    // nouvelle tentative réseau renvoie le même identifiant et retrouve la même intention, sans second envoi.
+    // Le hash du texte refuse qu'un identifiant déjà utilisé serve à envoyer un autre contenu.
     const operationId = dto.operationId.toLowerCase();
     const requestHash = createHash('sha256').update(text).digest('hex');
     const reservation = await this.prisma.$transaction(async tx => {
@@ -234,6 +237,9 @@ export class AdminContactController {
     if (!reservation.recipient) return presentReply(reservation.reply);
 
     // L’appel SMTP commence seulement après la validation de l’intention en base.
+    // Tant qu'elle est PENDING ou UNCERTAIN, l'index unique contact_replies_one_unresolved_idx interdit toute
+    // autre réponse à ce message : un envoi dont l'issue est inconnue n'est jamais doublé automatiquement.
+    // Le Message-Id dérive de operationId : en cas de doute, il permet de retrouver le courriel chez le relais.
     const { email, subject } = reservation.recipient;
     const status = await this.mail.sendContactReply(
       email, `Re: ${subject.replace(/[\r\n]/g, ' ')}`, text, reservation.reply.smtpMessageId,

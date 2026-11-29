@@ -35,6 +35,7 @@ import { blockInput, presentBlocks } from '../content/articles.service.js';
 import { BlockDto } from '../content/content.dto.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
 
 class CoordinatesDto {
   @IsString() @MaxLength(300) adresse: string;
@@ -128,7 +129,7 @@ export class AssociationService {
     const blocks = input.blocks.map(blockInput);
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476104)`;
+      await lockAdvisory(tx, 'associationPage');
       const ids = [
         ...new Set(
           blocks.flatMap((block) => (block.mediaId ? [block.mediaId] : [])),

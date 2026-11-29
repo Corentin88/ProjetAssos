@@ -35,6 +35,7 @@ import {
 } from '../profiles/avatar-files.js';
 
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
 
 const operationalAdmin = {
   role: 'ADMIN',
@@ -399,7 +400,7 @@ export class AccountsService {
         await this.authorize(tx, principal, principal.userId, true);
       } else {
         // Le premier compte administrateur est créé par une commande locale explicite.
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476102)`;
+        await lockAdvisory(tx, 'adminAccounts');
         if (dto.role !== 'ADMIN') throw new ConflictException();
       }
       const existing = await tx.user.findUnique({
@@ -621,6 +622,7 @@ export class AccountsService {
     if (!candidate) throw new BadRequestException();
     return this.prisma.$transaction(
       async (tx) => {
+        // Relecture sous verrou : deux requêtes portant le même jeton passent ici l'une après l'autre.
         await lockUser(tx, candidate.userId);
         const current = await tx.accountToken.findUnique({
           where: { tokenHash: hash },
@@ -637,6 +639,8 @@ export class AccountsService {
         )
           throw new BadRequestException();
 
+        // Le jeton est consommé AVANT l'action, dans la même transaction : la seconde requête le trouve
+        // consommé et échoue ; si l'action échoue, le rollback rend le jeton à nouveau utilisable.
         await tx.accountToken.update({
           where: { id: current.id },
           data: { consumedAt: now },
@@ -668,8 +672,11 @@ export class AccountsService {
   }
 
   private async serializeAdminChanges(tx: Prisma.TransactionClient) {
-    // Deux administrateurs peuvent agir sur leur propre compte au même moment.
-    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476102)`;
+    // Deux administrateurs peuvent se rétrograder ou se suspendre mutuellement au même moment : chacun,
+    // isolément, verrait encore l'autre comme administrateur actif. Ce verrou consultatif ordonne toutes les
+    // opérations qui peuvent retirer un administrateur ; le trigger proteger_dernier_administrateur reste
+    // le dernier rempart si un autre chemin écrivait dans users. Ordre : verrou consultatif, puis comptes.
+    await lockAdvisory(tx, 'adminAccounts');
   }
 
   private async protectLastAdmin(

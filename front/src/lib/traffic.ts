@@ -60,6 +60,10 @@ export function setTrafficPreference(choice: Exclude<PrivacyChoice, 'unset'>) {
   window.dispatchEvent(new Event(preferenceEvent))
 }
 
+// Une visite commence à la première vue comptée dans l'onglet ou après 30 minutes sans vue.
+// sessionStorage est propre à chaque onglet ; la copie en mémoire couvre un navigateur sans stockage.
+// Une heure future (horloge reculée) ouvre aussi une nouvelle visite plutôt que d'en prolonger une fausse.
+// Rien n'est appelé sans consentement explicite : usePublicPageView vérifie la préférence avant tout envoi.
 function startVisit(now: number) {
   let previous = lastView
   try {

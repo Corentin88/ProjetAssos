@@ -10,6 +10,15 @@ export const operation = { info: 1, page: 2, preview: 3 } as const;
 export const status = { ok: 0, invalid: 1, unreadable: 2, tooManyPages: 3, missingPage: 4, unavailable: 5 } as const;
 const magic = Buffer.from('PA01');
 
+/**
+ * Trame d'en-tête du protocole API <-> pdf-worker (socket Unix), 12 octets :
+ *   0-3  « PA01 » (identifiant et version du protocole)
+ *   4    code d'opération (requête) ou statut (réponse)
+ *   5    numéro de page (1 à maxPage), 0 si sans objet
+ *   6-7  réservés, toujours 0 (contrôlés à la lecture)
+ *   8-11 longueur des données qui suivent, entier non signé big-endian
+ * Les plafonds maxPdfBytes et maxPngBytes bornent la mémoire des deux côtés, quelle que soit la configuration.
+ */
 export function frame(code: number, page: number, length: number) {
   const header = Buffer.alloc(frameSize);
   magic.copy(header);

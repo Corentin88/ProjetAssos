@@ -6,7 +6,7 @@ import { isDeletedComment, useResource } from '../../lib/community'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, Eye, MessageCircle, PencilLine, User } from 'lucide-react'
-import { useDb } from '../../lib/db'
+import { useDb } from '../../lib/contentStore'
 import { ensureContent } from '../../lib/content'
 import {
   articleAuthorLabel,

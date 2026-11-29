@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Pencil, Plus, Tag, Tags as TagsIcon, Trash2 } from 'lucide-react'
-import { db, useDb } from '../../lib/db'
+import { db, useDb } from '../../lib/contentStore'
 import { deleteClassification, saveClassification, useContentAction } from '../../lib/content'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Button, Field, Input } from '../../components/ui/form'

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { LibraryImage, LibraryItem } from '../../types'
-import { rememberMedia } from '../../lib/db'
+import { rememberMedia } from '../../lib/contentStore'
 import { Modal } from '../ui/overlay'
 import { Button } from '../ui/form'
 import { MediaLibrary, useMediaLibrary } from './MediaLibrary'

@@ -2,11 +2,13 @@ import { Link } from 'react-router-dom'
 import type { To } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import { AVATAR_COLORS } from '../../data/users'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
 import { fetchAvatar } from '../../lib/auth'
 import type { Avatar as AvatarSpec } from '../../types'
+
+/** Couleurs des avatars à initiales, dans l’ordre des préréglages proposés au profil. */
+export const AVATAR_COLORS = ['#20573F', '#3E7A55', '#B05F1D', '#5B9672', '#8A4A16', '#1F2C25']
 
 // ============================================================
 // Avatar — image, avatar prédéfini ou avatar par défaut (§13.2)

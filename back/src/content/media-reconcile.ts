@@ -1,12 +1,14 @@
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { storageZones } from '../storage-paths.js';
+import type { StorageZone } from '../storage-paths.js';
 import { assertStorageDirectory } from '../stored-file.js';
 
 /**
  * Concordance PostgreSQL / volume des médias, en lecture seule.
  * Ne supprime rien, ne suit aucun lien symbolique et ne lit que les répertoires de stockage connus.
  */
-export type StorageRoot = { prefix: 'content' | 'trails' | 'avatars'; directory: string; filename: RegExp };
+export type StorageRoot = StorageZone;
 export type MediaReference = { id: string; path: string };
 
 export type ReconcileReport = {
@@ -23,11 +25,8 @@ export type ReconcileReport = {
   ignored: { path: string; kind: string }[];
 };
 
-export const defaultStorageRoots = (avatarDirectory: string): StorageRoot[] => [
-  { prefix: 'content', directory: 'storage/content-images', filename: /^[a-f0-9-]{36}\.(?:jpeg|png|webp|pdf)$/ },
-  { prefix: 'trails', directory: 'storage/trails', filename: /^[a-f0-9-]{36}\.gpx$/ },
-  { prefix: 'avatars', directory: avatarDirectory, filename: /^[a-f0-9-]{36}\.webp$/ },
-];
+/** Mêmes zones et mêmes motifs que l'API : un fichier lisible par l'API n'est jamais signalé « nom inattendu ». */
+export const defaultStorageRoots = (avatarDirectory: string): StorageRoot[] => storageZones(avatarDirectory);
 
 function entryKind(entry: { isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }) {
   if (entry.isSymbolicLink()) return 'lien symbolique';

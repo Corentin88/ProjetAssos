@@ -1,7 +1,8 @@
 import { Global, Injectable, Module } from '@nestjs/common';
 import { config } from 'dotenv';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isIP } from 'node:net';
+import { storageRoot } from '../storage-paths.js';
 
 config({ path: resolve(process.cwd(), '../.env'), quiet: true });
 
@@ -27,7 +28,7 @@ export class RuntimeConfig {
   readonly googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
   readonly googleRedirectUri = `${this.apiOrigin}/api/v1/auth/google/callback`;
   readonly trustProxyIp = process.env.TRUST_PROXY_IP?.trim();
-  readonly avatarDirectory = process.env.AVATAR_DIRECTORY || 'storage/avatars';
+  readonly avatarDirectory = process.env.AVATAR_DIRECTORY || join(storageRoot, 'avatars');
 
   constructor() {
     if (this.trustProxyIp && !isIP(this.trustProxyIp)) {

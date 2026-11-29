@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
@@ -17,6 +16,7 @@ import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
 import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
+import { contentStorageDirectory, storedFilePath } from '../storage-paths.js';
 import type {
   MediaDto,
   MediaClassificationDto,
@@ -83,7 +83,6 @@ const formats = {
   png: { db: 'PNG', display: 'PNG', mime: 'image/png' },
   webp: { db: 'WEBP', display: 'WebP', mime: 'image/webp' },
 } as const;
-const directory = 'storage/content-images';
 
 @Injectable()
 export class MediaService {
@@ -415,7 +414,7 @@ export class MediaService {
     id?: string,
   ) {
     const path = `content/${randomUUID()}.${file.extension}`;
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await mkdir(contentStorageDirectory, { recursive: true, mode: 0o700 });
     await writeStoredFileDurably(this.resolve(path), file.data);
     let result;
     try {
@@ -522,6 +521,9 @@ export class MediaService {
           },
         },
       });
+      // Comptage APRÈS le FOR UPDATE de this.lock() : une référence validée par une transaction concurrente
+      // est visible ici. Les clés étrangères RESTRICT couvrent les références SQL ; le GPX référencé dans le
+      // JSON des blocs est vérifié par gpxBlockUsage, protégé par le FOR KEY SHARE de TrailsService.blockPreview.
       // L’aperçu d’un PDF est supprimé avec lui : ses usages bloquent donc aussi la suppression du PDF.
       const counts = [usage._count, ...(usage.preview ? [usage.preview._count] : [])];
       if (counts.some(count => Object.values(count).some(value => value > 0)))
@@ -543,6 +545,8 @@ export class MediaService {
       );
       return [item.path, ...(usage.preview ? [usage.preview.path] : [])];
     });
+    // Fichiers supprimés après le commit : une panne ici laisse un fichier orphelin (détecté par
+    // media-reconcile), jamais une ligne pointant vers un fichier absent.
     for (const path of paths) await this.remove(path);
   }
 
@@ -560,12 +564,11 @@ export class MediaService {
   }
 
   private resolve(path: string) {
-    const filename = /^content\/([a-f0-9-]{36}\.(?:jpeg|png|webp|pdf))$/i.exec(
-      path,
-    )?.[1];
-    if (!filename) throw new NotFoundException();
-    return join(directory, filename);
+    const file = storedFilePath('content', path);
+    if (!file) throw new NotFoundException();
+    return file;
   }
+
 
   private async remove(path: string) {
     try {

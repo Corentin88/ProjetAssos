@@ -1,4 +1,7 @@
-import { ApiError, authErrorMessage, protectedRequest } from '../../lib/auth'
+import { ApiError, authErrorMessage } from '../../lib/auth'
+import {
+  deleteContactMessage, markAllContactMessagesRead, markContactMessage, replyToContact, resolveContactReply,
+} from '../../lib/admin'
 import { useOutletContext } from 'react-router-dom'
 import type { AdminMessagesContext } from '../../components/layout/AdminLayout'
 import { useMemo, useRef, useState } from 'react'
@@ -49,7 +52,7 @@ export function MessagesAdmin() {
 
   const nonLus = data?.filter((m) => !m.lu).length ?? 0
   const markMessage = async (id: string, lu: boolean) => {
-    try { await protectedRequest(`/admin/contact/${id}/read`, 'PATCH', { lu }); await refresh() }
+    try { await markContactMessage(id, lu); await refresh() }
     catch (error) { toast(authErrorMessage(error), 'erreur') }
   }
 
@@ -71,9 +74,7 @@ export function MessagesAdmin() {
     setErreurReponse('')
     try {
       tentative.current ??= { operationId: crypto.randomUUID(), message: reponse.trim() }
-      const suivi = await protectedRequest<ContactReply>(
-        `/admin/contact/${ouvert.id}/reply`, 'POST', tentative.current, false, 40_000,
-      )
+      const suivi = await replyToContact(ouvert.id, tentative.current)
       afficherSuivi(suivi)
       await refresh()
       if (suivi.status === 'SENT') {
@@ -103,9 +104,7 @@ export function MessagesAdmin() {
     setEnvoiEnCours(true)
     setResolution(undefined)
     try {
-      afficherSuivi(await protectedRequest<ContactReply>(
-        `/admin/contact/${ouvert.id}/replies/${resolution.reply.id}`, 'PATCH', { status: resolution.status },
-      ))
+      afficherSuivi(await resolveContactReply(ouvert.id, resolution.reply.id, resolution.status))
       tentative.current = undefined
       setErreurReponse('')
       setReponse('')
@@ -134,7 +133,7 @@ export function MessagesAdmin() {
           variant="secondaire"
           disabled={nonLus === 0}
           onClick={async () => {
-            try { await protectedRequest('/admin/contact/read', 'PATCH'); await refresh() }
+            try { await markAllContactMessagesRead(); await refresh() }
             catch (error) { toast(authErrorMessage(error), 'erreur'); return }
             toast('Tous les messages sont marqués comme lus.')
           }}
@@ -355,7 +354,7 @@ export function MessagesAdmin() {
         onClose={() => setASupprimer(null)}
         onConfirm={async () => {
           if (aSupprimer) {
-            try { await protectedRequest(`/admin/contact/${aSupprimer.id}`, 'DELETE'); await refresh() }
+            try { await deleteContactMessage(aSupprimer.id); await refresh() }
             catch (error) { toast(authErrorMessage(error), 'erreur'); return }
             toast('Message supprimé.', 'info')
           }

@@ -1,5 +1,12 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
+/**
+ * Quota en mémoire par clé (adresse IP ou clé globale), en fenêtres fixes de `windowMs`.
+ * - Les fenêtres sont insérées dans l'ordre d'expiration : la purge s'arrête à la première fenêtre active.
+ * - Au-delà de `maxAddresses` clés suivies, une nouvelle clé est refusée : la mémoire reste bornée
+ *   même face à de très nombreuses adresses (le service se dégrade plutôt que de saturer).
+ * - Propre à chaque instance de l'API et remis à zéro au redémarrage.
+ */
 export class RequestLimit {
   private readonly windows = new Map<string, { until: number; count: number }>();
   private timer?: ReturnType<typeof setTimeout>;

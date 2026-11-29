@@ -39,6 +39,8 @@ async function receive(reader: PdfFrameReader, code: number) {
 }
 
 async function request(path: string, code: number, page: number) {
+  // Ouverture sans suivre de lien ; O_NONBLOCK évite qu'une FIFO placée dans le volume bloque l'API.
+  // Le worker ne voit jamais le volume : il reçoit les octets du PDF par le socket.
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const file = await open(path, flags).catch(() => null);
   if (!file) throw new NotFoundException();
@@ -49,6 +51,7 @@ async function request(path: string, code: number, page: number) {
     if (size < 1 || size > maxPdfBytes)
       throw new ContentInputError('Ce PDF dépasse la taille autorisée pour la conversion ou est vide.');
     const socket = connect({ path: process.env.PDF_WORKER_SOCKET ?? socketPath, allowHalfOpen: true });
+    // Échéance globale (requestTimeoutMs) : détruire le socket interrompt aussi la conversion côté worker.
     const deadline = setTimeout(() => socket.destroy(new Error('Délai de conversion PDF dépassé.')), requestTimeoutMs);
     try {
       const response = receive(new PdfFrameReader(socket), code);

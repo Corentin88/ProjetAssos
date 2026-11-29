@@ -30,7 +30,6 @@ import {
 } from '../auth/access.guard.js';
 import { ConfirmDto } from '../auth/auth.dto.js';
 import { AuthModule } from '../auth/auth.module.js';
-import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { ArticlesService } from './articles.service.js';
@@ -46,8 +45,6 @@ import {
   MoveMediaDto,
   NamedDto,
 } from './content.dto.js';
-import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
-import { ContentInputError } from './content-input.error.js';
 import { MediaService } from './media.service.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
 import { pdfMime } from './pdf-document.js';
@@ -56,6 +53,7 @@ import { gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
 import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
 import { InvalidatePublicContent, PublicContentCache } from './public-content-cache.js';
+import { categoryVisual, classification, ClassificationService } from './classification.service.js';
 
 function snapshot(
   prisma: PrismaService,
@@ -193,18 +191,6 @@ class PublicContentController {
   }
 }
 
-type Classification = 'categories' | 'tags';
-function categoryVisual(category: { icon: string | null; visualMediaId: string | null }) {
-  if (category.icon) return { icon: category.icon };
-  if (category.visualMediaId) return { mediaId: category.visualMediaId };
-  return null;
-}
-
-function classification(kind: string): Classification {
-  if (kind !== 'categories' && kind !== 'tags') throw new BadRequestException();
-  return kind;
-}
-
 const uploadOptions = {
   limits: {
     fileSize: 8 * 1024 * 1024,
@@ -227,8 +213,8 @@ class AdminContentController {
     private readonly prisma: PrismaService,
     private readonly articles: ArticlesService,
     private readonly media: MediaService,
-    private readonly sessions: SessionService,
     private readonly trails: TrailsService,
+    private readonly classifications: ClassificationService,
   ) {}
 
   @Get()
@@ -272,7 +258,7 @@ class AdminContentController {
     @Param('kind') kind: string,
     @Body() dto: ClassificationDto,
   ) {
-    return this.classify(actor, classification(kind), dto);
+    return this.classifications.save(actor, classification(kind), dto);
   }
 
   @Patch('classification/:kind/:id')
@@ -282,7 +268,7 @@ class AdminContentController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ClassificationDto,
   ) {
-    return this.classify(actor, classification(kind), dto, id);
+    return this.classifications.save(actor, classification(kind), dto, id);
   }
 
   @Delete('classification/:kind/:id')
@@ -295,19 +281,7 @@ class AdminContentController {
   ) {
     const kind = classification(value);
     if (!dto.confirmed) throw new ConflictException();
-    return this.prisma.$transaction(async (tx) => {
-      await lockAdmin(tx, this.sessions, actor);
-      if (kind === 'categories') await tx.category.delete({ where: { id } });
-      else await tx.tag.delete({ where: { id } });
-      await contentLog(
-        tx,
-        actor.userId,
-        kind === 'categories' ? 'CATEGORY' : 'TAG',
-        id,
-        'DELETE',
-        'Classement supprimé.',
-      );
-    });
+    return this.classifications.remove(actor, kind, id);
   }
 
   @Get('media')
@@ -472,62 +446,11 @@ class AdminContentController {
   ) {
     return this.media.delete(actor, id);
   }
-
-  private classify(
-    actor: Principal,
-    kind: Classification,
-    dto: ClassificationDto,
-    id?: string,
-  ) {
-    const name = dto.nom.trim();
-    if (!name) throw new BadRequestException();
-    if (dto.visual !== undefined && kind !== 'categories') throw new BadRequestException();
-    if (dto.visual && Boolean(dto.visual.icon) === Boolean(dto.visual.mediaId))
-      throw new ContentInputError('Choisissez une icône ou une image pour la catégorie.');
-    return this.prisma.$transaction(async (tx) => {
-      await lockAdmin(tx, this.sessions, actor);
-      // Deux administrateurs peuvent créer un même libellé en parallèle.
-      const lock = kind === 'categories' ? 8476104 : 8476105;
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${lock}::bigint)`;
-      const where = { name: { equals: name, mode: 'insensitive' as const }, ...(id ? { id: { not: id } } : {}) };
-      const duplicates = kind === 'categories' ? await tx.category.count({ where }) : await tx.tag.count({ where });
-      if (duplicates) throw new ConflictException();
-      const slug = contentSlug(name);
-      const visual = dto.visual === undefined ? {} : {
-        icon: dto.visual?.icon ?? null,
-        visualMediaId: dto.visual?.mediaId ?? null,
-      };
-      if (visual.visualMediaId && !(await tx.media.findFirst({
-        where: { id: visual.visualMediaId, type: 'IMAGE', path: { startsWith: 'content/' } },
-        select: { id: true },
-      }))) throw new ContentInputError('L’image sélectionnée est indisponible.');
-      let item: { id: string; name: string; slug: string; visual?: ReturnType<typeof categoryVisual> };
-      if (kind === 'categories') {
-        const category = id
-          ? await tx.category.update({ where: { id }, data: { name, ...visual } })
-          : await tx.category.create({ data: { name, slug, ...visual } });
-        item = { ...category, visual: categoryVisual(category) };
-      } else {
-        item = id
-          ? await tx.tag.update({ where: { id }, data: { name } })
-          : await tx.tag.create({ data: { name, slug } });
-      }
-      await contentLog(
-        tx,
-        actor.userId,
-        kind === 'categories' ? 'CATEGORY' : 'TAG',
-        item.id,
-        id ? 'UPDATE' : 'CREATE',
-        'Classement enregistré.',
-      );
-      return { id: item.id, nom: item.name, slug: item.slug, visual: item.visual };
-    });
-  }
 }
 
 @Module({
   imports: [AuthModule],
   controllers: [PublicContentController, AdminContentController],
-  providers: [ArticlesService, MediaService, TrailsService],
+  providers: [ArticlesService, MediaService, TrailsService, ClassificationService],
 })
 export class ContentModule {}

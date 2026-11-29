@@ -2,8 +2,8 @@ import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
 import type { Article, Block, Category, CategoryVisual, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
-import { setContent, setContentError } from './db'
-import type { ContentSnapshot } from './db'
+import { setContent, setContentError } from './contentStore'
+import type { ContentSnapshot } from './contentStore'
 
 type Scope = 'public' | 'admin'
 const requests = { public: 0, admin: 0 }

@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import {
   Injectable,
@@ -23,6 +22,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
+import { storedFilePath, trailsStorageDirectory } from '../storage-paths.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { ContentInputError } from './content-input.error.js';
 import { describeGpx, sampleGpx } from './gpx-details.js';
@@ -43,7 +43,6 @@ export class TrailDto {
 }
 
 export const gpxSizeLimit = 5 * 1024 * 1024;
-const directory = 'storage/trails';
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const pointPaths = ['gpx/trk/trkseg/trkpt', 'gpx/rte/rtept'];
 const namePaths = ['gpx/trk/name', 'gpx/rte/name', 'gpx/metadata/name', 'gpx/name'];
@@ -230,9 +229,9 @@ export function gpxBlockUsage(tx: Prisma.TransactionClient, id: string) {
 }
 
 export function gpxPath(key: string) {
-  const filename = /^trails\/([a-f0-9-]{36}\.gpx)$/i.exec(key)?.[1];
-  if (!filename) throw new NotFoundException();
-  return join(directory, filename);
+  const path = storedFilePath('trails', key);
+  if (!path) throw new NotFoundException();
+  return path;
 }
 
 @Injectable()
@@ -275,7 +274,7 @@ export class TrailsService {
     const data = file ?? Buffer.alloc(0);
     const original = parseGpxUpload(data);
     const path = `trails/${randomUUID()}.gpx`;
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await mkdir(trailsStorageDirectory, { recursive: true, mode: 0o700 });
     await writeStoredFileDurably(gpxPath(path), data);
     let id: string;
     try {
@@ -395,6 +394,9 @@ export class TrailsService {
       where: { id: mediaId, ...gpxLibrary },
     });
     if (!media) throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
+    // Le GPX d'un bloc randonnée est référencé dans le JSON du bloc, sans clé étrangère. Ce verrou partagé
+    // bloque la suppression du média (FOR UPDATE dans MediaService.delete) jusqu'au commit de l'article ;
+    // si la suppression a gagné, la ligne a disparu et l'enregistrement est refusé.
     const locked = await tx.$queryRaw<
       { id: string }[]
     >`SELECT id FROM media WHERE id = ${media.id}::uuid FOR KEY SHARE`;

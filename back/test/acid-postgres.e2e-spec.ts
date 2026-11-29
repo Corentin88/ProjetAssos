@@ -11,12 +11,15 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { AccountLinksService } from '../src/auth/account-links.service.js';
-import { opaqueToken, SessionService, tokenHash } from '../src/auth/session.service.js';
+import { opaqueToken, tokenHash } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { ArticlesService } from '../src/content/articles.service.js';
 import { defaultStorageRoots, reconcileMedia } from '../src/content/media-reconcile.js';
 import { configureHttp } from '../src/http.js';
+import { advisoryLocks } from '../src/prisma/advisory-locks.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
+import { testRuntimeConfig } from './support/runtime-config.js';
+import { createTestSession } from './support/sessions.js';
 
 // Phase 3B : invariants ACID sur PostgreSQL isolé.
 // L'API utilise le compte applicatif restreint ; la connexion de préparation (propriétaire du schéma)
@@ -58,10 +61,10 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     workdir = await mkdtemp(join(tmpdir(), 'projetassos-acid-'));
     process.chdir(workdir);
     const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(RuntimeConfig).useValue({
+      .overrideProvider(RuntimeConfig).useValue(testRuntimeConfig({
         databaseUrl: new URL(isolatedUrl!), jwtSecret: randomBytes(32).toString('hex'),
         frontOrigin: 'http://localhost:5173', apiOrigin: 'http://localhost:3000', avatarDirectory: 'storage/avatars',
-      })
+      }))
       .overrideProvider(AccountLinksService).useValue({ assertConfigured: vi.fn(), send: vi.fn() })
       .compile();
     app = module.createNestApplication({ logger: false });
@@ -91,9 +94,7 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       ...(withPassword ? { passwordHash: await hashPassword(password) } : { googleId: randomUUID() }),
       profile: { create: { firstName: 'Camille', lastName: 'Recette' } },
     } });
-    const sessions = app.get(SessionService);
-    const session = await prisma.$transaction(tx => sessions.create(tx, user.id));
-    return { id: user.id, token: (await sessions.access(user.id, session.session.id)).accessToken };
+    return { id: user.id, token: (await createTestSession(app, user.id)).accessToken };
   }
 
   const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user'] as const;
@@ -266,7 +267,7 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
 
     it('carrousel modifié en concurrence : l’état final est exactement l’une des deux sélections', async () => {
       const [a, b, c] = await Promise.all(['Une A', 'Une B', 'Une C'].map(publishedArticle));
-      const lock = await hold(`SELECT 1 FROM pg_advisory_xact_lock(8476103)`);
+      const lock = await hold(`SELECT 1 FROM pg_advisory_xact_lock(${advisoryLocks.carouselSelection})`);
       const first = start(as(api().patch(`${admin}/content/carousel`), adminA).send({ articleIds: [a.id, b.id] }));
       const second = start(as(api().patch(`${admin}/content/carousel`), adminB).send({ articleIds: [c.id] }));
       await waiters(2);
@@ -276,6 +277,58 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
         where: { carouselPosition: { not: null } }, orderBy: { carouselPosition: 'asc' }, select: { id: true, carouselPosition: true },
       });
       expect([[{ id: a.id, carouselPosition: 1 }, { id: b.id, carouselPosition: 2 }], [{ id: c.id, carouselPosition: 1 }]]).toContainEqual(selected);
+    });
+  });
+
+  describe('Verrous consultatifs et classements (SOLID-002, SOLID-006)', () => {
+    const classify = (kind: 'categories' | 'tags', nom: string, actor = adminA) =>
+      as(api().post(`${admin}/content/classification/${kind}`), actor).send({ nom });
+
+    it('les classements ne sont plus bloqués par la page Association ni par le bandeau d’accueil', async () => {
+      for (const [lock, kind] of [['associationPage', 'categories'], ['homeBanner', 'tags']] as const) {
+        const held = await hold(`SELECT pg_advisory_xact_lock(${advisoryLocks[lock]})`);
+        try {
+          await classify(kind, `Indépendant ${randomUUID()}`).expect(201);
+        } finally {
+          await held.release();
+        }
+      }
+    });
+
+    it('la durée des articles à la une attend toujours le verrou du bandeau (partage volontaire)', async () => {
+      const held = await hold(`SELECT pg_advisory_xact_lock(${advisoryLocks.homeBanner})`);
+      const carousel = start(as(api().patch(`${admin}/content/carousel`), adminA).send({ articleIds: [], displaySeconds: 9 }));
+      await waiters(1);
+      await held.release();
+      expect((await carousel).status).toBe(204);
+      expect(await prisma.homeBanner.findUniqueOrThrow({ where: { id: 1 } })).toMatchObject({ featuredSeconds: 9 });
+    });
+
+    it.each(['categories', 'tags'] as const)('deux créations simultanées d’un même libellé (%s) : une seule réussit', async (kind) => {
+      const name = `Libellé ${randomUUID()}`;
+      const lock = await hold(`SELECT pg_advisory_xact_lock(${advisoryLocks[kind === 'categories' ? 'categoryNames' : 'tagNames']})`);
+      const first = start(classify(kind, name));
+      const second = start(classify(kind, name.toUpperCase(), adminB));
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([201, 409]);
+      const where = { name: { equals: name, mode: 'insensitive' as const } };
+      expect(kind === 'categories' ? await prisma.category.count({ where }) : await prisma.tag.count({ where })).toBe(1);
+    });
+
+    it('deux suppressions simultanées d’une catégorie : une suppression, une trace, l’autre en 404', async () => {
+      const created = await classify('categories', `À supprimer ${randomUUID()}`).expect(201);
+      const id = created.body.id as string;
+      const lock = await hold(`SELECT id FROM categories WHERE id = ${quoted(id)} FOR UPDATE`);
+      const remove = (actor: Actor) => start(as(api().delete(`${admin}/content/classification/categories/${id}`), actor).send({ confirmed: true }));
+      const first = remove(adminA);
+      await waiters(1);
+      const second = remove(adminB);
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([204, 404]);
+      expect(await prisma.category.findUnique({ where: { id } })).toBeNull();
+      expect(await prisma.activityLog.count({ where: { targetId: id, action: 'DELETE' } })).toBe(1);
     });
   });
 

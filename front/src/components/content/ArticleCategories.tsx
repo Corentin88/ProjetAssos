@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { publicContent } from '../../lib/db'
+import { publicContent } from '../../lib/contentStore'
 import { publishedArticles } from '../../lib/selectors'
 import { CategoryVisualMark } from './CategoryVisualMark'
 

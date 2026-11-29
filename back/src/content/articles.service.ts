@@ -24,6 +24,7 @@ import { ContentInputError } from './content-input.error.js';
 import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';
 import { TrailsService } from './trails.js';
 import type { TrailDto } from './trails.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
 
 const articleInclude = {
   user: {
@@ -344,9 +345,9 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       // Sérialiser les remplacements de sélection, y compris lorsque la liste est vide.
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476103)`;
+      await lockAdvisory(tx, 'carouselSelection');
       if (displaySeconds !== undefined)
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476105)`;
+        await lockAdvisory(tx, 'homeBanner');
       const selected = articleIds.length
         ? Prisma.sql`OR id IN (${Prisma.join(articleIds.map((id) => Prisma.sql`${id}::uuid`))})`
         : Prisma.empty;
@@ -527,6 +528,9 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     ) => Promise<true | void>,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // Ordre : administrateur, puis article. La ligne est verrouillée AVANT d'être lue : deux actions
+      // simultanées (deux publications, publication et corbeille…) s'enchaînent et la seconde décide sur
+      // l'état laissé par la première. L'ordonnanceur, lui, saute une ligne verrouillée (SKIP LOCKED).
       await lockAdmin(tx, this.sessions, actor);
       await tx.$queryRaw`SELECT id FROM articles WHERE id = ${id}::uuid FOR UPDATE`;
       if (await change(tx, await this.find(tx, id))) return { deleted: true };
@@ -638,6 +642,10 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       (version) => version.kind === 'PUBLISHED',
     );
     this.validateVersion(working ?? previous);
+    // Un article a au plus une version PUBLISHED et une version WORKING (unicité article_id + kind).
+    // Publier la version de travail : supprimer l'ancienne version publique, puis renommer la version de
+    // travail. Entre les deux instructions, l'article n'a plus de version publique : la contrainte différée
+    // articles_version_publique_obligatoire ne vérifie cet invariant qu'au COMMIT, d'où cet ordre possible.
     if (working) {
       if (previous)
         await tx.articleVersion.delete({ where: { id: previous.id } });

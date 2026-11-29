@@ -1,4 +1,4 @@
-import { protectedRequest, revalidateSession, useCurrentUser } from '../../lib/auth'
+import { revalidateSession, useCurrentUser } from '../../lib/auth'
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -14,9 +14,12 @@ import {
 } from 'lucide-react'
 import type { Role } from '../../types'
 import type { AdminAccount } from '../../lib/admin'
-import { accountDisplay, adminError } from '../../lib/admin'
+import {
+  accountDisplay, adminError, changeAccountRole, changeAccountStatus, deleteAccount, inviteAccount,
+  resetAccountAvatar, updateAccount,
+} from '../../lib/admin'
 import { useResource } from '../../lib/community'
-import { fullName } from '../../lib/db'
+import { fullName } from '../../lib/format'
 import { formatDate } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Avatar } from '../../components/ui/misc'
@@ -114,7 +117,7 @@ export function UtilisateursAdmin() {
     if (envoi) return
     setEnvoi(true)
     try {
-      await protectedRequest('/users/invitations', 'POST', { firstName: nouveau.prenom, lastName: nouveau.nom, email: nouveau.email.trim(), role: apiRole(nouveau.role) })
+      await inviteAccount({ firstName: nouveau.prenom, lastName: nouveau.nom, email: nouveau.email.trim(), role: apiRole(nouveau.role) })
       await refresh()
     } catch (error) { setErreurs({ serveur: adminError(error) }); return }
     finally { setEnvoi(false) }
@@ -523,7 +526,7 @@ export function UtilisateurDetail() {
                 }
                 let confirmation = { emailConfirmationRequested: false, emailConfirmationSent: false }
                 void modifier(async () => {
-                  confirmation = await protectedRequest<typeof confirmation>(path, 'PATCH', {
+                  confirmation = await updateAccount(user.id, {
                     firstName: edition.prenom, lastName: edition.nom,
                     email: edition.email.trim().toLowerCase() === aEditer.email ? undefined : edition.email.trim(),
                   })
@@ -572,7 +575,7 @@ export function UtilisateurDetail() {
         onConfirm={() => {
           if (!roleCible) return
           const ownAccount = admin?.id === user.id
-          return modifier(() => protectedRequest(`${path}/role`, 'PATCH', { currentRole: apiRole(user.role), role: apiRole(roleCible), confirmed: true }), () => {
+          return modifier(() => changeAccountRole(user.id, apiRole(user.role), apiRole(roleCible)), () => {
             setRoleCible(null)
             toast(ownAccount ? 'Rôle modifié. Reconnectez-vous pour continuer.' : 'Rôle modifié. La personne devra se reconnecter.')
           }, undefined, !ownAccount)
@@ -598,7 +601,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aSuspendre}
         onClose={() => setASuspendre(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/status`, 'PATCH', { status: 'SUSPENDED' }), () => {
+        onConfirm={() => modifier(() => changeAccountStatus(user.id, 'SUSPENDED'), () => {
           setASuspendre(false)
           toast('Compte suspendu. Les sessions ont été invalidées.')
         })}
@@ -617,7 +620,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aReactiver}
         onClose={() => setAReactiver(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/status`, 'PATCH', { status: 'ACTIVE' }), () => {
+        onConfirm={() => modifier(() => changeAccountStatus(user.id, 'ACTIVE'), () => {
           setAReactiver(false)
           toast('Compte réactivé.')
         })}
@@ -635,7 +638,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aSupprimer}
         onClose={() => setASupprimer(false)}
-        onConfirm={() => modifier(() => protectedRequest(path, 'DELETE', { confirmed: true }), () => {
+        onConfirm={() => modifier(() => deleteAccount(user.id), () => {
           setASupprimer(false)
           toast('Compte supprimé. Ses commentaires sont conservés avec un auteur anonymisé.')
           navigate('/admin/utilisateurs')
@@ -656,7 +659,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aAvatar}
         onClose={() => setAAvatar(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/avatar`, 'DELETE', { confirmed: true }), () => {
+        onConfirm={() => modifier(() => resetAccountAvatar(user.id), () => {
           setAAvatar(false)
           toast('Avatar par défaut rétabli.')
         })}

@@ -164,6 +164,9 @@ function requireSameAccount(expectedId: string | undefined) {
   return access.token
 }
 
+// Le jeton d'accès (10 min) est renouvelé 10 s avant son expiration pour ne pas partir en requête avec un
+// jeton sur le point d'expirer. requireSameAccount refuse le résultat si un autre compte s'est connecté
+// entre-temps dans un autre onglet : une action ne part jamais au nom d'un autre utilisateur.
 async function activeToken() {
   const expectedId = snapshot.user?.id
   if (!access || access.expiresAt - Date.now() < 10_000) await restoreSession()

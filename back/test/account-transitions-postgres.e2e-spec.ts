@@ -11,6 +11,7 @@ import { SessionService } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
+import { testRuntimeConfig } from './support/runtime-config.js';
 
 const isolatedUrl = process.env.PROJETASSOS_2B3_TEST_DATABASE_URL;
 const auth = '/api/v1/auth';
@@ -38,10 +39,10 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
     if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_2b3_test')
       throw new Error('Cette suite exige la base locale jetable projetassos_2b3_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(RuntimeConfig).useValue({
+      .overrideProvider(RuntimeConfig).useValue(testRuntimeConfig({
         databaseUrl, jwtSecret: randomBytes(32).toString('hex'), frontOrigin, apiOrigin, trustProxyIp,
         googleClientId: 'client-test', googleClientSecret: 'fictif', googleRedirectUri: `${apiOrigin}${auth}/google/callback`,
-      })
+      }))
       .overrideProvider(AccountLinksService).useValue(mail).compile();
     app = module.createNestApplication({ logger: false });
     configureHttp(app);

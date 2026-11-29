@@ -17,7 +17,7 @@ import {
 import type { Article, Category, PublicNameFormat } from '../../types'
 import { useCurrentUser } from '../../lib/auth'
 import { publicNameOptions } from '../../lib/publicName'
-import { db, useDb } from '../../lib/db'
+import { db, useDb } from '../../lib/contentStore'
 import { articleAction, saveArticle, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
 import { toInputDateTime, formatDateTime } from '../../lib/format'

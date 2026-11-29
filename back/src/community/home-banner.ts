@@ -34,6 +34,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
 
 class HomeBannerDto {
   @IsString() @MaxLength(120) title: string;
@@ -176,7 +177,7 @@ export class HomeBannerService {
       throw new BadRequestException('Choisissez une seule destination.');
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476105)`;
+      await lockAdvisory(tx, 'homeBanner');
       if (buttonArticleId) {
         const current = await tx.homeBanner.findUnique({
           where: { id: 1 },
