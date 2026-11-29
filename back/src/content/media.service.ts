@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BadRequestException,
@@ -16,7 +16,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
-import { openStoredFile, readStoredFile } from '../stored-file.js';
+import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
 import type {
   MediaDto,
   MediaClassificationDto,
@@ -416,10 +416,7 @@ export class MediaService {
   ) {
     const path = `content/${randomUUID()}.${file.extension}`;
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(this.resolve(path), file.data, {
-      flag: 'wx',
-      mode: 0o600,
-    });
+    await writeStoredFileDurably(this.resolve(path), file.data);
     let result;
     try {
       result = await this.prisma.$transaction(async (tx) => {

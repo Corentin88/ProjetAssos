@@ -142,9 +142,15 @@ Le suivi démarre après un accord explicite dans « Confidentialité et mesure 
 - PostgreSQL conserve les agrégats par jour civil de Paris, type de page et identifiant d’article publié. Une clé primaire composite permet l’incrément atomique et les lectures par date. Les compteurs sortent de la fenêtre affichable après 90 jours calendaires et une tâche horaire les purge. La migration démarre avec des compteurs vides.
 - Le suivi ne transmet ni URL brute, ni recherche, ni cookie de connexion, ni identifiant de visiteur. L’API identifie les robots déclarés et limite la cadence par instance et par adresse réseau en mémoire. Une erreur de comptage laisse la navigation continuer.
 
-## Sécurité
+## Sécurité et intégrité des données
 
 L’état de l’audit de sécurité, les risques résiduels acceptés, les contrôles à mener sur l’hébergement définitif et les validations juridiques restantes sont décrits dans [SECURITE-V1.md](SECURITE-V1.md).
+
+Les garanties transactionnelles, le protocole d’écriture des fichiers et les tests de concurrence sont décrits dans [ACID-V1.md](ACID-V1.md). Après une restauration ou un incident de stockage, contrôler la concordance entre PostgreSQL et le volume des médias (lecture seule, aucun fichier supprimé) :
+
+```sh
+dc run --rm --no-deps back node dist/src/media-reconcile.js
+```
 
 ## Références
 

@@ -119,7 +119,9 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
     await remove(surviving, last.id).expect(409);
     await remove(surviving, 'me').expect(409);
     await get(users, surviving).expect(200);
+    // Le survivant dépend de l'ordre de la course : les scénarios suivants agissent en son nom.
     admin = surviving;
+    adminId = last.id;
   });
 
   it('conserve le 201 immédiat et le même 409 pour tous les comptes existants', async () => {

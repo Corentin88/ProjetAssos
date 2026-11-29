@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { open, writeFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -17,9 +17,10 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   open: vi.fn(),
   mkdir: vi.fn(),
-  writeFile: vi.fn(),
   unlink: vi.fn(),
 }));
+// Écriture durable (ACID-002) : les octets sont écrits sur le descripteur créé en exclusivité.
+const storedWrite = vi.fn();
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1sAAAAASUVORK5CYII=', 'base64');
 vi.mock('../src/content/pdf-render.js', () => ({
@@ -91,6 +92,8 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
       stat: async () => ({ size: document.length, isFile: () => true }),
       createReadStream: () => Readable.from([document]),
       close: vi.fn(),
+      writeFile: storedWrite,
+      sync: vi.fn(),
     } as unknown as Awaited<ReturnType<typeof open>>);
   });
 
@@ -290,12 +293,12 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
       data: { name, type: 'PDF', format: 'PDF', path: `content/${randomUUID()}.pdf`, sizeBytes: 1 },
     });
     const path = `${admin}/media/${source.id}/pdf-visual`;
-    const writes = vi.mocked(writeFile).mock.calls.length;
+    const writes = storedWrite.mock.calls.length;
     await api().post(path).expect(401);
     const first = await api().post(path).auth(token, { type: 'bearer' }).expect(201);
     const second = await api().post(path).auth(token, { type: 'bearer' }).expect(201);
     expect(second.body).toMatchObject({ id: first.body.id, fromPdf: true, sourcePdfId: source.id, format: 'PNG' });
-    expect(vi.mocked(writeFile).mock.calls).toHaveLength(writes + 1);
+    expect(storedWrite.mock.calls).toHaveLength(writes + 1);
     const browse = await api().get(`${admin}/media?type=VISUAL`).query({ q: name }).auth(token, { type: 'bearer' }).expect(200);
     expect(browse.body.items.map(({ id }: { id: string }) => id)).toEqual([source.id]);
     await api().delete(`${admin}/media/${source.id}`).auth(token, { type: 'bearer' }).expect(204);

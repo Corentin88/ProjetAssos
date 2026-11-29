@@ -1,5 +1,7 @@
 generator client {
   provider = "prisma-client"
+  // Index partiels déclarés pour que Prisma ne propose jamais leur suppression (voir ContactReply).
+  previewFeatures = ["partialIndexes"]
   output   = "../generated/prisma"
 }
 
@@ -649,6 +651,9 @@ model ContactReply {
   message ContactMessage @relation(fields: [contactMessageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([contactMessageId, createdAt])
+  // Une seule réponse non résolue par message : empêche tout second envoi SMTP tant que l'issue est inconnue.
+  // Prédicat recopié sous la forme normalisée par PostgreSQL (pg_get_expr), sinon Prisma le recrée à chaque diff.
+  @@unique([contactMessageId], map: "contact_replies_one_unresolved_idx", where: raw("(status = ANY (ARRAY['PENDING'::contact_reply_status, 'UNCERTAIN'::contact_reply_status]))"))
   @@map("contact_replies")
 }
 

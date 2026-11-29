@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 // Lecture sans suivre un lien symbolique final. O_NONBLOCK évite qu'une FIFO plantée dans un volume bloque l'API.
 const readFlags =
@@ -53,4 +54,41 @@ export async function assertStorageDirectory(path: string) {
   });
   if (stats && !stats.isDirectory())
     throw new Error(`Le stockage ${path} doit être un répertoire réel, pas un lien symbolique.`);
+}
+
+/**
+ * Écrit un nouveau fichier de stockage de façon durable, AVANT toute référence SQL :
+ * création exclusive (jamais d'écrasement ni de lien suivi), écriture complète, fsync du fichier,
+ * fermeture, puis fsync du répertoire pour rendre l'entrée elle-même durable.
+ * En cas d'échec, le fichier partiel est supprimé : aucune ligne PostgreSQL ne peut encore le désigner.
+ * Limite : le protocole est vérifié par les tests, la durabilité matérielle dépend du disque et du système de fichiers.
+ */
+export async function writeStoredFileDurably(path: string, data: Uint8Array, mode = 0o600) {
+  const file = await open(path, 'wx', mode);
+  try {
+    await file.writeFile(data);
+    await file.sync();
+  } catch (error) {
+    await file.close().catch(() => {});
+    await unlink(path).catch(() => {});
+    throw error;
+  }
+  try {
+    await file.close();
+    await syncDirectory(dirname(path));
+  } catch (error) {
+    await unlink(path).catch(() => {});
+    throw error;
+  }
+}
+
+async function syncDirectory(path: string) {
+  // Windows (développement hors Docker) ne permet pas d'ouvrir un répertoire : rien à synchroniser.
+  if (process.platform === 'win32') return;
+  const directory = await open(path, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close().catch(() => {});
+  }
 }

@@ -297,6 +297,8 @@ export class CommentsService {
 
   remove(actor: Principal, id: string) {
     return this.mutate(actor, id, false, async (tx) => {
+      // L'auteur retire aussi les versions antérieures de son texte, dans la même transaction.
+      await tx.commentEdit.deleteMany({ where: { commentId: id } });
       await tx.comment.update({
         where: { id },
         data: { status: 'DELETED_BY_AUTHOR', content: null, userId: null },

@@ -215,6 +215,8 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ArticlesService.name);
   private timer?: NodeJS.Timeout;
   private publishing?: Promise<void>;
+  // Échecs de publication programmée par article, en mémoire : journal exploitable sans répéter le même message.
+  private readonly publishFailures = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -706,11 +708,14 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   private async publishDue() {
     const due = await this.prisma.article.findMany({
       where: { status: 'SCHEDULED', scheduledAt: { lte: new Date() } },
-      select: { id: true },
+      select: { id: true, scheduledAt: true },
       take: 25,
       orderBy: { scheduledAt: 'asc' },
     });
-    for (const { id } of due) {
+    // Un article retiré, reprogrammé ou supprimé entre deux passages n'a plus d'échec en cours.
+    for (const id of this.publishFailures.keys())
+      if (!due.some(article => article.id === id)) this.publishFailures.delete(id);
+    for (const { id, scheduledAt } of due) {
       try {
         await this.prisma.$transaction(async (tx) => {
           const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -720,9 +725,32 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
           if (locked.length)
             await this.promote(tx, await this.find(tx, id), null, new Date());
         });
-      } catch {
-        this.logger.warn('Une publication programmée n’a pas abouti.');
+        const attempts = this.publishFailures.get(id);
+        if (attempts) {
+          this.publishFailures.delete(id);
+          this.logger.log({ message: 'Publication programmée rétablie.', articleId: id, failedAttempts: attempts });
+        }
+      } catch (error) {
+        const attempts = (this.publishFailures.get(id) ?? 0) + 1;
+        this.publishFailures.set(id, attempts);
+        // Tentatives 1, 2, 4, 8… : l'ordonnanceur repasse toutes les 5 s sans saturer le journal.
+        if ((attempts & (attempts - 1)) === 0)
+          this.logger.warn({
+            message: 'Une publication programmée n’a pas abouti. Nouvelle tentative automatique.',
+            articleId: id,
+            scheduledAt: scheduledAt?.toISOString(),
+            failedAt: new Date().toISOString(),
+            errorType: publishErrorType(error),
+            attempts,
+          });
       }
     }
   }
+}
+
+/** Type d'erreur sans message : un message Prisma ou de validation peut contenir des données d'article. */
+function publishErrorType(error: unknown) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return `Prisma ${error.code}`;
+  if (error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(error.constructor.name)) return error.constructor.name;
+  return 'Erreur inconnue';
 }

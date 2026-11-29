@@ -367,6 +367,10 @@ export class AccountsService {
     // Les deux parcours partagent le jeton de mot de passe et exigent des états de compte distincts.
     const tokenPurpose =
       purpose === 'FIRST_PASSWORD' ? 'PASSWORD_RESET' : purpose;
+    // Argon2 est calculé hors de la transaction verrouillée. Le contrôle préalable évite ce calcul
+    // pour un lien manifestement invalide ; consume() revalide tout sous verrou et consomme le jeton une seule fois.
+    await this.assertTokenUsable(tokenPurpose, dto.token);
+    const passwordHash = await hashPassword(dto.password);
     await this.consume(tokenPurpose, dto.token, async (tx, token) => {
       if (
         token.user.passwordSetupPending !== (purpose === 'INVITATION') ||
@@ -377,7 +381,7 @@ export class AccountsService {
       await tx.user.update({
         where: { id: token.userId },
         data: {
-          passwordHash: await hashPassword(dto.password),
+          passwordHash,
           passwordSetupPending: false,
           failedLoginCount: 0,
           loginBlockedUntil: null,
@@ -582,6 +586,23 @@ export class AccountsService {
       },
     });
     return token;
+  }
+
+  /** Contrôle sans verrou, seulement indicatif : consume() reste l'unique décision faisant foi. */
+  private async assertTokenUsable(purpose: AccountTokenPurpose, token: string) {
+    const current = await this.prisma.accountToken.findUnique({
+      where: { tokenHash: tokenHash(token) },
+      select: { purpose: true, consumedAt: true, revokedAt: true, expiresAt: true, user: { select: { status: true } } },
+    });
+    if (
+      !current ||
+      current.purpose !== purpose ||
+      current.consumedAt ||
+      current.revokedAt ||
+      current.expiresAt <= new Date() ||
+      current.user.status !== 'ACTIVE'
+    )
+      throw new BadRequestException();
   }
 
   private async consume<T>(

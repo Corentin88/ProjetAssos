@@ -1,0 +1,422 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import pg from 'pg';
+import sharp from 'sharp';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { AppModule } from '../src/app.module.js';
+import { AccountLinksService } from '../src/auth/account-links.service.js';
+import { opaqueToken, SessionService, tokenHash } from '../src/auth/session.service.js';
+import { RuntimeConfig } from '../src/config/runtime.module.js';
+import { ArticlesService } from '../src/content/articles.service.js';
+import { defaultStorageRoots, reconcileMedia } from '../src/content/media-reconcile.js';
+import { configureHttp } from '../src/http.js';
+import { PrismaService } from '../src/prisma/prisma.module.js';
+
+// Phase 3B : invariants ACID sur PostgreSQL isolé.
+// L'API utilise le compte applicatif restreint ; la connexion de préparation (propriétaire du schéma)
+// pose les barrières de verrou et les pannes simulées, sans accorder de droit supplémentaire à l'API.
+const isolatedUrl = process.env.PROJETASSOS_ACID_TEST_DATABASE_URL;
+const fixtureUrl = process.env.PROJETASSOS_ACID_FIXTURE_DATABASE_URL;
+const admin = '/api/v1/admin';
+const password = 'Mot de passe de recette 2026';
+const uuid = /^[0-9a-f-]{36}$/i;
+type Actor = { id: string; token: string };
+
+describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL isolé', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let fixture: pg.Client;
+  let barrier: pg.Client;
+  let workdir: string;
+  let previousCwd: string;
+  let adminA: Actor;
+  let adminB: Actor;
+  let member: Actor;
+  let preexisting = new Set<string>();
+  const api = () => request(app.getHttpServer());
+  const as = <T extends request.Test>(call: T, actor: Actor) => call.auth(actor.token, { type: 'bearer' });
+
+  beforeAll(async () => {
+    for (const [name, url] of [['API', isolatedUrl!], ['préparation', fixtureUrl!]]) {
+      const parsed = new URL(url);
+      if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/projetassos_acid_test')
+        throw new Error(`Connexion ${name} : seule la base jetable projetassos_acid_test est acceptée.`);
+    }
+    fixture = new pg.Client({ connectionString: fixtureUrl });
+    barrier = new pg.Client({ connectionString: fixtureUrl });
+    await fixture.connect();
+    await barrier.connect();
+    await dropFaults();
+    // Les médias sont écrits dans un volume jetable : le répertoire de travail du processus de test.
+    previousCwd = process.cwd();
+    workdir = await mkdtemp(join(tmpdir(), 'projetassos-acid-'));
+    process.chdir(workdir);
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(RuntimeConfig).useValue({
+        databaseUrl: new URL(isolatedUrl!), jwtSecret: randomBytes(32).toString('hex'),
+        frontOrigin: 'http://localhost:5173', apiOrigin: 'http://localhost:3000', avatarDirectory: 'storage/avatars',
+      })
+      .overrideProvider(AccountLinksService).useValue({ assertConfigured: vi.fn(), send: vi.fn() })
+      .compile();
+    app = module.createNestApplication({ logger: false });
+    configureHttp(app);
+    await app.init();
+    prisma = app.get(PrismaService);
+    preexisting = new Set((await prisma.media.findMany({ select: { id: true } })).map(row => row.id));
+    // L'ordonnanceur périodique est arrêté : chaque passage est déclenché explicitement par le test.
+    clearInterval((app.get(ArticlesService) as unknown as { timer: NodeJS.Timeout }).timer);
+    adminA = await actor('ADMIN');
+    adminB = await actor('ADMIN');
+    member = await actor('USER');
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (fixture) { await dropFaults(); await fixture.end(); }
+    await barrier?.end();
+    if (previousCwd) process.chdir(previousCwd);
+    if (workdir) await rm(workdir, { recursive: true, force: true });
+  });
+
+  async function actor(role: 'ADMIN' | 'USER', withPassword = false): Promise<Actor> {
+    const { hashPassword } = await import('../src/auth/auth.service.js');
+    const user = await prisma.user.create({ data: {
+      role, email: `${randomUUID()}@example.test`,
+      ...(withPassword ? { passwordHash: await hashPassword(password) } : { googleId: randomUUID() }),
+      profile: { create: { firstName: 'Camille', lastName: 'Recette' } },
+    } });
+    const sessions = app.get(SessionService);
+    const session = await prisma.$transaction(tx => sessions.create(tx, user.id));
+    return { id: user.id, token: (await sessions.access(user.id, session.session.id)).accessToken };
+  }
+
+  const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user'] as const;
+  async function dropFaults() {
+    for (const [name, table] of [['acid_comment', 'comments'], ['acid_media', 'media'], ['acid_version', 'article_versions'], ['acid_user', 'users']]) {
+      await fixture.query(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
+      await fixture.query(`DROP FUNCTION IF EXISTS ${name}()`);
+    }
+  }
+  /** Panne SQL simulée sur une seule ligne, retirée dans tous les cas. */
+  async function withFault(name: (typeof faults)[number], table: string, when: string, action: () => Promise<unknown>) {
+    await fixture.query(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF ${when} THEN RAISE EXCEPTION 'Panne de recette ACID'; END IF; RETURN NEW; END $$`);
+    try {
+      await fixture.query(`CREATE TRIGGER ${name} BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${name}()`);
+      await action();
+    } finally {
+      await dropFaults();
+    }
+  }
+  const quoted = (id: string) => { if (!uuid.test(id)) throw new Error('UUID invalide'); return `'${id}'::uuid`; };
+
+  /** Barrière déterministe : verrou de ligne tenu par la connexion de préparation jusqu'à release(). */
+  async function hold(sql: string) {
+    await barrier.query('BEGIN');
+    await barrier.query(sql);
+    return { release: () => barrier.query('COMMIT') };
+  }
+  async function waiters(count: number) {
+    for (const start = Date.now(); Date.now() - start < 10_000;) {
+      const { rows } = await fixture.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted');
+      if (rows[0].n >= count) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error(`Barrière : ${count} transaction(s) en attente attendue(s).`);
+  }
+  /** Lance la requête immédiatement ; supertest ne l'envoie qu'au premier then(). */
+  const start = (call: request.Test) => new Promise<request.Response>((resolve, reject) => call.then(resolve, reject));
+
+  async function publishedArticle(title: string) {
+    return prisma.article.create({ data: {
+      slug: randomUUID(), status: 'PUBLISHED', publishedAt: new Date(), userId: adminA.id,
+      versions: { create: { kind: 'PUBLISHED', title, blocks: { create: { position: 0, type: 'PARAGRAPH', data: { text: 'Texte.' } } } } },
+    } });
+  }
+  async function draftArticle(title: string) {
+    const created = await as(api().post(`${admin}/content/articles`), adminA)
+      .send({ titre: title, blocks: [{ type: 'paragraphe', text: 'Compte rendu.' }], categorieIds: [], tagIds: [], coverMediaId: null }).expect(201);
+    return created.body.id as string;
+  }
+  const versions = (articleId: string) => prisma.articleVersion.findMany({ where: { articleId }, select: { kind: true } });
+  const logs = (targetId: string, action: 'PUBLISH' | 'TRASH' | 'DELETE') => prisma.activityLog.count({ where: { targetId, action } });
+  const storedFiles = async (directory: string) => readdir(join(workdir, directory)).catch(() => [] as string[]);
+  const png = () => sharp({ create: { width: 8, height: 8, channels: 3, background: '#2d6a4f' } }).png().toBuffer();
+  const gpx = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Recette" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>
+    <trkpt lat="48.10" lon="7.10"><ele>400</ele></trkpt><trkpt lat="48.11" lon="7.12"><ele>450</ele></trkpt></trkseg></trk></gpx>`);
+
+  describe('Commentaires', () => {
+    async function commentWithHistory(articleId: string) {
+      const created = await as(api().post(`/api/v1/articles/${articleId}/comments`), member).send({ contenu: 'Version 1' }).expect(201);
+      await as(api().patch(`/api/v1/comments/${created.body.id}`), member).send({ contenu: 'Version 2' }).expect(204);
+      await as(api().patch(`/api/v1/comments/${created.body.id}`), member).send({ contenu: 'Version 3' }).expect(204);
+      expect(await prisma.commentEdit.count({ where: { commentId: created.body.id } })).toBe(2);
+      return created.body.id as string;
+    }
+
+    it('ACID-001 : la suppression par l’auteur efface aussi tout l’historique, en préservant les réponses', async () => {
+      const article = await publishedArticle('Commentaires');
+      const id = await commentWithHistory(article.id);
+      const reply = await as(api().post(`/api/v1/articles/${article.id}/comments`), adminA).send({ contenu: 'Réponse', parentId: id }).expect(201);
+      await as(api().delete(`/api/v1/comments/${id}`), adminA).expect(403);
+      await as(api().delete(`/api/v1/comments/${id}`), member).expect(204);
+      expect(await prisma.comment.findUnique({ where: { id } })).toMatchObject({ status: 'DELETED_BY_AUTHOR', content: null, userId: null });
+      expect(await prisma.commentEdit.count({ where: { commentId: id } })).toBe(0);
+      expect(await prisma.comment.findUnique({ where: { id: reply.body.id } })).toMatchObject({ status: 'PUBLISHED', content: 'Réponse', parentId: id });
+      const listing = (await as(api().get(`${admin}/comments`), adminA).expect(200)).body as { id: string; history: unknown[] }[];
+      const entry = listing.find(item => item.id === id);
+      expect(entry?.history).toEqual([]);
+      expect(JSON.stringify(entry)).not.toMatch(/Version [123]/);
+    });
+
+    it('ACID-001 : une transaction échouée conserve le commentaire et son historique', async () => {
+      const article = await publishedArticle('Commentaire en panne');
+      const id = await commentWithHistory(article.id);
+      await withFault('acid_comment', 'comments', `NEW.id = ${quoted(id)} AND NEW.status = 'DELETED_BY_AUTHOR'`,
+        () => as(api().delete(`/api/v1/comments/${id}`), member).expect(500));
+      expect(await prisma.comment.findUnique({ where: { id } })).toMatchObject({ status: 'PUBLISHED', content: 'Version 3', userId: member.id });
+      expect(await prisma.commentEdit.count({ where: { commentId: id } })).toBe(2);
+    });
+
+    it('ACID-003 : la suppression du compte conserve le texte et anonymise l’attribution', async () => {
+      const article = await publishedArticle('Compte supprimé');
+      const leaving = await actor('USER');
+      const created = await as(api().post(`/api/v1/articles/${article.id}/comments`), leaving).send({ contenu: 'Texte conservé' }).expect(201);
+      await as(api().delete('/api/v1/users/me'), leaving).send({ confirmed: true }).expect(204);
+      expect(await prisma.user.findUnique({ where: { id: leaving.id } })).toBeNull();
+      expect(await prisma.comment.findUnique({ where: { id: created.body.id } })).toMatchObject({ status: 'PUBLISHED', content: 'Texte conservé', userId: null });
+      const thread = (await api().get(`/api/v1/articles/${article.id}/comments`).expect(200)).body as { id: string; auteurLabel: string }[];
+      expect(thread.find(entry => entry.id === created.body.id)?.auteurLabel).toBe('Utilisateur supprimé');
+    });
+
+    it('deux modérations simultanées : un seul dossier, une notification, une trace', async () => {
+      const article = await publishedArticle('Modération');
+      const created = await as(api().post(`/api/v1/articles/${article.id}/comments`), member).send({ contenu: 'À modérer' }).expect(201);
+      const id = created.body.id as string;
+      const lock = await hold(`SELECT id FROM comments WHERE id = ${quoted(id)} FOR UPDATE`);
+      const first = start(as(api().post(`${admin}/comments/${id}/moderation`), adminA).send({ motif: 'SPAM' }));
+      await waiters(1);
+      const second = start(as(api().post(`${admin}/comments/${id}/moderation`), adminB).send({ motif: 'OFF_TOPIC' }));
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([204, 409]);
+      expect(await prisma.commentModeration.count({ where: { commentId: id } })).toBe(1);
+      expect(await prisma.notification.count({ where: { userId: member.id, articleId: article.id, type: 'MODERATION' } })).toBe(1);
+      expect(await logs(id, 'DELETE')).toBe(1);
+    });
+  });
+
+  describe('Articles', () => {
+    it('deux publications simultanées : une seule version publique et une seule trace', async () => {
+      const id = await draftArticle('Double publication');
+      const lock = await hold(`SELECT id FROM articles WHERE id = ${quoted(id)} FOR UPDATE`);
+      const first = start(as(api().post(`${admin}/content/articles/${id}/actions`), adminA).send({ action: 'publish' }));
+      await waiters(1);
+      const second = start(as(api().post(`${admin}/content/articles/${id}/actions`), adminB).send({ action: 'publish' }));
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([200, 409]);
+      expect(await versions(id)).toEqual([{ kind: 'PUBLISHED' }]);
+      expect(await logs(id, 'PUBLISH')).toBe(1);
+    });
+
+    async function scheduled(title: string, at: Date) {
+      const id = await draftArticle(title);
+      await prisma.article.update({ where: { id }, data: { status: 'SCHEDULED', scheduledAt: at } });
+      return id;
+    }
+    const runScheduler = () => (app.get(ArticlesService) as unknown as { publishDue(): Promise<void> }).publishDue();
+
+    it('publication programmée contre mise en corbeille : l’ordonnanceur ignore la ligne verrouillée', async () => {
+      const id = await scheduled('Programmé puis corbeille', new Date(Date.now() - 60_000));
+      const lock = await hold(`SELECT id FROM articles WHERE id = ${quoted(id)} FOR UPDATE`);
+      const trash = start(as(api().post(`${admin}/content/articles/${id}/actions`), adminA).send({ action: 'trash', confirmed: true }));
+      await waiters(1);
+      await runScheduler();
+      await lock.release();
+      expect((await trash).status).toBe(200);
+      await runScheduler();
+      expect(await prisma.article.findUnique({ where: { id } })).toMatchObject({ status: 'TRASHED', publishedAt: null });
+      expect(await versions(id)).toEqual([{ kind: 'WORKING' }]);
+      expect(await logs(id, 'PUBLISH')).toBe(0);
+    });
+
+    it('pas de publication prématurée, échec temporaire puis reprise sans doublon', async () => {
+      const future = await scheduled('Programmé plus tard', new Date(Date.now() + 3_600_000));
+      const due = await scheduled('Programmé échu', new Date(Date.now() - 60_000));
+      await withFault('acid_version', 'article_versions', `OLD.article_id = ${quoted(due)}`, async () => {
+        await runScheduler();
+        await runScheduler();
+        expect(await prisma.article.findUnique({ where: { id: due } })).toMatchObject({ status: 'SCHEDULED' });
+        expect(await versions(due)).toEqual([{ kind: 'WORKING' }]);
+      });
+      await runScheduler();
+      await runScheduler();
+      expect(await prisma.article.findUnique({ where: { id: due } })).toMatchObject({ status: 'PUBLISHED', scheduledAt: null });
+      expect(await versions(due)).toEqual([{ kind: 'PUBLISHED' }]);
+      expect(await logs(due, 'PUBLISH')).toBe(1);
+      expect(await prisma.article.findUnique({ where: { id: future } })).toMatchObject({ status: 'SCHEDULED' });
+    });
+
+    it('carrousel modifié en concurrence : l’état final est exactement l’une des deux sélections', async () => {
+      const [a, b, c] = await Promise.all(['Une A', 'Une B', 'Une C'].map(publishedArticle));
+      const lock = await hold(`SELECT 1 FROM pg_advisory_xact_lock(8476103)`);
+      const first = start(as(api().patch(`${admin}/content/carousel`), adminA).send({ articleIds: [a.id, b.id] }));
+      const second = start(as(api().patch(`${admin}/content/carousel`), adminB).send({ articleIds: [c.id] }));
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status]).toEqual([204, 204]);
+      const selected = await prisma.article.findMany({
+        where: { carouselPosition: { not: null } }, orderBy: { carouselPosition: 'asc' }, select: { id: true, carouselPosition: true },
+      });
+      expect([[{ id: a.id, carouselPosition: 1 }, { id: b.id, carouselPosition: 2 }], [{ id: c.id, carouselPosition: 1 }]]).toContainEqual(selected);
+    });
+  });
+
+  describe('Médias et fichiers', () => {
+    async function uploadGpx() {
+      const result = await as(api().post(`${admin}/content/gpx`), adminB).attach('file', gpx, 'parcours.gpx').expect(201);
+      return result.body.id as string;
+    }
+    const trailBlock = (mediaId: string) => ({
+      type: 'randonnee', mediaId,
+      visibility: { distance: true, duration: true, dates: true, elevation: true, altitude: true, difficulty: true, description: true, map: true, download: true },
+      mapSettings: { slopes: true, profile: true, initialMode: 'classic' },
+      trail: { name: 'Boucle', description: '', difficulty: null, distance: null, durationSeconds: null, estimatedDurationSeconds: null,
+        departureAt: null, arrivalAt: null, elevationGain: null, elevationLoss: null, elevationMin: null, elevationMax: null },
+    });
+    const gpxReferences = (id: string) => prisma.articleBlock.count({ where: { data: { path: ['trail', 'gpxMediaId'], equals: id } } });
+
+    it.each(['enregistrement d’abord', 'suppression d’abord'])('GPX supprimé pendant l’enregistrement d’un article (%s)', async (order) => {
+      const gpxId = await uploadGpx();
+      const articleId = await draftArticle(`GPX ${order}`);
+      const save = () => start(as(api().patch(`${admin}/content/articles/${articleId}`), adminA)
+        .send({ titre: 'Avec GPX', blocks: [trailBlock(gpxId)], categorieIds: [], tagIds: [], coverMediaId: null }));
+      const remove = () => start(as(api().delete(`${admin}/content/media/${gpxId}`), adminB));
+      const lock = await hold(`SELECT id FROM media WHERE id = ${quoted(gpxId)} FOR UPDATE`);
+      const [firstCall, secondCall] = order === 'enregistrement d’abord' ? [save, remove] : [remove, save];
+      const first = firstCall();
+      await waiters(1);
+      const second = secondCall();
+      await waiters(2);
+      await lock.release();
+      const [saved, deleted] = order === 'enregistrement d’abord' ? [await first, await second] : [await second, await first];
+      const media = await prisma.media.findUnique({ where: { id: gpxId } });
+      const files = await storedFiles('storage/trails');
+      if (order === 'enregistrement d’abord') {
+        expect([saved.status, deleted.status]).toEqual([200, 409]);
+        expect(media).not.toBeNull();
+        expect(await gpxReferences(gpxId)).toBe(1);
+        expect(files).toContain(media!.path.slice('trails/'.length));
+      } else {
+        expect([saved.status, deleted.status]).toEqual([400, 204]);
+        expect(media).toBeNull();
+        expect(await gpxReferences(gpxId)).toBe(0);
+      }
+    });
+
+    it.each(['import d’abord', 'suppression d’abord'])('dossier supprimé pendant un import (%s)', async (order) => {
+      const folder = await as(api().post(`${admin}/content/media-folders`), adminA).send({ nom: `Dossier ${order}` }).expect(201);
+      const name = `Import ${randomUUID()}`;
+      const image = await png();
+      const before = await storedFiles('storage/content-images');
+      const upload = () => start(as(api().post(`${admin}/content/media`).query({ folderId: folder.body.id }), adminA)
+        .attach('image', image, 'photo.png').field('nom', name).field('alt', 'Photo de recette'));
+      const remove = () => start(as(api().delete(`${admin}/content/media-folders/${folder.body.id}`), adminB).send({ confirmed: true }));
+      const lock = await hold(`SELECT id FROM media_folders WHERE id = ${quoted(folder.body.id)} FOR UPDATE`);
+      const [firstCall, secondCall] = order === 'import d’abord' ? [upload, remove] : [remove, upload];
+      const first = firstCall();
+      await waiters(1);
+      const second = secondCall();
+      await waiters(2);
+      await lock.release();
+      const [imported, deleted] = order === 'import d’abord' ? [await first, await second] : [await second, await first];
+      const media = await prisma.media.findFirst({ where: { name } });
+      const after = await storedFiles('storage/content-images');
+      expect(deleted.status).toBe(204);
+      expect(await prisma.mediaFolder.findUnique({ where: { id: folder.body.id } })).toBeNull();
+      if (order === 'import d’abord') {
+        expect(imported.status).toBe(201);
+        expect(media).toMatchObject({ folderId: null });
+        expect(after).toEqual(expect.arrayContaining([...before, media!.path.slice('content/'.length)]));
+        expect(after).toHaveLength(before.length + 1);
+      } else {
+        expect(imported.status).toBe(404);
+        expect(media).toBeNull();
+        expect(after.sort()).toEqual(before.sort());
+      }
+    });
+
+    it('panne SQL après écriture complète du fichier : ni ligne ni fichier restant', async () => {
+      const before = await storedFiles('storage/content-images');
+      const image = await png();
+      await withFault('acid_media', 'media', `NEW.name = 'Panne ACID'`, () =>
+        as(api().post(`${admin}/content/media`), adminA).attach('image', image, 'panne.png').field('nom', 'Panne ACID').field('alt', 'Panne').expect(500));
+      expect(await prisma.media.count({ where: { name: 'Panne ACID' } })).toBe(0);
+      expect((await storedFiles('storage/content-images')).sort()).toEqual(before.sort());
+    });
+
+    it('ACID-004 : la concordance du volume de recette ne signale ni orphelin ni référence manquante', async () => {
+      // Les médias des exécutions précédentes pointent vers d'autres volumes jetables : seuls ceux de cette exécution comptent.
+      const report = await reconcileMedia(
+        defaultStorageRoots('storage/avatars'),
+        async () => (await prisma.media.findMany({ select: { id: true, path: true } })).filter(row => !preexisting.has(row.id)),
+        { minOrphanAgeMs: 0 },
+      );
+      expect(report.present).toBeGreaterThan(0);
+      expect(report.missing).toEqual([]);
+      expect(report.orphans).toEqual([]);
+      expect(report.ignored).toEqual([]);
+    });
+  });
+
+  describe('ACID-010 : réinitialisation du mot de passe', () => {
+    async function resetToken(userId: string, expiresAt = new Date(Date.now() + 30 * 60_000), createdAt = new Date()) {
+      const token = opaqueToken();
+      await prisma.accountToken.create({ data: { userId, purpose: 'PASSWORD_RESET', tokenHash: tokenHash(token), createdAt, expiresAt } });
+      return token;
+    }
+    const reset = (token: string, value = 'Nouveau mot de passe 2026') =>
+      api().post('/api/v1/auth/password/reset').send({ token, password: value, passwordConfirmation: value });
+    const login = (email: string, value: string) => api().post('/api/v1/auth/login').send({ email, password: value });
+
+    it('deux consommations simultanées : une seule réussit, sessions révoquées, nouveau mot de passe actif', async () => {
+      const user = await actor('USER', true);
+      const { email } = (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }));
+      const token = await resetToken(user.id);
+      const lock = await hold(`SELECT id FROM users WHERE id = ${quoted(user.id)} FOR UPDATE`);
+      const first = start(reset(token));
+      const second = start(reset(token, 'Autre mot de passe 2026'));
+      await waiters(2);
+      await lock.release();
+      const statuses = [(await first).status, (await second).status].sort((a, b) => a - b);
+      expect(statuses).toEqual([204, 400]);
+      expect(await prisma.session.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
+      expect(await prisma.accountToken.count({ where: { tokenHash: tokenHash(token), consumedAt: { not: null } } })).toBe(1);
+      const accepted = (await login(email, 'Nouveau mot de passe 2026')).status === 200 ? 'Nouveau mot de passe 2026' : 'Autre mot de passe 2026';
+      await login(email, accepted).expect(200);
+      await login(email, password).expect(401);
+      await reset(token).expect(400);
+    });
+
+    it('jeton expiré refusé ; transaction échouée sans consommation, puis réussite', async () => {
+      const expired = await actor('USER', true);
+      await reset(await resetToken(expired.id, new Date(Date.now() - 1_000), new Date(Date.now() - 60_000))).expect(400);
+      const user = await actor('USER', true);
+      const token = await resetToken(user.id);
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+      await withFault('acid_user', 'users', `NEW.id = ${quoted(user.id)} AND NEW.password_hash IS DISTINCT FROM OLD.password_hash`,
+        () => reset(token).expect(500));
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ passwordHash: before.passwordHash });
+      expect(await prisma.accountToken.findUniqueOrThrow({ where: { tokenHash: tokenHash(token) } })).toMatchObject({ consumedAt: null });
+      expect(await prisma.session.count({ where: { userId: user.id, revokedAt: null } })).toBe(1);
+      await reset(token).expect(204);
+    });
+  });
+});

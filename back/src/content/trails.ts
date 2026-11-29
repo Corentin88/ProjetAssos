@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import {
@@ -22,7 +22,7 @@ import { Prisma, TrailDifficulty } from '../../generated/prisma/client.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { openStoredFile, readStoredFile } from '../stored-file.js';
+import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { ContentInputError } from './content-input.error.js';
 import { describeGpx, sampleGpx } from './gpx-details.js';
@@ -276,7 +276,7 @@ export class TrailsService {
     const original = parseGpxUpload(data);
     const path = `trails/${randomUUID()}.gpx`;
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(gpxPath(path), data, { flag: 'wx', mode: 0o600 });
+    await writeStoredFileDurably(gpxPath(path), data);
     let id: string;
     try {
       id = await this.prisma.$transaction(async (tx) => {

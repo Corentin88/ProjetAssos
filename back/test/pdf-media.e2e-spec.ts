@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, writeFile } from 'node:fs/promises';
+import { mkdir, open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { UnauthorizedException } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
@@ -17,8 +17,10 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   mkdir: vi.fn(),
   open: vi.fn(),
-  writeFile: vi.fn(),
 }));
+// Écriture durable (ACID-002) : création exclusive, puis écriture et fsync sur le descripteur.
+const storedWrite = vi.fn();
+const exclusiveCreations = () => vi.mocked(open).mock.calls.filter(call => call[1] === 'wx');
 
 function uuid(value: number) {
   return `00000000-0000-4000-a000-${String(value).padStart(12, '0')}`;
@@ -166,6 +168,8 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
       stat: async () => ({ size: document.length, isFile: () => true }),
       createReadStream: () => Readable.from([document]),
       close: vi.fn(),
+      writeFile: storedWrite,
+      sync: vi.fn(),
     } as unknown as Awaited<ReturnType<typeof open>>);
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig)
@@ -208,7 +212,7 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
         });
     await upload('Bearer membre').expect(403);
     await upload(token, Buffer.from('Faux PDF')).expect(415);
-    expect(writeFile).not.toHaveBeenCalled();
+    expect(exclusiveCreations()).toHaveLength(0);
     const result = await upload(token).expect(201);
     expect(result.body).toMatchObject({
       id: mediaId,
@@ -219,11 +223,10 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
     });
     expect(result.body).not.toHaveProperty('path');
     expect(mkdir).toHaveBeenCalled();
-    expect(writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(/content-images[/\\][a-f0-9-]{36}\.pdf$/),
-      document,
-      expect.objectContaining({ flag: 'wx' }),
-    );
+    expect(exclusiveCreations()).toEqual([
+      [expect.stringMatching(/content-images[/\\][a-f0-9-]{36}\.pdf$/), 'wx', 0o600],
+    ]);
+    expect(storedWrite).toHaveBeenCalledWith(document);
     await api()
       .get(`${adminUrl}/media?type=PDF&q=programme.pdf`)
       .set('Authorization', token)

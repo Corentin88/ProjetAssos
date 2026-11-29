@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Prisma } from '../../generated/prisma/client.js';
-import { readStoredFile, StoredFileError } from '../stored-file.js';
+import { readStoredFile, StoredFileError, writeStoredFileDurably } from '../stored-file.js';
 
 const logger = new Logger('AvatarFiles');
 const avatarPathPattern = /^avatars\/([a-f0-9-]{36}\.webp)$/;
@@ -19,10 +19,7 @@ export async function writeAvatarFile(
   const match = path.match(avatarPathPattern);
   if (!match) throw new Error('Nom de fichier d’avatar invalide.');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, match[1]), image, {
-    flag: 'wx',
-    mode: 0o600,
-  });
+  await writeStoredFileDurably(join(directory, match[1]), image);
 }
 
 export async function readAvatarFile(directory: string, path: string) {
