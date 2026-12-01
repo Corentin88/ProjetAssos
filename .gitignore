@@ -1,7 +1,7 @@
 # Documentation et instructions IA locales
 /docs/
 /AGENTS.md
-/Claude.md
+/CLAUDE.md
 /agents/
 /skills/
 **/.agents/
@@ -23,7 +23,7 @@ dist/
 build/
 coverage/
 .next/
-back/generated/
+*.tsbuildinfo
 
 # Logs
 *.log
@@ -36,4 +36,6 @@ Thumbs.db
 # Client Prisma généré
 /back/generated/
 /back/src/generated/
+
+# Stockage local des médias
 /back/storage/

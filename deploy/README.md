@@ -144,9 +144,9 @@ Le suivi démarre après un accord explicite dans « Confidentialité et mesure 
 
 ## Sécurité et intégrité des données
 
-L’état de l’audit de sécurité, les risques résiduels acceptés, les contrôles à mener sur l’hébergement définitif et les validations juridiques restantes sont décrits dans [SECURITE-V1.md](SECURITE-V1.md).
+Le bilan de sécurité conservé dans la documentation interne décrit l’état de l’audit, les risques résiduels, les contrôles sur l’hébergement définitif et les validations juridiques restantes.
 
-Les garanties transactionnelles, le protocole d’écriture des fichiers et les tests de concurrence sont décrits dans [ACID-V1.md](ACID-V1.md). L’architecture, le glossaire de l’API et les règles de développement (verrous, stockage, types de blocs, commentaires) sont décrits dans [SOLID-V1.md](SOLID-V1.md). Après une restauration ou un incident de stockage, contrôler la concordance entre PostgreSQL et le volume des médias (lecture seule, aucun fichier supprimé) :
+Les bilans internes ACID et SOLID documentent les garanties transactionnelles, le protocole d’écriture des fichiers, les tests de concurrence, l’architecture, le glossaire de l’API et les règles de développement (verrous, stockage, types de blocs, commentaires). Après une restauration ou un incident de stockage, contrôler la concordance entre PostgreSQL et le volume des médias (lecture seule, aucun fichier supprimé) :
 
 ```sh
 dc run --rm --no-deps back node dist/src/media-reconcile.js
