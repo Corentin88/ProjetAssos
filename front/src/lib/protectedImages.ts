@@ -31,6 +31,10 @@ export function loadProtectedImage(path: string) {
     images.set(path, cached)
     return cached
   }
+  // Une nouvelle version d'un média (remplacement : ?v= différent) rend les précédentes inutiles :
+  // elles ne seront plus jamais demandées, on libère leur mémoire tout de suite.
+  const base = path.slice(0, path.indexOf('?'))
+  for (const key of images.keys()) if (key.startsWith(`${base}?`)) images.delete(key)
   const loading = fetchImage(path)
   images.set(path, loading)
   // Un échec n'est pas conservé : l'image pourra être redemandée plus tard.

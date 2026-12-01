@@ -9,7 +9,8 @@ Caddy peut renvoyer le document HTML de la SPA avec un statut HTTP 200 quand Rea
 - Installer Docker Engine et le plugin Compose v2 sur un hôte Linux. Publier l’enregistrement DNS du domaine vers cet hôte. Ouvrir TCP 80 et 443, et UDP 443 pour HTTP/3. Caddy obtient et renouvelle automatiquement les certificats. Conserver ses volumes `/data` et `/config`.
 - Créer `.env.production` à partir de [l’exemple](../.env.production.example). Restreindre ce fichier à `0600`. Choisir un domaine et un e-mail ACME valides. Générer quatre secrets indépendants avec `openssl rand -hex 32`. Renseigner SMTP et l’expéditeur avant l’invitation du premier administrateur. Configurer Google si utilisé.
 - Si le réseau Docker `172.30.72.0/24` chevauche un réseau de l’hôte, modifier ensemble `EDGE_SUBNET`, `EDGE_IP_RANGE` et `EDGE_IP`. `EDGE_IP` doit rester dans le sous-réseau mais hors de `EDGE_IP_RANGE`, réservée aux adresses dynamiques. Caddy remplace l’en-tête d’IP transmis à l’API. NestJS fait confiance à la seule IP de Caddy configurée par Compose. Si un CDN ou un autre proxy précède Caddy, adapter la chaîne de confiance et vérifier la limite par IP depuis deux clients avant ouverture.
-- `FRONT_ORIGIN` et `API_ORIGIN` ciblent le même domaine HTTPS. Les cookies gardent `HttpOnly`, `SameSite=Lax` et `Secure`. Si Google est activé, déclarer `https://<domaine>/api/v1/auth/google/callback` comme URI de redirection. Pour SMTP, utiliser TLS direct ou STARTTLS.
+- Le réseau interne `database` reçoit un sous-réseau du pool par défaut de Docker. Sur un hôte qui compte déjà de nombreux réseaux, ce pool peut atteindre `172.30.0.0/16` et chevaucher `EDGE_SUBNET` : Compose refuse alors de créer `edge`. Choisir dans ce cas un `EDGE_SUBNET` libre (`docker network inspect` liste les sous-réseaux utilisés).
+- `FRONT_ORIGIN` et `API_ORIGIN` ciblent le même domaine HTTPS. Les cookies gardent `HttpOnly`, `SameSite=Lax` et `Secure`. Si Google est activé, déclarer `https://<domaine>/api/v1/auth/google/callback` comme URI de redirection. Pour SMTP, utiliser TLS direct (`smtps://`) ou STARTTLS : en production, l’API exige STARTTLS sur une URL `smtp://` et refuse un relais en clair. L’invitation du premier administrateur échoue alors avec « Invitation impossible. Vérifier SMTP… ».
 
 ## Premier démarrage
 
@@ -72,13 +73,13 @@ dc run --rm --no-deps -e BOOTSTRAP_ADMIN_EMAIL -e BOOTSTRAP_ADMIN_FIRST_NAME -e 
 
 ## Sauvegarder et mettre à jour
 
-Préparer un répertoire privé `0700`, appartenant au compte d’exploitation, hors du dépôt et sur un stockage chiffré. Le script Linux exige Docker Compose, `flock`, `tar` et `sha256sum`.
+Préparer un répertoire privé `0700`, appartenant au compte d’exploitation, hors du dépôt et sur un stockage chiffré. Le script Linux exige Bash, Docker Compose, `flock`, GNU `tar`, `stat` et `mv` (coreutils) ainsi que `sha256sum`. Il vise le projet Compose `projetassos-production`. `PROD_COMPOSE_PROJECT` permet d’en désigner un autre, par exemple sur un hôte de récupération.
 
 ```sh
 BACKUP_DIR=/srv/projetassos-backups bash deploy/backup.sh
 ```
 
-Le script suspend brièvement l’API si elle tourne. Il crée un dump PostgreSQL au format personnalisé et une archive de `/app/storage`. Il vérifie qu’ils sont lisibles, écrit leurs empreintes SHA-256 puis redémarre l’API si elle tournait. `PROD_ENV_FILE` permet d’utiliser un fichier de variables hors du dépôt. Éviter toute migration ou écriture manuelle pendant la sauvegarde. Conserver une copie chiffrée hors hôte et fixer la fréquence et la rétention avec le responsable des données.
+Le script refuse un répertoire relatif, situé dans le dépôt ou qui n’est pas en `0700`. Il refuse aussi une seconde sauvegarde simultanée. Il suspend brièvement l’API si elle tourne. Il crée un dump PostgreSQL au format personnalisé et une archive de `/app/storage`. Il vérifie qu’ils sont lisibles, écrit leurs empreintes SHA-256 puis redémarre l’API si elle tournait. En cas d’échec (base indisponible, archive illisible), il supprime le dossier partiel, relance l’API et sort avec un code non nul. `PROD_ENV_FILE` permet d’utiliser un fichier de variables hors du dépôt. Éviter toute migration ou écriture manuelle pendant la sauvegarde. Conserver une copie chiffrée hors hôte et fixer la fréquence et la rétention avec le responsable des données.
 
 Pour une mise à jour, exécuter dans cet ordre. Poursuivre seulement après le succès de chaque commande.
 

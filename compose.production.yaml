@@ -50,6 +50,7 @@ services:
     networks: [database]
     read_only: true
     tmpfs: [/tmp]
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     logging: *logging
 
@@ -113,6 +114,8 @@ services:
     networks: [edge, database]
     read_only: true
     tmpfs: [/tmp]
+    # Processus Node non privilégié : aucune capacité Linux n'est nécessaire.
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health', {signal: AbortSignal.timeout(3500)}).then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
@@ -145,6 +148,9 @@ services:
         ipv4_address: ${EDGE_IP:-172.30.72.2}
     read_only: true
     tmpfs: [/tmp]
+    # Caddy (root dans l'image officielle) garde seulement le droit d'écouter sur 80 et 443.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]

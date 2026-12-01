@@ -161,6 +161,10 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
   });
 
   it('agrège les vues concurrentes et limite le rapport aux administrateurs et à la période', async () => {
+    // Le classement garde les 10 articles les plus vus, ex æquo départagés par identifiant. Sur une base
+    // jetable réutilisée, chaque exécution précédente laissait un article à 8 vues du jour : au-delà de dix,
+    // l'article de ce test pouvait sortir du classement au hasard. Le test repart d'agrégats vides.
+    await prisma.trafficDaily.deleteMany();
     const published = await makeArticle('Titre publié pour le classement', 'PUBLISHED');
     await prisma.articleVersion.create({ data: { articleId: published.id, kind: 'WORKING', title: 'Titre privé à exclure' } });
     const draft = await makeArticle('Brouillon exclu', 'DRAFT');

@@ -124,8 +124,18 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     return { release: () => barrier.query('COMMIT') };
   }
   async function waiters(count: number) {
+    // Seules comptent les sessions de cette base bloquées, directement ou en file, derrière la transaction
+    // de la barrière. Un comptage global de pg_locks incluait les attentes des autres suites exécutées en
+    // parallèle sur le même serveur : la barrière s'ouvrait trop tôt et l'ordre des requêtes devenait aléatoire.
+    const { rows: [{ pid: barrierPid }] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
     for (const start = Date.now(); Date.now() - start < 10_000;) {
-      const { rows } = await fixture.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted');
+      const { rows } = await fixture.query<{ n: number }>(
+        `WITH RECURSIVE blocked(pid) AS (
+           SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+           UNION
+           SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+           WHERE a.datname = current_database()
+         ) SELECT count(*)::int AS n FROM blocked`, [barrierPid]);
       if (rows[0].n >= count) return;
       await new Promise(resolve => setTimeout(resolve, 20));
     }

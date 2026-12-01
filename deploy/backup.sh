@@ -24,8 +24,10 @@ fi
 exec 9>"$destination/.backup.lock"
 flock -n 9 || { printf '%s\n' 'Une sauvegarde est déjà en cours.' >&2; exit 1; }
 
+# Nom du projet Compose : la production par défaut, un autre nom pour un hôte de récupération ou une recette.
+project=${PROD_COMPOSE_PROJECT:-projetassos-production}
 dc() {
-  docker compose -p projetassos-production --env-file "$env_file" -f "$root/compose.production.yaml" "$@"
+  docker compose -p "$project" --env-file "$env_file" -f "$root/compose.production.yaml" "$@"
 }
 
 pending=$(mktemp -d "$destination/.projetassos-XXXXXXXX")
