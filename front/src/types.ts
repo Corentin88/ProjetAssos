@@ -1,6 +1,6 @@
 // ============================================================
-// Types partagés de la maquette ProjetAssos
-// Les données sont fictives et centralisées dans src/data/
+// Types partagés du frontend ProjetAssos (vocabulaire français de l’interface).
+// Les conversions depuis les réponses de l’API (champs anglais) se font dans src/lib/.
 // ============================================================
 
 /** Rôles définis par le cahier des charges (§11) */
@@ -114,7 +114,6 @@ export interface Article {
   statut: ArticleStatus
   auteurId: string
   auteurLabel?: string
-  auteurNom?: string
   authorNameFormat?: PublicNameFormat
   authorNameOptions?: Record<PublicNameFormat, string>
   createdAt: string
@@ -204,6 +203,17 @@ export type GpxPreview = TrailMapPreview & {
   elevationSource: ElevationSource
   enrichment: 'complete' | 'pending' | 'partial' | 'failed'
   enrichedAvailable: boolean
+  /** Informations du fichier d'origine absentes de la carte, signalées avant publication. */
+  fileMetadata?: GpxFileMetadata
+}
+
+export type GpxFileMetadata = {
+  times: boolean
+  author: boolean
+  creator: string
+  waypoints: number
+  notes: boolean
+  extensions: boolean
 }
 
 export interface LocationBlockFields {
@@ -303,6 +313,15 @@ export interface ContactMessage {
   at: string
   lu: boolean
   repliedAt: string | null
+  replies?: ContactReply[]
+}
+
+export interface ContactReply {
+  id: string
+  smtpMessageId: string
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN'
+  createdAt: string
+  updatedAt: string
 }
 
 export type NotificationType = 'interaction' | 'compte' | 'moderation'

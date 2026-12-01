@@ -20,7 +20,8 @@ describe('Altitudes IGN', () => {
   it('lotit un GPX de 1 585 points et garde les altitudes embarquées et la géométrie', async () => {
     const segments = [Array.from({ length: 1585 }, (_, i) => point(6 + i / 100000, i === 0 ? 210 : undefined))];
     const fetch = vi.fn((_url: string, init: RequestInit) => {
-      const body = JSON.parse(String(init.body)) as { lon: string; resource: string };
+      if (typeof init.body !== 'string') throw new TypeError('Corps JSON attendu.');
+      const body = JSON.parse(init.body) as { lon: string; resource: string };
       expect(body.resource).toBe('ign_rge_alti_wld');
       const coordinates = body.lon.split('|');
       expect(coordinates.length).toBeLessThanOrEqual(500);

@@ -1,10 +1,14 @@
 import { Logger } from '@nestjs/common';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { readStoredFile, StoredFileError, writeStoredFileDurably } from '../stored-file.js';
+import { avatarFilename, storedFilename } from '../storage-paths.js';
+
+const avatarFile = (path: string | undefined) =>
+  path === undefined ? undefined : storedFilename({ prefix: 'avatars', filename: avatarFilename }, path);
 
 const logger = new Logger('AvatarFiles');
-const avatarPathPattern = /^avatars\/([a-f0-9-]{36}\.webp)$/;
 
 export function avatarPath(id: string) {
   return `avatars/${id}.webp`;
@@ -15,19 +19,20 @@ export async function writeAvatarFile(
   path: string,
   image: Buffer,
 ) {
-  const match = path.match(avatarPathPattern);
-  if (!match) throw new Error('Nom de fichier d’avatar invalide.');
+  const filename = avatarFile(path);
+  if (!filename) throw new Error('Nom de fichier d’avatar invalide.');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, match[1]), image, {
-    flag: 'wx',
-    mode: 0o600,
-  });
+  await writeStoredFileDurably(join(directory, filename), image);
 }
 
 export async function readAvatarFile(directory: string, path: string) {
-  const match = path.match(avatarPathPattern);
-  if (!match) return undefined;
-  return readFile(join(directory, match[1]));
+  const filename = avatarFile(path);
+  if (!filename) return undefined;
+  // Fichier absent, lien symbolique ou fichier spécial : traité comme un avatar indisponible.
+  return readStoredFile(join(directory, filename)).catch((error: unknown) => {
+    if (error instanceof StoredFileError) return undefined;
+    throw error;
+  });
 }
 
 export async function removeAvatarRecord(
@@ -42,10 +47,10 @@ export async function removeAvatarRecord(
 }
 
 export async function removeAvatarFile(directory: string, path?: string) {
-  const match = path?.match(avatarPathPattern);
-  if (!match) return;
+  const filename = avatarFile(path);
+  if (!filename) return;
   try {
-    await unlink(join(directory, match[1]));
+    await unlink(join(directory, filename));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
       logger.warn('Un ancien fichier d’avatar doit être purgé.');

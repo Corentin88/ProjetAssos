@@ -21,7 +21,7 @@ import {
   Youtube,
 } from 'lucide-react'
 import type { Block, BlockType } from '../../types'
-import { newBlockId } from '../../data/articles'
+import { newBlockId } from '../../lib/blockId'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
 import { defaultTrailVisibility, emptyLocation, emptyTrail } from '../../lib/mapBlocks'

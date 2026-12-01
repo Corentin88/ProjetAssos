@@ -8,6 +8,7 @@ import { LocationDetails } from './LocationMap'
 import { BlockCarousel } from './BlockCarousel'
 import { PdfActions } from './PdfActions'
 import { PdfReader } from './PdfReader'
+import { YouTubeVideo } from './YouTubeVideo'
 
 function lireAdresse(url: string): URL | null {
   try {
@@ -119,16 +120,7 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
       return (
         <figure className="overflow-hidden rounded-2xl border border-line bg-bark">
           {id ? (
-            <div className="aspect-video w-full">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${id}`}
-                title={block.text || `Vidéo YouTube (${id})`}
-                loading="lazy"
-                allow="accelerometer; clipboard-write; encrypted-media; picture-in-picture"
-                allowFullScreen
-                className="h-full w-full"
-              />
-            </div>
+            <YouTubeVideo id={id} title={block.text || `Vidéo YouTube (${id})`} />
           ) : (
             <div className="p-6 text-white">
               <p className="font-bold">Vidéo YouTube</p>

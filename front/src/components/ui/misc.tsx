@@ -2,11 +2,17 @@ import { Link } from 'react-router-dom'
 import type { To } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import { AVATAR_COLORS } from '../../data/users'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
 import { fetchAvatar } from '../../lib/auth'
 import type { Avatar as AvatarSpec } from '../../types'
+
+/** Couleurs des avatars à initiales, dans l’ordre des préréglages proposés au profil. */
+// Fonds des avatars prédéfinis : initiales blanches avec un contraste d'au moins 4,5:1 dans tous les thèmes
+// (couleurs fixes, indépendantes du thème). Le 4ᵉ vert (#5B9672, 3,47:1) a été foncé en #47785A (5,12:1).
+export const AVATAR_COLORS = ['#20573F', '#3E7A55', '#B05F1D', '#47785A', '#8A4A16', '#1F2C25']
+/** Nom de couleur utilisé dans le nom accessible des choix d'avatar. */
+export const AVATAR_COLOR_NAMES = ['vert forêt', 'vert feuille', 'ocre', 'vert sauge', 'brun', 'vert nuit']
 
 // ============================================================
 // Avatar — image, avatar prédéfini ou avatar par défaut (§13.2)

@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -16,11 +18,13 @@ import {
   Equals,
   IsBoolean,
   IsEmail,
+  IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from 'class-validator';
-import type { ContactMessage } from '../../generated/prisma/client.js';
+import type { ContactMessage, ContactReply, ContactReplyStatus, Prisma } from '../../generated/prisma/client.js';
 import {
   AccessGuard,
   AuthRateGuard,
@@ -30,7 +34,8 @@ import {
   Roles,
 } from '../auth/access.guard.js';
 import { AccountLinksService } from '../auth/account-links.service.js';
-import { SessionService } from '../auth/session.service.js';
+import type { ContactDelivery } from '../auth/account-links.service.js';
+import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -48,10 +53,35 @@ class ReadDto {
   @IsBoolean() lu: boolean;
 }
 class ContactReplyDto {
+  @IsUUID() operationId: string;
   @IsString() @MaxLength(10000) message: string;
 }
+class ResolveContactReplyDto {
+  @IsIn(['SENT', 'FAILED']) status: 'SENT' | 'FAILED';
+}
 
-function present(item: ContactMessage) {
+const unresolved: ContactReplyStatus[] = ['PENDING', 'UNCERTAIN'];
+const pendingGraceMs = 120_000;
+const replyFields = { id: true, smtpMessageId: true, status: true, createdAt: true, updatedAt: true } as const;
+type ContactReplySummary = Pick<ContactReply, keyof typeof replyFields>;
+
+function presentReply(reply: ContactReplySummary) {
+  // Une intention abandonnée reste bloquante après redémarrage, même sans écriture finale.
+  const status = reply.status === 'PENDING' && Date.now() - reply.createdAt.getTime() >= pendingGraceMs
+    ? 'UNCERTAIN' : reply.status;
+  return { id: reply.id, smtpMessageId: reply.smtpMessageId, createdAt: reply.createdAt, updatedAt: reply.updatedAt, status };
+}
+
+async function lockMessage(tx: Prisma.TransactionClient, id: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM contact_messages WHERE id = ${id}::uuid FOR UPDATE`;
+  if (!rows.length) throw new NotFoundException();
+}
+
+function unresolvedReply(tx: Prisma.TransactionClient, contactMessageId: string) {
+  return tx.contactReply.findFirst({ where: { contactMessageId, status: { in: unresolved } }, select: { id: true } });
+}
+
+function present(item: ContactMessage & { replies: ContactReplySummary[] }) {
   return {
     id: item.id,
     prenom: item.firstName,
@@ -62,6 +92,7 @@ function present(item: ContactMessage) {
     at: item.createdAt,
     lu: item.isRead,
     repliedAt: item.repliedAt,
+    replies: item.replies.map(presentReply),
   };
 }
 
@@ -113,6 +144,7 @@ export class AdminContactController {
     return (
       await this.prisma.contactMessage.findMany({
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: { replies: { select: replyFields, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] } },
       })
     ).map(present);
   }
@@ -153,6 +185,8 @@ export class AdminContactController {
   ) {
     await this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
+      await lockMessage(tx, id);
+      if (await unresolvedReply(tx, id)) throw new ConflictException();
       await tx.contactMessage.delete({ where: { id } });
       await contentLog(
         tx,
@@ -166,7 +200,7 @@ export class AdminContactController {
   }
 
   @Post(':id/reply')
-  @HttpCode(204)
+  @HttpCode(200)
   @UseGuards(AuthRateGuard)
   async reply(
     @CurrentUser() actor: Principal,
@@ -175,32 +209,98 @@ export class AdminContactController {
   ) {
     const text = dto.message.trim();
     if (!text) throw new BadRequestException();
-    this.mail.assertConfigured();
-    await this.prisma.$transaction(
-      async (tx) => {
-        await lockAdmin(tx, this.sessions, actor);
-        await tx.$queryRaw`SELECT id FROM contact_messages WHERE id = ${id}::uuid FOR UPDATE`;
-        const item = await tx.contactMessage.findUnique({ where: { id } });
-        if (!item) throw new NotFoundException();
-        await this.mail.sendText(
-          item.email,
-          `Re: ${item.subject.replace(/[\r\n]/g, ' ')}`,
-          text,
-        );
-        await tx.contactMessage.update({
-          where: { id },
-          data: { isRead: true, repliedAt: new Date() },
+    // Idempotence : l'interface génère operationId une fois par réponse rédigée. Un double clic ou une
+    // nouvelle tentative réseau renvoie le même identifiant et retrouve la même intention, sans second envoi.
+    // Le hash du texte refuse qu'un identifiant déjà utilisé serve à envoyer un autre contenu.
+    const operationId = dto.operationId.toLowerCase();
+    const requestHash = createHash('sha256').update(text).digest('hex');
+    const reservation = await this.prisma.$transaction(async tx => {
+      await lockAdmin(tx, this.sessions, actor);
+      await lockMessage(tx, id);
+      const existing = await tx.contactReply.findUnique({ where: { id: operationId } });
+      if (existing) {
+        if (existing.contactMessageId !== id.toLowerCase() || existing.requestHash !== requestHash)
+          throw new ConflictException();
+        return { reply: existing };
+      }
+      if (await unresolvedReply(tx, id)) throw new ConflictException();
+      this.mail.assertConfigured();
+      const recipient = await tx.contactMessage.findUniqueOrThrow({
+        where: { id }, select: { email: true, subject: true },
+      });
+      const reply = await tx.contactReply.create({
+        data: { id: operationId, contactMessageId: id, requestHash, smtpMessageId: this.mail.contactMessageId(operationId) },
+        select: replyFields,
+      });
+      return { reply, recipient };
+    });
+    if (!reservation.recipient) return presentReply(reservation.reply);
+
+    // L’appel SMTP commence seulement après la validation de l’intention en base.
+    // Tant qu'elle est PENDING ou UNCERTAIN, l'index unique contact_replies_one_unresolved_idx interdit toute
+    // autre réponse à ce message : un envoi dont l'issue est inconnue n'est jamais doublé automatiquement.
+    // Le Message-Id dérive de operationId : en cas de doute, il permet de retrouver le courriel chez le relais.
+    const { email, subject } = reservation.recipient;
+    const status = await this.mail.sendContactReply(
+      email, `Re: ${subject.replace(/[\r\n]/g, ' ')}`, text, reservation.reply.smtpMessageId,
+    ).catch((): ContactDelivery => 'UNCERTAIN');
+    try {
+      const reply = await this.prisma.$transaction(async tx => {
+        await lockUser(tx, actor.userId);
+        await lockMessage(tx, id);
+        const changed = await tx.contactReply.updateMany({
+          where: { id: operationId, status: 'PENDING' }, data: { status },
         });
-        await contentLog(
-          tx,
-          actor.userId,
-          'CONTACT_MESSAGE',
-          id,
-          'UPDATE',
-          'Réponse au message de contact envoyée.',
-        );
-      },
-      { timeout: 30000 },
-    );
+        if (changed.count && status === 'SENT') {
+          const author = await tx.user.findUnique({ where: { id: actor.userId }, select: { id: true } });
+          await this.registerSent(tx, id, author?.id ?? null);
+        }
+        return tx.contactReply.findUniqueOrThrow({ where: { id: operationId }, select: replyFields });
+      });
+      return presentReply(reply);
+    } catch {
+      // Si la validation finale a réellement abouti malgré une erreur réseau, on conserve son résultat.
+      await this.prisma.contactReply.updateMany({
+        where: { id: operationId, status: 'PENDING' }, data: { status: 'UNCERTAIN' },
+      });
+      return presentReply(await this.prisma.contactReply.findUniqueOrThrow({
+        where: { id: operationId }, select: replyFields,
+      }));
+    }
+  }
+
+  @Patch(':id/replies/:replyId')
+  @UseGuards(AuthRateGuard)
+  async resolveReply(
+    @CurrentUser() actor: Principal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('replyId', ParseUUIDPipe) replyId: string,
+    @Body() dto: ResolveContactReplyDto,
+  ) {
+    return this.prisma.$transaction(async tx => {
+      await lockAdmin(tx, this.sessions, actor);
+      await lockMessage(tx, id);
+      const reply = await tx.contactReply.findFirst({ where: { id: replyId, contactMessageId: id }, select: replyFields });
+      if (!reply) throw new NotFoundException();
+      if (presentReply(reply).status !== 'UNCERTAIN') throw new ConflictException();
+      const saved = await tx.contactReply.update({
+        where: { id: replyId }, data: { status: dto.status }, select: replyFields,
+      });
+      if (dto.status === 'SENT') {
+        await this.registerSent(tx, id, actor.userId, 'Envoi de la réponse au contact confirmé manuellement.');
+      } else {
+        await contentLog(tx, actor.userId, 'CONTACT_MESSAGE', id, 'UPDATE', 'Refus SMTP confirmé manuellement.');
+      }
+      return presentReply(saved);
+    });
+  }
+
+  private async registerSent(tx: Prisma.TransactionClient, id: string, actorId: string | null,
+    description = 'Réponse au message de contact acceptée par le relais SMTP.') {
+    await tx.contactMessage.update({
+      where: { id },
+      data: { isRead: true, repliedAt: new Date() },
+    });
+    await contentLog(tx, actorId, 'CONTACT_MESSAGE', id, 'UPDATE', description);
   }
 }

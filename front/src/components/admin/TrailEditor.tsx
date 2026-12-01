@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { Block, GpxPreview, TrailBlockFields, TrailMeasurements, TrailVisibility } from '../../types'
+import type { Block, GpxFileMetadata, GpxPreview, TrailBlockFields, TrailMeasurements, TrailVisibility } from '../../types'
 import { ApiError, authErrorMessage, protectedRequest } from '../../lib/auth'
 import { useResource } from '../../lib/community'
 import { toInputDateTime } from '../../lib/format'
@@ -39,6 +39,33 @@ function prefillTrail(trail: TrailBlockFields, next: TrailMeasurements, previous
     ...measurements,
     name: !trail.name.trim() || trail.name === previous?.name ? next.name || trail.name : trail.name,
   }
+}
+
+/**
+ * Avertissement éditorial : le GPX téléchargé par les membres peut contenir des informations
+ * que la carte n'affiche pas. Le fichier n'est jamais modifié automatiquement.
+ */
+function GpxMetadataNotice({ metadata, visibility }: { metadata?: GpxFileMetadata; visibility: TrailVisibility }) {
+  if (!metadata || !visibility.download) return null
+  const found = [
+    metadata.times && 'des dates et heures de passage',
+    metadata.author && 'un nom ou une adresse d’auteur',
+    metadata.creator && `le logiciel de création (« ${metadata.creator} »)`,
+    metadata.waypoints > 0 && `${metadata.waypoints} point${metadata.waypoints > 1 ? 's' : ''} d’intérêt nommé${metadata.waypoints > 1 ? 's' : ''}`,
+    metadata.notes && 'des descriptions, commentaires ou liens',
+    metadata.extensions && 'des données d’appareil (extensions, par exemple fréquence cardiaque)',
+  ].filter((item): item is string => Boolean(item))
+  if (!found.length) return null
+  return (
+    <div role="note" className="rounded-lg border border-line bg-sand p-3 text-sm">
+      <p className="font-bold">Vérifiez le fichier avant publication</p>
+      <p className="mt-1">Le GPX téléchargeable par les membres peut contenir : {found.join(', ')}.</p>
+      {metadata.times && !visibility.dates && (
+        <p className="mt-1">Les horaires sont masqués dans l’article, mais restent présents dans le fichier téléchargé.</p>
+      )}
+      <p className="mt-1">Si ces informations ne doivent pas être partagées, importez un fichier nettoyé ou décochez « Téléchargement GPX ».</p>
+    </div>
+  )
 }
 
 function getGpxPreview(id: string) {
@@ -173,6 +200,7 @@ export function TrailEditor({ block, onChange, onBusy, errors }: {
             : altitude.elevationSource === 'ign' ? 'Altitudes calculées à partir du modèle de terrain IGN RGE ALTI.'
             : altitude.elevationSource === 'gpx' ? 'Altitudes extraites du GPX.' : 'Aucune altitude disponible.'}
             {altitude.details.departureAt === null && ' Aucun horaire dans le fichier.'}</p>
+          <GpxMetadataNotice metadata={altitude.fileMetadata} visibility={visibility} />
           {altitude.enrichment !== 'complete' && <Button variant="secondaire" size="petit" onClick={() => {
             const id = block.mediaId
             if (id) void chooseGpx(async () => ({

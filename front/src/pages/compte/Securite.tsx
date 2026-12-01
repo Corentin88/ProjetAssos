@@ -7,6 +7,7 @@ import { Button, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 import { passwordMinimumMessage, validatePassword } from '../../hooks/common'
+import { SessionsActives } from './SessionsActives'
 
 /** Section Sécurité / connexion (§5, §6, §13) */
 export function Securite() {
@@ -205,13 +206,8 @@ export function Securite() {
           </div>
         )}
 
-        <div className="mt-6 border-t border-line pt-5">
-          <Alert kind="info" title="Sessions et sécurité">
-            Une déconnexion ou une invalidation de session empêche l'accès aux fonctionnalités
-            réservées aux membres.
-          </Alert>
-        </div>
       </section>
+      <SessionsActives key={user.id} />
     </div>
   )
 }

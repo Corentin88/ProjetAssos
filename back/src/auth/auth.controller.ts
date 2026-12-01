@@ -21,6 +21,7 @@ import {
   AuthRateGuard,
   BrowserOriginGuard,
   CurrentUser,
+  RegistrationRateGuard,
 } from './access.guard.js';
 import {
   ChangePasswordDto,
@@ -73,7 +74,7 @@ export class AuthController {
   private readonly frontOrigin: string;
 
   @Post('register')
-  @UseGuards(AuthRateGuard)
+  @UseGuards(RegistrationRateGuard)
   async register(
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) response: Response,
@@ -108,6 +109,13 @@ export class AuthController {
   @UseGuards(AccessGuard)
   list(@CurrentUser() principal: Principal) {
     return this.sessions.list(principal);
+  }
+
+  @Delete('sessions/others')
+  @HttpCode(204)
+  @UseGuards(AccessGuard)
+  async revokeOthers(@CurrentUser() principal: Principal) {
+    await this.sessions.revokeFromPrincipal(principal, { except: principal.sessionId });
   }
 
   @Delete('sessions/:id')

@@ -11,10 +11,12 @@ import {
 } from '@nestjs/common';
 import { fileURLToPath } from 'node:url';
 import type { Application, NextFunction, Request, Response } from 'express';
-import { createRequestLimit } from './auth/request-limit.js';
+import { HttpRequestLimit } from './auth/request-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from './config/runtime.module.js';
 import { ContentInputError } from './content/content-input.error.js';
+import { ImageRejectedError } from './image-input.js';
+import { RetryLaterError } from './retry-later.error.js';
 import { GoogleAccountAlreadyLinkedError } from './auth/google-account-already-linked.error.js';
 import {
   passwordMaximumMessage,
@@ -108,11 +110,15 @@ class ApiErrors implements ExceptionFilter {
       429: 'Trop de tentatives. Réessayez plus tard.',
       503: 'Service temporairement indisponible.',
     };
+    if (error instanceof RetryLaterError)
+      response.set('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterSeconds))));
     response.status(status).json({
       statusCode: status,
       message:
         error instanceof ContentInputError ||
-        error instanceof PasswordValidationError
+        error instanceof PasswordValidationError ||
+        error instanceof ImageRejectedError ||
+        error instanceof RetryLaterError
           ? error.message
           : (labels[status] ?? 'Erreur interne.'),
       ...(error instanceof GoogleAccountAlreadyLinkedError
@@ -127,7 +133,7 @@ export function configureHttp(app: INestApplication) {
   const express: Application = app.getHttpAdapter().getInstance();
   express.disable('x-powered-by');
   if (config.trustProxyIp) express.set('trust proxy', config.trustProxyIp);
-  const retryAfter = createRequestLimit(180, 10_000);
+  const requestLimit = app.get(HttpRequestLimit);
   app.setGlobalPrefix('api/v1', {
     exclude: [{ path: '/', method: RequestMethod.GET }],
   });
@@ -136,6 +142,10 @@ export function configureHttp(app: INestApplication) {
     credentials: true,
     exposedHeaders: ['Retry-After'],
     allowedHeaders: ['Authorization', 'Content-Type'],
+    // Les requêtes authentifiées déclenchent une requête préalable OPTIONS. Sans durée explicite, Chrome
+    // ne la conserve que 5 s : chaque vignette de la médiathèque en provoquait une. 10 minutes pour la
+    // seule origine autorisée ; les règles (origine, méthodes, en-têtes) restent celles ci-dessus.
+    maxAge: 600,
   });
   app.use(
     '/api/v1',
@@ -151,8 +161,10 @@ export function configureHttp(app: INestApplication) {
           ? { 'Strict-Transport-Security': 'max-age=31536000' }
           : {}),
       });
-      const retry = retryAfter(
+      const retry = requestLimit.retryAfter(
         request.ip ?? request.socket.remoteAddress ?? 'unknown',
+        request.method,
+        request.path,
       );
       if (retry) {
         response.set('Retry-After', String(retry)).status(429).json({

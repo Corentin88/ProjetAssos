@@ -1,13 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, unlink } from 'node:fs/promises';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   Logger,
   NotFoundException,
-  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import sharp from 'sharp';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -16,6 +14,8 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
+import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
+import { contentStorageDirectory, storedFilePath } from '../storage-paths.js';
 import type {
   MediaDto,
   MediaClassificationDto,
@@ -25,7 +25,7 @@ import type {
   NamedDto,
 } from './content.dto.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
-import { imageFormat } from './image-format.js';
+import { imageRejections, openImageInput, processImage } from '../image-input.js';
 import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
@@ -64,7 +64,7 @@ const adminUsed = {
 } satisfies Prisma.MediaWhereInput;
 const pdfLibrary = { type: 'PDF', path: { startsWith: 'content/' } } satisfies Prisma.MediaWhereInput;
 const libraryByType = { IMAGE: { ...library, previewOfId: null }, GPX: gpxLibrary, PDF: pdfLibrary };
-const libraryTypes = Object.values(libraryByType);
+export const libraryTypes = Object.values(libraryByType);
 const articleUsage = {
   articleCovers: { select: { articleId: true, title: true } },
   articleBlocks: { select: { version: { select: { articleId: true, title: true } } } },
@@ -72,6 +72,11 @@ const articleUsage = {
 } satisfies Prisma.MediaInclude;
 type LibraryMedia = Omit<Media, 'gpxElevations'>;
 const pageSize = 24;
+// Limites de sécurité inchangées : 24 millions de pixels décodés, 10 Mio après réencodage.
+const maxLibraryImagePixels = 24_000_000;
+const maxLibraryImageMiB = 10;
+// Miniatures récemment générées, réutilisées tant que la version du média (updatedAt) ne change pas.
+const thumbnailCacheEntries = 256;
 const sortOrder = {
   name: { name: 'asc' },
   date: { createdAt: 'desc' },
@@ -82,12 +87,13 @@ const formats = {
   png: { db: 'PNG', display: 'PNG', mime: 'image/png' },
   webp: { db: 'WEBP', display: 'WebP', mime: 'image/webp' },
 } as const;
-const directory = 'storage/content-images';
 
 @Injectable()
 export class MediaService {
   private readonly logger = new Logger(MediaService.name);
   private readonly previews = new Map<string, Promise<ReturnType<MediaService['present']>>>();
+  // Les clés contiennent la version du média : un remplacement rend l'ancienne entrée inaccessible.
+  private readonly thumbnails = new Map<string, Buffer>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
@@ -275,24 +281,46 @@ export class MediaService {
     });
   }
 
-  async file(id: string, admin: boolean, thumbnail = false) {
+  /**
+   * Fichier ou miniature d'une image. Les droits sont vérifiés en base à chaque appel, y compris
+   * lorsque le client présente un ETag : la réponse 304 n'est accordée qu'après ce contrôle.
+   * L'ETag dépend de l'identifiant, de la version (updatedAt, modifiée à chaque remplacement) et de la variante.
+   */
+  async file(id: string, admin: boolean, thumbnail = false, ifNoneMatch?: string) {
     const item = await this.prisma.media.findFirst({
       where: admin ? { ...library, id } : { ...library, ...publiclyUsed, id },
+      select: { id: true, path: true, format: true, updatedAt: true },
     });
     if (!item) throw new NotFoundException();
     const type = Object.values(formats).find(
       (format) => format.db === item.format,
     );
     if (!type) throw new NotFoundException();
+    const version = `${item.id}.${item.updatedAt.getTime()}.${thumbnail ? 'miniature' : 'original'}`;
+    const etag = `"${version}"`;
+    if (ifNoneMatch?.split(',').some(value => value.trim().replace(/^W\//, '') === etag))
+      return { etag, notModified: true as const };
     try {
       if (thumbnail) {
-        const data = await sharp(this.resolve(item.path))
+        const cached = this.thumbnails.get(version);
+        if (cached) {
+          // Réinsertion : l'entrée devient la plus récente de la file LRU.
+          this.thumbnails.delete(version);
+          this.thumbnails.set(version, cached);
+          return { etag, data: cached, mime: 'image/webp' };
+        }
+        const source = await readStoredFile(this.resolve(item.path));
+        const data = await sharp(source)
           .resize(360, 270, { fit: 'inside', withoutEnlargement: true })
           .webp()
           .toBuffer();
-        return { data, mime: 'image/webp' };
+        this.thumbnails.set(version, data);
+        if (this.thumbnails.size > thumbnailCacheEntries)
+          this.thumbnails.delete(this.thumbnails.keys().next().value!);
+        return { etag, data, mime: 'image/webp' };
       }
-      return { data: await readFile(this.resolve(item.path)), mime: type.mime };
+      const source = await readStoredFile(this.resolve(item.path));
+      return { etag, data: source, mime: type.mime };
     } catch {
       throw new NotFoundException();
     }
@@ -397,19 +425,13 @@ export class MediaService {
   }
 
   private async openPdf(media: Pick<Media, 'path' | 'originalName'>, download: boolean) {
-    const file = await open(this.resolve(media.path), 'r').catch(() => null);
-    if (!file) throw new NotFoundException();
-    try {
-      const stats = await file.stat();
-      if (!stats.isFile() || !stats.size) throw new NotFoundException();
-      return {
-        stream: file.createReadStream(), length: stats.size,
-        disposition: pdfDisposition(media.originalName ?? 'document.pdf', download),
-      };
-    } catch {
-      await file.close();
+    const { file, size } = await openStoredFile(this.resolve(media.path)).catch(() => {
       throw new NotFoundException();
-    }
+    });
+    return {
+      stream: file.createReadStream(), length: size,
+      disposition: pdfDisposition(media.originalName ?? 'document.pdf', download),
+    };
   }
 
   private async storeContent(
@@ -419,11 +441,8 @@ export class MediaService {
     id?: string,
   ) {
     const path = `content/${randomUUID()}.${file.extension}`;
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(this.resolve(path), file.data, {
-      flag: 'wx',
-      mode: 0o600,
-    });
+    await mkdir(contentStorageDirectory, { recursive: true, mode: 0o700 });
+    await writeStoredFileDurably(this.resolve(path), file.data);
     let result;
     try {
       result = await this.prisma.$transaction(async (tx) => {
@@ -472,7 +491,10 @@ export class MediaService {
       if (stored === null) await this.remove(path);
       throw error;
     }
-    if (result.previous) await this.remove(result.previous);
+    if (result.previous) {
+      this.forgetThumbnails(id);
+      await this.remove(result.previous);
+    }
     return result.imported;
   }
 
@@ -529,6 +551,9 @@ export class MediaService {
           },
         },
       });
+      // Comptage APRÈS le FOR UPDATE de this.lock() : une référence validée par une transaction concurrente
+      // est visible ici. Les clés étrangères RESTRICT couvrent les références SQL ; le GPX référencé dans le
+      // JSON des blocs est vérifié par gpxBlockUsage, protégé par le FOR KEY SHARE de TrailsService.blockPreview.
       // L’aperçu d’un PDF est supprimé avec lui : ses usages bloquent donc aussi la suppression du PDF.
       const counts = [usage._count, ...(usage.preview ? [usage.preview._count] : [])];
       if (counts.some(count => Object.values(count).some(value => value > 0)))
@@ -550,7 +575,18 @@ export class MediaService {
       );
       return [item.path, ...(usage.preview ? [usage.preview.path] : [])];
     });
+    // Fichiers supprimés après le commit : une panne ici laisse un fichier orphelin (détecté par
+    // media-reconcile), jamais une ligne pointant vers un fichier absent.
+    this.forgetThumbnails(id);
     for (const path of paths) await this.remove(path);
+  }
+
+  /** Purge mémoire après remplacement ou suppression ; la clé versionnée empêchait déjà toute réutilisation. */
+  private forgetThumbnails(id?: string) {
+    if (!id) return;
+    // Supprimer pendant le parcours d’une Map est sûr en JavaScript.
+    for (const key of this.thumbnails.keys())
+      if (key.startsWith(`${id}.`)) this.thumbnails.delete(key);
   }
 
   private async lock(
@@ -567,12 +603,11 @@ export class MediaService {
   }
 
   private resolve(path: string) {
-    const filename = /^content\/([a-f0-9-]{36}\.(?:jpeg|png|webp|pdf))$/i.exec(
-      path,
-    )?.[1];
-    if (!filename) throw new NotFoundException();
-    return join(directory, filename);
+    const file = storedFilePath('content', path);
+    if (!file) throw new NotFoundException();
+    return file;
   }
+
 
   private async remove(path: string) {
     try {
@@ -586,24 +621,11 @@ export class MediaService {
   }
 
   private async decode(buffer?: Buffer) {
-    if (!buffer?.length) throw new BadRequestException();
-    const extension = imageFormat(buffer);
-    if (!extension) throw new UnsupportedMediaTypeException();
-    try {
-      const image = sharp(buffer, {
-        limitInputPixels: 24_000_000,
-        failOn: 'warning',
-      });
-      const metadata = await image.metadata();
-      if (metadata.format !== extension || (metadata.pages ?? 1) !== 1)
-        throw new UnsupportedMediaTypeException();
-      const data = await image.autoOrient().toFormat(extension).toBuffer();
-      if (data.length > 10 * 1024 * 1024) throw new BadRequestException();
-      return { data, extension, format: formats[extension].db };
-    } catch (error) {
-      if (error instanceof BadRequestException) throw error;
-      throw new UnsupportedMediaTypeException();
-    }
+    const { format: extension, image } = await openImageInput(buffer, maxLibraryImagePixels);
+    const data = await processImage(() => image.autoOrient().toFormat(extension).toBuffer());
+    if (data.length > maxLibraryImageMiB * 1024 * 1024)
+      throw imageRejections.outputTooLarge(maxLibraryImageMiB);
+    return { data, extension, format: formats[extension].db };
   }
 
   private presentLibraryItem(item: LibraryMedia) {

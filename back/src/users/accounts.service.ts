@@ -35,12 +35,17 @@ import {
 } from '../profiles/avatar-files.js';
 
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
+import { RetryLaterError } from '../retry-later.error.js';
 
 const operationalAdmin = {
   role: 'ADMIN',
   status: 'ACTIVE',
   passwordSetupPending: false,
 } satisfies Prisma.UserWhereInput;
+const passwordLinkCooldownMs = 60_000;
+// Délai minimal entre deux invitations effectivement émises pour un même compte.
+const invitationResendCooldownMs = 60_000;
 const accountFields = {
   id: true,
   email: true,
@@ -208,13 +213,27 @@ export class AccountsService {
           avatarMediaId: null,
         },
       });
+      const photoRemoved = Boolean(profile.avatarMediaId);
       await this.log(
         tx,
         actor.userId,
         userId,
         'UPDATE',
-        'Avatar remplacé par l’avatar par défaut.',
+        photoRemoved
+          ? 'Photo de profil retirée par l’administration ; avatar par défaut rétabli.'
+          : 'Avatar remplacé par l’avatar par défaut.',
       );
+      // La notification n'est créée que si une photo personnelle a réellement été retirée, dans la même
+      // transaction que le retrait : un échec ou un rollback n'en laisse aucune trace.
+      if (photoRemoved)
+        await tx.notification.create({
+          data: {
+            userId,
+            type: 'MODERATION',
+            title: 'Photo de profil retirée',
+            message: 'Votre photo de profil a été retirée par l’administration.',
+          },
+        });
       return removeAvatarRecord(tx, profile.avatarMediaId);
     });
     await removeAvatarFile(this.config.avatarDirectory, path);
@@ -245,6 +264,7 @@ export class AccountsService {
         !user.passwordHash
       )
         return;
+      if (await this.hasRecentPasswordLink(tx, user.id)) return;
       return this.issue(tx, user.id, 'PASSWORD_RESET');
     });
     if (token) await this.mail.send(email, 'PASSWORD_RESET', token);
@@ -259,22 +279,26 @@ export class AccountsService {
       });
       if (!canSetFirstPassword(user)) throw new ConflictException();
 
-      // Le verrou utilisateur borne les envois par compte, indépendamment de l’adresse IP.
-      const recentLink = await tx.accountToken.findFirst({
-        where: {
-          userId: user.id,
-          purpose: 'PASSWORD_RESET',
-          createdAt: { gt: new Date(Date.now() - 60_000) },
-        },
-        select: { id: true },
-      });
-      if (recentLink) throw new HttpException('', HttpStatus.TOO_MANY_REQUESTS);
+      if (await this.hasRecentPasswordLink(tx, user.id))
+        throw new HttpException('', HttpStatus.TOO_MANY_REQUESTS);
       return {
         email: user.email,
         token: await this.issue(tx, user.id, 'PASSWORD_RESET'),
       };
     });
     await this.mail.send(email, 'FIRST_PASSWORD', token);
+  }
+
+  private async hasRecentPasswordLink(tx: Prisma.TransactionClient, userId: string) {
+    // Sous le verrou utilisateur, le jeton réserve le délai dès sa création, même si le relais SMTP échoue.
+    return !!(await tx.accountToken.findFirst({
+      where: {
+        userId,
+        purpose: 'PASSWORD_RESET',
+        createdAt: { gt: new Date(Date.now() - passwordLinkCooldownMs) },
+      },
+      select: { id: true },
+    }));
   }
 
   async requestEmailChange(
@@ -361,6 +385,10 @@ export class AccountsService {
     // Les deux parcours partagent le jeton de mot de passe et exigent des états de compte distincts.
     const tokenPurpose =
       purpose === 'FIRST_PASSWORD' ? 'PASSWORD_RESET' : purpose;
+    // Argon2 est calculé hors de la transaction verrouillée. Le contrôle préalable évite ce calcul
+    // pour un lien manifestement invalide ; consume() revalide tout sous verrou et consomme le jeton une seule fois.
+    await this.assertTokenUsable(tokenPurpose, dto.token);
+    const passwordHash = await hashPassword(dto.password);
     await this.consume(tokenPurpose, dto.token, async (tx, token) => {
       if (
         token.user.passwordSetupPending !== (purpose === 'INVITATION') ||
@@ -371,7 +399,7 @@ export class AccountsService {
       await tx.user.update({
         where: { id: token.userId },
         data: {
-          passwordHash: await hashPassword(dto.password),
+          passwordHash,
           passwordSetupPending: false,
           failedLoginCount: 0,
           loginBlockedUntil: null,
@@ -389,7 +417,7 @@ export class AccountsService {
         await this.authorize(tx, principal, principal.userId, true);
       } else {
         // Le premier compte administrateur est créé par une commande locale explicite.
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476102)`;
+        await lockAdvisory(tx, 'adminAccounts');
         if (dto.role !== 'ADMIN') throw new ConflictException();
       }
       const existing = await tx.user.findUnique({
@@ -448,31 +476,94 @@ export class AccountsService {
         token: await this.issue(tx, user.id, 'INVITATION'),
       };
     });
-    await this.mail.send(dto.email, 'INVITATION', token);
+    await this.deliverInvitation(principal, userId, dto.email, token);
     return { id: userId };
   }
 
+  /**
+   * Renvoi d'une invitation par un administrateur, sur le compte existant (aucun second compte).
+   * Sous le verrou du compte : relecture de l'état, contrôle du délai entre deux envois, révocation des
+   * jetons d'invitation encore utilisables et création d'un nouveau jeton à usage unique.
+   * Deux renvois simultanés sont sérialisés : le second constate le jeton créé par le premier et reçoit 429.
+   */
   async resendInvitation(principal: Principal, userId: string) {
     this.mail.assertConfigured();
     const { email, token } = await this.prisma.$transaction(async (tx) => {
       await this.authorize(tx, principal, userId, true);
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-      if (!user.passwordSetupPending || user.status !== 'ACTIVE') {
-        throw new ConflictException();
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) throw new NotFoundException();
+      // Un compte activé, suspendu ou sans invitation en cours ne reçoit pas de lien de premier mot de passe.
+      if (!user.passwordSetupPending || user.status !== 'ACTIVE') throw new ConflictException();
+      const recent = await tx.accountToken.findFirst({
+        where: {
+          userId,
+          purpose: 'INVITATION',
+          revokedAt: null,
+          createdAt: { gt: new Date(Date.now() - invitationResendCooldownMs) },
+        },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (recent) {
+        const seconds = Math.ceil((recent.createdAt.getTime() + invitationResendCooldownMs - Date.now()) / 1000);
+        throw new RetryLaterError(
+          seconds,
+          `Une invitation vient d’être envoyée à ce compte. Vous pourrez la renvoyer dans ${seconds} s.`,
+        );
       }
       await this.log(
         tx,
         principal.userId,
         userId,
         'UPDATE',
-        'Lien d’invitation renouvelé.',
+        'Lien d’invitation renouvelé ; les liens précédents sont révoqués.',
       );
       return {
         email: user.email,
         token: await this.issue(tx, userId, 'INVITATION'),
       };
     });
-    await this.mail.send(email, 'INVITATION', token);
+    await this.deliverInvitation(principal, userId, email, token);
+    return { validityMinutes: accountLinkMinutes.INVITATION };
+  }
+
+  /**
+   * Envoi après commit : un courriel ne peut pas être annulé par une transaction SQL.
+   * Si le relais ne confirme pas l'envoi (refus, panne ou délai), le nouveau jeton est révoqué par une
+   * transaction de compensation. Aucun lien d'état incertain ne reste valide, et l'administrateur peut
+   * renvoyer immédiatement l'invitation, car un jeton révoqué ne compte pas dans le délai entre deux envois.
+   */
+  private async deliverInvitation(principal: Principal | null, userId: string, email: string, token: string) {
+    try {
+      const context = await this.prisma.$transaction(async (tx) => {
+        const [profile, association] = await Promise.all([
+          tx.profile.findUnique({ where: { userId }, select: { firstName: true } }),
+          tx.association.findFirst({ select: { name: true }, orderBy: { createdAt: 'asc' } }),
+        ]);
+        return { firstName: profile?.firstName, association: association?.name };
+      }).catch(() => ({}));
+      await this.mail.send(email, 'INVITATION', token, context);
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      await this.prisma
+        .$transaction(async (tx) => {
+          await lockUser(tx, userId);
+          const revoked = await tx.accountToken.updateMany({
+            where: { tokenHash: tokenHash(token), consumedAt: null, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          if (revoked.count && principal)
+            await this.log(
+              tx,
+              principal.userId,
+              userId,
+              'UPDATE',
+              'Envoi du lien d’invitation non confirmé par le relais SMTP ; ce lien a été révoqué.',
+            );
+        })
+        .catch(() => this.logger.warn('Un lien d’invitation non envoyé doit être révoqué.'));
+      throw error;
+    }
   }
 
   async changeStatus(
@@ -487,7 +578,7 @@ export class AccountsService {
       if (user.status === status) return;
       if (status === 'SUSPENDED') await this.protectLastAdmin(tx, user);
       await tx.user.update({ where: { id: userId }, data: { status } });
-      if (status === 'SUSPENDED') await this.sessions.revoke(tx, userId);
+      await this.sessions.revoke(tx, userId);
       const suspended = status === 'SUSPENDED';
       const message = suspended ? 'Compte suspendu.' : 'Compte réactivé.';
       await this.notify(tx, userId, message);
@@ -514,7 +605,9 @@ export class AccountsService {
       if (role === currentRole) return;
       if (role === 'USER') await this.protectLastAdmin(tx, user);
       await tx.user.update({ where: { id: userId }, data: { role } });
-      await this.notify(tx, userId, 'Votre rôle a été modifié.');
+      // Le rôle est relu à chaque requête. Les sessions ouvertes avec l’ancien rôle doivent expirer au même commit.
+      await this.sessions.revoke(tx, userId);
+      await this.notify(tx, userId, 'Votre rôle a été modifié. Reconnectez-vous pour accéder à votre compte.');
       await this.log(
         tx,
         actor.userId,
@@ -569,10 +662,28 @@ export class AccountsService {
         purpose,
         tokenHash: tokenHash(token),
         newEmail,
+        createdAt: now,
         expiresAt: new Date(now.getTime() + accountLinkMinutes[purpose] * 60_000),
       },
     });
     return token;
+  }
+
+  /** Contrôle sans verrou, seulement indicatif : consume() reste l'unique décision faisant foi. */
+  private async assertTokenUsable(purpose: AccountTokenPurpose, token: string) {
+    const current = await this.prisma.accountToken.findUnique({
+      where: { tokenHash: tokenHash(token) },
+      select: { purpose: true, consumedAt: true, revokedAt: true, expiresAt: true, user: { select: { status: true } } },
+    });
+    if (
+      !current ||
+      current.purpose !== purpose ||
+      current.consumedAt ||
+      current.revokedAt ||
+      current.expiresAt <= new Date() ||
+      current.user.status !== 'ACTIVE'
+    )
+      throw new BadRequestException();
   }
 
   private async consume<T>(
@@ -591,6 +702,7 @@ export class AccountsService {
     if (!candidate) throw new BadRequestException();
     return this.prisma.$transaction(
       async (tx) => {
+        // Relecture sous verrou : deux requêtes portant le même jeton passent ici l'une après l'autre.
         await lockUser(tx, candidate.userId);
         const current = await tx.accountToken.findUnique({
           where: { tokenHash: hash },
@@ -607,6 +719,8 @@ export class AccountsService {
         )
           throw new BadRequestException();
 
+        // Le jeton est consommé AVANT l'action, dans la même transaction : la seconde requête le trouve
+        // consommé et échoue ; si l'action échoue, le rollback rend le jeton à nouveau utilisable.
         await tx.accountToken.update({
           where: { id: current.id },
           data: { consumedAt: now },
@@ -638,8 +752,11 @@ export class AccountsService {
   }
 
   private async serializeAdminChanges(tx: Prisma.TransactionClient) {
-    // Deux administrateurs peuvent agir sur leur propre compte au même moment.
-    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476102)`;
+    // Deux administrateurs peuvent se rétrograder ou se suspendre mutuellement au même moment : chacun,
+    // isolément, verrait encore l'autre comme administrateur actif. Ce verrou consultatif ordonne toutes les
+    // opérations qui peuvent retirer un administrateur ; le trigger proteger_dernier_administrateur reste
+    // le dernier rempart si un autre chemin écrivait dans users. Ordre : verrou consultatif, puis comptes.
+    await lockAdvisory(tx, 'adminAccounts');
   }
 
   private async protectLastAdmin(

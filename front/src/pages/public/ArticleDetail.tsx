@@ -6,7 +6,7 @@ import { isDeletedComment, useResource } from '../../lib/community'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, Eye, MessageCircle, PencilLine, User } from 'lucide-react'
-import { useDb } from '../../lib/db'
+import { useDb } from '../../lib/contentStore'
 import { ensureContent } from '../../lib/content'
 import {
   articleAuthorLabel,
@@ -28,6 +28,7 @@ import { Breadcrumb } from '../../components/ui/nav'
 import { CategoryChip, TagChip } from '../../components/ui/misc'
 import { buttonClasses } from '../../components/ui/form'
 import { PageIntrouvable } from './ErrorPages'
+import { usePublicPageView } from '../../lib/traffic'
 
 /** Détail d'un article publié (§17) + commentaires (§28) */
 export function ArticleDetail() {
@@ -35,6 +36,7 @@ export function ArticleDetail() {
   const { slug } = useParams()
   const location = useLocation()
   const article = slug ? getArticleBySlug(slug) : undefined
+  usePublicPageView('ARTICLE', article?.id)
   const sessionUser = useCurrentUser()
   const thread = useResource<Comment[]>(article ? `/articles/${article.id}/comments` : undefined, sessionUser?.statut === 'actif')
 

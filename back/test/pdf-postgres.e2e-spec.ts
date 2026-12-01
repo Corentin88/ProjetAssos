@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { open, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -12,13 +11,19 @@ import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { renderPdfPage } from '../src/content/pdf-render.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
+import { openStoredFile, writeStoredFileDurably } from '../src/stored-file.js';
+import { testRuntimeConfig } from './support/runtime-config.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
-  open: vi.fn(),
   mkdir: vi.fn(),
-  writeFile: vi.fn(),
   unlink: vi.fn(),
+}));
+// Les octets passent par le module stored-file : le simuler isole le test du protocole d'écriture (fsync…).
+vi.mock('../src/stored-file.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/stored-file.js')>()),
+  openStoredFile: vi.fn(),
+  writeStoredFileDurably: vi.fn(),
 }));
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1sAAAAASUVORK5CYII=', 'base64');
@@ -51,12 +56,12 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
       );
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig)
-      .useValue({
+      .useValue(testRuntimeConfig({
         databaseUrl: database,
         jwtSecret: randomBytes(32).toString('base64url'),
         apiOrigin: 'http://localhost:3000',
         frontOrigin: 'http://localhost:5173',
-      })
+      }))
       .compile();
     app = module.createNestApplication();
     configureHttp(app);
@@ -87,11 +92,10 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
       sessions.create(tx, userId),
     );
     token = (await sessions.access(userId, created.session.id)).accessToken;
-    vi.mocked(open).mockResolvedValue({
-      stat: async () => ({ size: document.length, isFile: () => true }),
-      createReadStream: () => Readable.from([document]),
-      close: vi.fn(),
-    } as unknown as Awaited<ReturnType<typeof open>>);
+    vi.mocked(openStoredFile).mockResolvedValue({
+      size: document.length,
+      file: { createReadStream: () => Readable.from([document]), close: vi.fn() },
+    } as unknown as Awaited<ReturnType<typeof openStoredFile>>);
   });
 
   afterAll(async () => {
@@ -290,12 +294,12 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
       data: { name, type: 'PDF', format: 'PDF', path: `content/${randomUUID()}.pdf`, sizeBytes: 1 },
     });
     const path = `${admin}/media/${source.id}/pdf-visual`;
-    const writes = vi.mocked(writeFile).mock.calls.length;
+    const writes = vi.mocked(writeStoredFileDurably).mock.calls.length;
     await api().post(path).expect(401);
     const first = await api().post(path).auth(token, { type: 'bearer' }).expect(201);
     const second = await api().post(path).auth(token, { type: 'bearer' }).expect(201);
     expect(second.body).toMatchObject({ id: first.body.id, fromPdf: true, sourcePdfId: source.id, format: 'PNG' });
-    expect(vi.mocked(writeFile).mock.calls).toHaveLength(writes + 1);
+    expect(vi.mocked(writeStoredFileDurably).mock.calls).toHaveLength(writes + 1);
     const browse = await api().get(`${admin}/media?type=VISUAL`).query({ q: name }).auth(token, { type: 'bearer' }).expect(200);
     expect(browse.body.items.map(({ id }: { id: string }) => id)).toEqual([source.id]);
     await api().delete(`${admin}/media/${source.id}`).auth(token, { type: 'bearer' }).expect(204);

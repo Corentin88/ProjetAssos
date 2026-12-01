@@ -127,6 +127,9 @@ export function describeGpx(name: string, segments: GpxPoint[][]) {
         if (reference === undefined) reference = extreme = elevation;
         // Une variation ou un changement de pente doit atteindre 3 m.
         // Les segments et les suites sans altitude sont traités séparément.
+        // Hystérésis : sans ce seuil, le bruit vertical du GPS (quelques mètres d'un point à l'autre)
+        // s'additionnerait sur des milliers de points et gonflerait fortement les dénivelés cumulés.
+        // Seuls les extrêmes successifs (reference puis extreme) sont comptés, une fois le sens confirmé.
         if (direction === 0) {
           if (Math.abs(elevation - reference) >= 3) {
             direction = Math.sign(elevation - reference);

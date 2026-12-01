@@ -63,3 +63,9 @@ export function fromInputDateTime(value: string): string {
   // value: '2026-12-05T09:00' → ISO (heure locale)
   return new Date(value).toISOString()
 }
+
+/** Nom complet d’un compte ; « Utilisateur supprimé » lorsqu’il n’existe plus. */
+export function fullName(user: { prenom: string; nom: string } | null | undefined): string {
+  if (!user) return 'Utilisateur supprimé'
+  return `${user.prenom} ${user.nom}`.trim()
+}

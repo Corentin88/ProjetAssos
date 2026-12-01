@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { loadContent } from '../../lib/content'
-import { contentStatus, useDb } from '../../lib/db'
+import { contentStatus, useDb } from '../../lib/contentStore'
 import { Alert } from '../ui/feedback'
 import { Button } from '../ui/form'
 

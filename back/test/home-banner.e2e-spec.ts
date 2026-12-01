@@ -245,7 +245,7 @@ describe('Bannière et localisation (e2e HTTP)', () => {
     const single = await save([second]);
     expect(single.body.banner.images).toMatchObject([{ id: second }]);
     const empty = await save([]);
-    await db.prisma.homeBanner.upsert({
+    db.prisma.homeBanner.upsert({
       create: {}, update: { villagePhotoPosition: 0 },
     });
     const reloaded = await api().get(publicEndpoint).expect(200);
@@ -314,7 +314,7 @@ describe('Bannière et localisation (e2e HTTP)', () => {
     await carousel(5).expect(204);
     await save({ photoSeconds: 3 }).expect(200);
     const withPhotos = (await api().get(publicEndpoint)).body.banner;
-    expect(withPhotos.images.map((image: BannerMedia) => image.id)).toEqual([
+    expect(withPhotos.images.map((image: { id: string }) => image.id)).toEqual([
       first,
       second,
     ]);

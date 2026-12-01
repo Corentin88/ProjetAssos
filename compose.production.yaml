@@ -4,7 +4,9 @@ x-back-build: &back-build
   context: ./back
   dockerfile: Dockerfile.production
 
+# NestJS utilise un compte sans droit de structure ; seules les migrations utilisent le propriétaire.
 x-database-url: &database-url postgresql://projetassos_app:${APP_DB_PASSWORD:?Définissez APP_DB_PASSWORD}@db:5432/projetassos
+x-migrator-url: &migrator-url postgresql://projetassos_migrator:${MIGRATOR_DB_PASSWORD:?Définissez MIGRATOR_DB_PASSWORD}@db:5432/projetassos
 
 x-logging: &logging
   driver: json-file
@@ -14,13 +16,14 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:18
+    image: postgres:18.7-trixie
     restart: unless-stopped
     environment:
       POSTGRES_DB: projetassos
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définissez POSTGRES_PASSWORD}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Définissez APP_DB_PASSWORD}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?Définissez MIGRATOR_DB_PASSWORD}
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -40,14 +43,43 @@ services:
       <<: *back-build
       target: migrate
     environment:
-      DATABASE_URL: *database-url
+      DATABASE_URL: *migrator-url
     depends_on:
       db:
         condition: service_healthy
     networks: [database]
     read_only: true
     tmpfs: [/tmp]
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    logging: *logging
+
+  pdf-worker:
+    build:
+      context: ./back
+      dockerfile: pdf-worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    pids_limit: 32
+    ulimits:
+      nofile: 128
+    tmpfs:
+      - /tmp:size=128m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
+    volumes:
+      - pdf_socket:/run/pdf-worker
+    healthcheck:
+      test: ["CMD", "node", "--disable-warning=ExperimentalWarning", "health.mjs"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    stop_grace_period: 5s
     logging: *logging
 
   back:
@@ -72,9 +104,18 @@ services:
         condition: service_healthy
     volumes:
       - media_storage:/app/storage
+      - type: volume
+        source: pdf_socket
+        target: /run/pdf-worker
+        read_only: true
+        volume:
+          nocopy: true
+    group_add: ["10001"]
     networks: [edge, database]
     read_only: true
     tmpfs: [/tmp]
+    # Processus Node non privilégié : aucune capacité Linux n'est nécessaire.
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health', {signal: AbortSignal.timeout(3500)}).then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
@@ -107,6 +148,9 @@ services:
         ipv4_address: ${EDGE_IP:-172.30.72.2}
     read_only: true
     tmpfs: [/tmp]
+    # Caddy (root dans l'image officielle) garde seulement le droit d'écouter sur 80 et 443.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -128,6 +172,7 @@ networks:
     internal: true
 
 volumes:
+  pdf_socket:
   postgres_data:
   media_storage:
   caddy_data:

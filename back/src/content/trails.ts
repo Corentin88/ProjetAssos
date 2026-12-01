@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, unlink } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import {
   Injectable,
@@ -22,6 +21,8 @@ import { Prisma, TrailDifficulty } from '../../generated/prisma/client.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
+import { storedFilePath, trailsStorageDirectory } from '../storage-paths.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { ContentInputError } from './content-input.error.js';
 import { describeGpx, sampleGpx } from './gpx-details.js';
@@ -42,7 +43,6 @@ export class TrailDto {
 }
 
 export const gpxSizeLimit = 5 * 1024 * 1024;
-const directory = 'storage/trails';
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const pointPaths = ['gpx/trk/trkseg/trkpt', 'gpx/rte/rtept'];
 const namePaths = ['gpx/trk/name', 'gpx/rte/name', 'gpx/metadata/name', 'gpx/name'];
@@ -55,6 +55,8 @@ function parseTrack(file: Buffer) {
     const segments: GpxPoint[][] = [];
     let segment: GpxPoint[] | undefined;
     const names = new Map<string, string>();
+    // Informations présentes dans les octets d'origine mais absentes de la carte (SEC-014).
+    const metadata = { times: false, author: false, creator: '', waypoints: 0, notes: false, extensions: false };
     let content = '';
     let namespace = '';
     parser.on('error', (error) => {
@@ -84,6 +86,13 @@ function parseTrack(file: Buffer) {
       if (namePaths.includes(location) || pointPaths.some(point => location === point + '/ele' || location === point + '/time'))
         content = '';
       if (tag.uri !== namespace) return;
+      if (path.length === 1)
+        metadata.creator = [...(tag.attributes.creator?.value.trim() ?? '')].slice(0, 80).join('');
+      if (location === 'gpx/wpt') metadata.waypoints++;
+      if (tag.local === 'time') metadata.times = true;
+      if (location === 'gpx/metadata/author' || location === 'gpx/author' || location === 'gpx/email') metadata.author = true;
+      if (['desc', 'cmt', 'src', 'link', 'url', 'keywords', 'copyright'].includes(tag.local)) metadata.notes = true;
+      if (tag.local === 'extensions') metadata.extensions = true;
       if (location === 'gpx/trk/trkseg' || location === 'gpx/rte') segment = [];
       if (
         segment &&
@@ -146,7 +155,7 @@ function parseTrack(file: Buffer) {
       .close();
     const drawable = segments.filter(points => points.length >= 2);
     if (!drawable.length) throw new Error();
-    return { name: namePaths.map(path => names.get(path)).find(Boolean) ?? '', segments };
+    return { name: namePaths.map(path => names.get(path)).find(Boolean) ?? '', segments, metadata };
   } catch {
     throw new ContentInputError('Sélectionnez un fichier GPX valide contenant un tracé ou un itinéraire d’au moins deux points.');
   }
@@ -187,6 +196,8 @@ function trackPreview(track: ReturnType<typeof parseTrack>, interactive: boolean
       elevationSource: fromIgn ? fromGpx ? 'mixed' as const : 'ign' as const : fromGpx ? 'gpx' as const : null,
       enrichment: failed ? 'failed' as const : !missing ? 'complete' as const : anchors ? 'partial' as const : 'pending' as const,
       enrichedAvailable: fromIgn,
+      // Résumé réservé à l'administration : la carte publique n'en transmet rien.
+      fileMetadata: track.metadata,
     };
 }
 
@@ -218,14 +229,16 @@ export function gpxBlockUsage(tx: Prisma.TransactionClient, id: string) {
 }
 
 export function gpxPath(key: string) {
-  const filename = /^trails\/([a-f0-9-]{36}\.gpx)$/i.exec(key)?.[1];
-  if (!filename) throw new NotFoundException();
-  return join(directory, filename);
+  const path = storedFilePath('trails', key);
+  if (!path) throw new NotFoundException();
+  return path;
 }
 
 @Injectable()
 export class TrailsService {
   private readonly pending = new Map<string, Promise<Awaited<ReturnType<TrailsService['enrichTrack']>>>>();
+  // Analyses récentes des cartes publiques. Un fichier GPX n'est jamais réécrit sous le même chemin.
+  private readonly publicPreviews = new Map<string, Promise<Awaited<ReturnType<TrailsService['readPreview']>>>>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
@@ -261,8 +274,8 @@ export class TrailsService {
     const data = file ?? Buffer.alloc(0);
     const original = parseGpxUpload(data);
     const path = `trails/${randomUUID()}.gpx`;
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(gpxPath(path), data, { flag: 'wx', mode: 0o600 });
+    await mkdir(trailsStorageDirectory, { recursive: true, mode: 0o700 });
+    await writeStoredFileDurably(gpxPath(path), data);
     let id: string;
     try {
       id = await this.prisma.$transaction(async (tx) => {
@@ -348,10 +361,28 @@ export class TrailsService {
   }
 
   private async readTrack(path: string) {
-    const file = await readFile(gpxPath(path)).catch(() => {
+    const file = await readStoredFile(gpxPath(path), gpxSizeLimit).catch(() => {
       throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
     });
     return parseTrack(file);
+  }
+
+  /**
+   * La carte publique est anonyme : sans cache, chaque affichage relit et analyse jusqu'à 5 Mio de XML.
+   * Les visiteurs simultanés partagent une seule analyse. La clé inclut les altitudes IGN enregistrées.
+   * La publication et la visibilité restent vérifiées en base avant chaque lecture du cache.
+   */
+  private cachedPreview(path: string, elevations: Prisma.JsonValue) {
+    const key = `${path}:${createHash('sha256').update(JSON.stringify(elevations ?? null)).digest('base64url')}`;
+    let preview = this.publicPreviews.get(key);
+    if (preview) this.publicPreviews.delete(key);
+    else {
+      preview = this.readPreview(path, elevations);
+      preview.catch(() => this.publicPreviews.delete(key));
+    }
+    this.publicPreviews.set(key, preview);
+    while (this.publicPreviews.size > 8) this.publicPreviews.delete(this.publicPreviews.keys().next().value!);
+    return preview;
   }
 
   private async readPreview(path: string, elevations: Prisma.JsonValue, interactive = true) {
@@ -363,6 +394,9 @@ export class TrailsService {
       where: { id: mediaId, ...gpxLibrary },
     });
     if (!media) throw new ContentInputError('Le fichier GPX est indisponible. Sélectionnez un autre fichier.');
+    // Le GPX d'un bloc randonnée est référencé dans le JSON du bloc, sans clé étrangère. Ce verrou partagé
+    // bloque la suppression du média (FOR UPDATE dans MediaService.delete) jusqu'au commit de l'article ;
+    // si la suppression a gagné, la ligne a disparu et l'enregistrement est refusé.
     const locked = await tx.$queryRaw<
       { id: string }[]
     >`SELECT id FROM media WHERE id = ${media.id}::uuid FOR KEY SHARE`;
@@ -423,7 +457,7 @@ export class TrailsService {
 
   async map(articleId: string, blockId?: string) {
     const { path, trail, elevations } = await this.publishedTrail(articleId, blockId, 'map');
-    const { samples } = await this.readPreview(path, elevations);
+    const { samples } = await this.cachedPreview(path, elevations);
     const settings = trail?.mapSettings ?? defaultMapSettings;
     const withElevation = !trail || settings.profile || trail.visibility.altitude;
     return { samples: samples.map(segment => segment.map(point => ({
@@ -479,17 +513,9 @@ export class TrailsService {
 
   private async openDownload(path: string | undefined) {
     if (!path) throw new NotFoundException();
-    const file = await open(gpxPath(path), 'r').catch(() => {
+    const { file, size } = await openStoredFile(gpxPath(path), gpxSizeLimit).catch(() => {
       throw new NotFoundException();
     });
-    try {
-      const stats = await file.stat();
-      if (!stats.isFile() || stats.size < 1 || stats.size > gpxSizeLimit)
-        throw new NotFoundException();
-      return { stream: file.createReadStream(), size: stats.size };
-    } catch {
-      await file.close().catch(() => {});
-      throw new NotFoundException();
-    }
+    return { stream: file.createReadStream(), size };
   }
 }

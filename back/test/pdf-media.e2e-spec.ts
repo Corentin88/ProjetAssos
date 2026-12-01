@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { UnauthorizedException } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
@@ -12,12 +12,18 @@ import { SessionService } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
+import { openStoredFile, writeStoredFileDurably } from '../src/stored-file.js';
+import { testRuntimeConfig } from './support/runtime-config.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   mkdir: vi.fn(),
-  open: vi.fn(),
-  writeFile: vi.fn(),
+}));
+// Les octets passent par le module stored-file : le simuler isole le test du protocole d'écriture (fsync…).
+vi.mock('../src/stored-file.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/stored-file.js')>()),
+  openStoredFile: vi.fn(),
+  writeStoredFileDurably: vi.fn(),
 }));
 
 function uuid(value: number) {
@@ -162,19 +168,18 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     db = fixtures();
-    vi.mocked(open).mockResolvedValue({
-      stat: async () => ({ size: document.length, isFile: () => true }),
-      createReadStream: () => Readable.from([document]),
-      close: vi.fn(),
-    } as unknown as Awaited<ReturnType<typeof open>>);
+    vi.mocked(openStoredFile).mockResolvedValue({
+      size: document.length,
+      file: { createReadStream: () => Readable.from([document]), close: vi.fn() },
+    } as unknown as Awaited<ReturnType<typeof openStoredFile>>);
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig)
-      .useValue({
+      .useValue(testRuntimeConfig({
         databaseUrl: new URL('postgresql://127.0.0.1/projetassos'),
         jwtSecret: randomBytes(32).toString('base64url'),
         apiOrigin: 'http://localhost:3000',
         frontOrigin: 'http://localhost:5173',
-      })
+      }))
       .overrideProvider(PrismaService)
       .useValue(db.prisma)
       .overrideProvider(SessionService)
@@ -208,7 +213,7 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
         });
     await upload('Bearer membre').expect(403);
     await upload(token, Buffer.from('Faux PDF')).expect(415);
-    expect(writeFile).not.toHaveBeenCalled();
+    expect(writeStoredFileDurably).not.toHaveBeenCalled();
     const result = await upload(token).expect(201);
     expect(result.body).toMatchObject({
       id: mediaId,
@@ -219,10 +224,9 @@ describe('Médiathèque PDF et droits du bloc (e2e)', () => {
     });
     expect(result.body).not.toHaveProperty('path');
     expect(mkdir).toHaveBeenCalled();
-    expect(writeFile).toHaveBeenCalledWith(
+    expect(writeStoredFileDurably).toHaveBeenCalledWith(
       expect.stringMatching(/content-images[/\\][a-f0-9-]{36}\.pdf$/),
       document,
-      expect.objectContaining({ flag: 'wx' }),
     );
     await api()
       .get(`${adminUrl}/media?type=PDF&q=programme.pdf`)

@@ -3,8 +3,10 @@ import { AdminModule } from './admin/admin.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { HttpRequestLimit } from './auth/request-limit.js';
 import { RuntimeModule } from './config/runtime.module.js';
 import { ContentModule } from './content/content.module.js';
+import { PublicContentCacheModule } from './content/public-content-cache.js';
 import { CommunityModule } from './community/community.module.js';
 import { HealthController } from './health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -15,6 +17,7 @@ import { UsersModule } from './users/users.module.js';
   imports: [
     RuntimeModule,
     PrismaModule,
+    PublicContentCacheModule,
     AuthModule,
     UsersModule,
     ProfilesModule,
@@ -23,6 +26,6 @@ import { UsersModule } from './users/users.module.js';
     AdminModule,
   ],
   controllers: [AppController, HealthController],
-  providers: [AppService],
+  providers: [AppService, HttpRequestLimit],
 })
 export class AppModule {}

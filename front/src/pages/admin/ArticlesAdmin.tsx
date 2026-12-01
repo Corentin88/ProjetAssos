@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Eye, FileText, ListFilter, Pencil, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import type { Article } from '../../types'
-import { db, useDbVersion } from '../../lib/db'
+import { db, useDbVersion } from '../../lib/contentStore'
 import { articleAction, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleCoverMediaId, getCategory, getMedia } from '../../lib/selectors'
 import { formatDate, formatDateTime } from '../../lib/format'
@@ -338,7 +338,7 @@ export function ArticlesAdmin() {
         ) : (
           <>
             {/* Tableau desktop */}
-            <div className="scrollzone carte mt-6 hidden overflow-x-auto md:block">
+            <div className="scrollzone carte relative mt-6 hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1050px] border-collapse text-left text-[1rem]">
                 <caption className="sr-only">
                   Liste des articles de l'onglet {onglets.find((o) => o.id === onglet)?.label}

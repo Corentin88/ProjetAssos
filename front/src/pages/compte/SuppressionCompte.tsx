@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TriangleAlert } from 'lucide-react'
 import { ApiError, authErrorMessage, deleteOwnAccount, useCurrentUser } from '../../lib/auth'
-import { anonymizeDemoComments } from '../../lib/db'
 import { Button, Checkbox } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
@@ -79,7 +78,6 @@ export function SuppressionCompte() {
           setEnCours(true)
           try {
             await deleteOwnAccount()
-            anonymizeDemoComments(user.id)
             toast('Votre compte a été supprimé. Vos anciens commentaires restent visibles sous la mention « Utilisateur supprimé ».', 'info')
             navigate('/')
           } catch (error) {

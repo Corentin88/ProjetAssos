@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, RotateCcw, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
-import { useDb, useDbVersion } from '../../lib/db'
+import { useDb, useDbVersion } from '../../lib/contentStore'
 import { getCategory, getTag, publishedYears, searchArticles } from '../../lib/selectors'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Button, Field, Input, Select } from '../ui/form'

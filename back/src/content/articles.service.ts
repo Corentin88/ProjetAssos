@@ -24,6 +24,7 @@ import { ContentInputError } from './content-input.error.js';
 import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';
 import { TrailsService } from './trails.js';
 import type { TrailDto } from './trails.js';
+import { lockAdvisory } from '../prisma/advisory-locks.js';
 
 const articleInclude = {
   user: {
@@ -106,7 +107,6 @@ function present(article: StoredArticle, admin: boolean) {
     statut: states[article.status],
     auteurId: admin || authorNameFormat !== 'ADMIN' ? article.userId ?? '' : '',
     auteurLabel,
-    auteurNom: authorNameFormat === 'FULL' ? profile?.lastName ?? '' : auteurLabel,
     ...(admin ? {
       authorNameFormat,
       authorNameOptions: {
@@ -182,7 +182,7 @@ export function blockInput(block: BlockDto, position: number) {
   if (type === 'YOUTUBE' && url && !youtubeLink(url))
     throw new ContentInputError(`Bloc ${position + 1} : saisissez une adresse de vidéo YouTube valide.`);
   if (type === 'LINK' && url) {
-    const relative = /^\/(?![\/\\])[^\\\r\n\t]*$/.test(url);
+    const relative = /^\/(?![/\\])[^\\\r\n\t]*$/.test(url);
     const parsed = URL.parse(url);
     if (
       !relative &&
@@ -216,6 +216,8 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ArticlesService.name);
   private timer?: NodeJS.Timeout;
   private publishing?: Promise<void>;
+  // Échecs de publication programmée par article, en mémoire : journal exploitable sans répéter le même message.
+  private readonly publishFailures = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -343,9 +345,9 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       // Sérialiser les remplacements de sélection, y compris lorsque la liste est vide.
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476103)`;
+      await lockAdvisory(tx, 'carouselSelection');
       if (displaySeconds !== undefined)
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(8476105)`;
+        await lockAdvisory(tx, 'homeBanner');
       const selected = articleIds.length
         ? Prisma.sql`OR id IN (${Prisma.join(articleIds.map((id) => Prisma.sql`${id}::uuid`))})`
         : Prisma.empty;
@@ -526,6 +528,9 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     ) => Promise<true | void>,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // Ordre : administrateur, puis article. La ligne est verrouillée AVANT d'être lue : deux actions
+      // simultanées (deux publications, publication et corbeille…) s'enchaînent et la seconde décide sur
+      // l'état laissé par la première. L'ordonnanceur, lui, saute une ligne verrouillée (SKIP LOCKED).
       await lockAdmin(tx, this.sessions, actor);
       await tx.$queryRaw`SELECT id FROM articles WHERE id = ${id}::uuid FOR UPDATE`;
       if (await change(tx, await this.find(tx, id))) return { deleted: true };
@@ -637,6 +642,10 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       (version) => version.kind === 'PUBLISHED',
     );
     this.validateVersion(working ?? previous);
+    // Un article a au plus une version PUBLISHED et une version WORKING (unicité article_id + kind).
+    // Publier la version de travail : supprimer l'ancienne version publique, puis renommer la version de
+    // travail. Entre les deux instructions, l'article n'a plus de version publique : la contrainte différée
+    // articles_version_publique_obligatoire ne vérifie cet invariant qu'au COMMIT, d'où cet ordre possible.
     if (working) {
       if (previous)
         await tx.articleVersion.delete({ where: { id: previous.id } });
@@ -707,11 +716,14 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   private async publishDue() {
     const due = await this.prisma.article.findMany({
       where: { status: 'SCHEDULED', scheduledAt: { lte: new Date() } },
-      select: { id: true },
+      select: { id: true, scheduledAt: true },
       take: 25,
       orderBy: { scheduledAt: 'asc' },
     });
-    for (const { id } of due) {
+    // Un article retiré, reprogrammé ou supprimé entre deux passages n'a plus d'échec en cours.
+    for (const id of this.publishFailures.keys())
+      if (!due.some(article => article.id === id)) this.publishFailures.delete(id);
+    for (const { id, scheduledAt } of due) {
       try {
         await this.prisma.$transaction(async (tx) => {
           const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -721,9 +733,32 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
           if (locked.length)
             await this.promote(tx, await this.find(tx, id), null, new Date());
         });
-      } catch {
-        this.logger.warn('Une publication programmée n’a pas abouti.');
+        const attempts = this.publishFailures.get(id);
+        if (attempts) {
+          this.publishFailures.delete(id);
+          this.logger.log({ message: 'Publication programmée rétablie.', articleId: id, failedAttempts: attempts });
+        }
+      } catch (error) {
+        const attempts = (this.publishFailures.get(id) ?? 0) + 1;
+        this.publishFailures.set(id, attempts);
+        // Tentatives 1, 2, 4, 8… : l'ordonnanceur repasse toutes les 5 s sans saturer le journal.
+        if ((attempts & (attempts - 1)) === 0)
+          this.logger.warn({
+            message: 'Une publication programmée n’a pas abouti. Nouvelle tentative automatique.',
+            articleId: id,
+            scheduledAt: scheduledAt?.toISOString(),
+            failedAt: new Date().toISOString(),
+            errorType: publishErrorType(error),
+            attempts,
+          });
       }
     }
   }
+}
+
+/** Type d'erreur sans message : un message Prisma ou de validation peut contenir des données d'article. */
+function publishErrorType(error: unknown) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return `Prisma ${error.code}`;
+  if (error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(error.constructor.name)) return error.constructor.name;
+  return 'Erreur inconnue';
 }

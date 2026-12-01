@@ -5,13 +5,14 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  type OnModuleDestroy,
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import type { UserRole } from '../../generated/prisma/client.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
-import { createRequestLimit } from './request-limit.js';
+import { RequestLimit } from './request-limit.js';
 import { SessionService } from './session.service.js';
 import type { Principal } from './session.service.js';
 
@@ -78,21 +79,42 @@ export class BrowserOriginGuard implements CanActivate {
 }
 
 @Injectable()
-export class AuthRateGuard implements CanActivate {
-  private readonly retryAfter = createRequestLimit(30);
+export class AuthRateGuard implements CanActivate, OnModuleDestroy {
+  private readonly limit = new RequestLimit(30);
+
+  onModuleDestroy() {
+    this.limit.clear();
+  }
 
   canActivate(context: ExecutionContext) {
-    const request = context.switchToHttp().getRequest<Request>();
-    const retry = this.retryAfter(
-      request.ip ?? request.socket.remoteAddress ?? 'unknown',
-    );
-    if (retry) {
-      context
-        .switchToHttp()
-        .getResponse<Response>()
-        .setHeader('Retry-After', retry);
-      throw new HttpException('', 429);
-    }
-    return true;
+    return checkRequestQuota(context, address => this.limit.retryAfter(address));
   }
+}
+
+@Injectable()
+export class RegistrationRateGuard implements CanActivate, OnModuleDestroy {
+  private readonly byAddress = new RequestLimit(6);
+  private readonly total = new RequestLimit(16, 1, 5_000);
+
+  onModuleDestroy() {
+    this.byAddress.clear();
+    this.total.clear();
+  }
+
+  canActivate(context: ExecutionContext) {
+    // Une IP déjà limitée ne dépense pas le budget partagé entre les autres clients.
+    return checkRequestQuota(context, address =>
+      this.byAddress.retryAfter(address) || this.total.retryAfter('registration'));
+  }
+}
+
+function checkRequestQuota(context: ExecutionContext, retryAfter: (ip: string) => number) {
+  const http = context.switchToHttp();
+  const request = http.getRequest<Request>();
+  const retry = retryAfter(request.ip ?? request.socket.remoteAddress ?? 'unknown');
+  if (retry) {
+    http.getResponse<Response>().setHeader('Retry-After', retry);
+    throw new HttpException('', 429);
+  }
+  return true;
 }

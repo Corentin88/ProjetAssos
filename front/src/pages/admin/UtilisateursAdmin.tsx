@@ -1,10 +1,11 @@
-import { protectedRequest, revalidateSession, useCurrentUser } from '../../lib/auth'
+import { revalidateSession, useCurrentUser } from '../../lib/auth'
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Ban,
   CheckCircle2,
+  Mail,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -14,9 +15,12 @@ import {
 } from 'lucide-react'
 import type { Role } from '../../types'
 import type { AdminAccount } from '../../lib/admin'
-import { accountDisplay, adminError } from '../../lib/admin'
+import {
+  accountDisplay, adminError, changeAccountRole, changeAccountStatus, deleteAccount, invitationError, inviteAccount,
+  resendInvitation, resetAccountAvatar, updateAccount,
+} from '../../lib/admin'
 import { useResource } from '../../lib/community'
-import { fullName } from '../../lib/db'
+import { fullName } from '../../lib/format'
 import { formatDate } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Avatar } from '../../components/ui/misc'
@@ -114,7 +118,7 @@ export function UtilisateursAdmin() {
     if (envoi) return
     setEnvoi(true)
     try {
-      await protectedRequest('/users/invitations', 'POST', { firstName: nouveau.prenom, lastName: nouveau.nom, email: nouveau.email.trim(), role: apiRole(nouveau.role) })
+      await inviteAccount({ firstName: nouveau.prenom, lastName: nouveau.nom, email: nouveau.email.trim(), role: apiRole(nouveau.role) })
       await refresh()
     } catch (error) { setErreurs({ serveur: adminError(error) }); return }
     finally { setEnvoi(false) }
@@ -186,9 +190,11 @@ export function UtilisateursAdmin() {
           </div>
         ) : (
           <>
-            {/* Tableau desktop */}
-            <div className="scrollzone mt-6 hidden overflow-x-auto rounded-2xl border border-line bg-white md:block">
-              <table className="w-full min-w-[900px] border-collapse text-left text-[1rem]">
+            {/* Tableau à partir de 768 px. « relative » contient les textes masqués (sr-only, positionnés en absolu)
+                dans la zone défilante : sans lui, ils élargissaient toute la page. Seul ce conteneur défile. */}
+            <div className="scrollzone relative mt-6 hidden overflow-x-auto rounded-2xl border border-line bg-white md:block"
+              role="region" aria-label="Liste des comptes, défilement horizontal possible" tabIndex={0}>
+              <table className="w-full min-w-[960px] border-collapse text-left text-[1rem]">
                 <caption className="sr-only">Liste des comptes utilisateurs</caption>
                 <thead>
                   <tr className="border-b border-line bg-sand">
@@ -211,7 +217,7 @@ export function UtilisateursAdmin() {
                           <span className="font-bold">{fullName(u)}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 break-all">{u.email}</td>
+                      <td className="min-w-[14rem] px-4 py-3 [overflow-wrap:anywhere]">{u.email}</td>
                       <td className="px-4 py-3"><RoleBadge user={u} /></td>
                       <td className="px-4 py-3"><MethodeBadge user={u} /></td>
                       <td className="px-4 py-3">{formatDate(u.createdAt)}</td>
@@ -347,6 +353,8 @@ export function UtilisateurDetail() {
   const [aReactiver, setAReactiver] = useState(false)
   const [aSupprimer, setASupprimer] = useState(false)
   const [aAvatar, setAAvatar] = useState(false)
+  const [aRenvoyer, setARenvoyer] = useState(false)
+  const [renvoi, setRenvoi] = useState<{ kind: 'succes' | 'erreur'; message: string }>()
 
   if (!data && !error && path) return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Chargement du compte…</p>
 
@@ -366,7 +374,8 @@ export function UtilisateurDetail() {
   }
 
   const estDernierAdmin = Boolean(user.isLastAdmin)
-  const modifier = async (operation: () => Promise<unknown>, done: () => void, afficherErreur = (message: string) => toast(message, 'erreur'), shouldRefresh = true) => {
+  const modifier = async (operation: () => Promise<unknown>, done: () => void, afficherErreur = (message: string) => toast(message, 'erreur'), shouldRefresh = true,
+    messageErreur: (error: unknown) => string = adminError) => {
     if (actionEnCours.current) return
     actionEnCours.current = true
     setEnvoi(true)
@@ -375,7 +384,7 @@ export function UtilisateurDetail() {
       done()
       if (admin?.id === user.id) await revalidateSession()
       if (shouldRefresh) await refresh()
-    } catch (error) { afficherErreur(adminError(error)) }
+    } catch (error) { afficherErreur(messageErreur(error)) }
     finally { actionEnCours.current = false; setEnvoi(false) }
   }
 
@@ -460,6 +469,14 @@ export function UtilisateurDetail() {
                   </Button>
                 </li>
               )}
+              {user.invitationPending && user.statut === 'actif' ? (
+                <li className="sm:col-span-2">
+                  <Button variant="secondaire" className="w-full" disabled={envoi} onClick={() => { setRenvoi(undefined); setARenvoyer(true) }}>
+                    <Mail aria-hidden="true" className="h-5 w-5" />
+                    Renvoyer l’invitation
+                  </Button>
+                </li>
+              ) : null}
               <li>
                 <Button variant="fantome" className="w-full" onClick={() => setAAvatar(true)}>
                   Avatar par défaut
@@ -472,6 +489,13 @@ export function UtilisateurDetail() {
                 </Button>
               </li>
             </ul>
+            {renvoi ? (
+              <div className="mt-4">
+                <Alert kind={renvoi.kind === 'succes' ? 'succes' : 'erreur'} title={renvoi.kind === 'succes' ? 'Invitation renvoyée' : 'Invitation non renvoyée'}>
+                  <p>{renvoi.message}</p>
+                </Alert>
+              </div>
+            ) : null}
             {estDernierAdmin ? (
               <div className="mt-4">
                 <Alert kind="attention" title="Dernier administrateur">
@@ -523,7 +547,7 @@ export function UtilisateurDetail() {
                 }
                 let confirmation = { emailConfirmationRequested: false, emailConfirmationSent: false }
                 void modifier(async () => {
-                  confirmation = await protectedRequest<typeof confirmation>(path, 'PATCH', {
+                  confirmation = await updateAccount(user.id, {
                     firstName: edition.prenom, lastName: edition.nom,
                     email: edition.email.trim().toLowerCase() === aEditer.email ? undefined : edition.email.trim(),
                   })
@@ -571,10 +595,11 @@ export function UtilisateurDetail() {
         onClose={() => setRoleCible(null)}
         onConfirm={() => {
           if (!roleCible) return
-          return modifier(() => protectedRequest(`${path}/role`, 'PATCH', { currentRole: apiRole(user.role), role: apiRole(roleCible), confirmed: true }), () => {
+          const ownAccount = admin?.id === user.id
+          return modifier(() => changeAccountRole(user.id, apiRole(user.role), apiRole(roleCible)), () => {
             setRoleCible(null)
-            toast('Rôle modifié. Une notification est disponible dans le compte.')
-          })
+            toast(ownAccount ? 'Rôle modifié. Reconnectez-vous pour continuer.' : 'Rôle modifié. La personne devra se reconnecter.')
+          }, undefined, !ownAccount)
         }}
         title="Confirmer le changement de rôle"
         confirmLabel="Confirmer le changement de rôle"
@@ -589,7 +614,7 @@ export function UtilisateurDetail() {
         </p>
         <p className="mt-2">
           Un administrateur dispose de l'accès complet à l'administration. L'utilisateur sera
-          notifié de ce changement de rôle.
+          notifié de ce changement de rôle et devra se reconnecter.
         </p>
       </ConfirmDialog>
 
@@ -597,7 +622,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aSuspendre}
         onClose={() => setASuspendre(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/status`, 'PATCH', { status: 'SUSPENDED' }), () => {
+        onConfirm={() => modifier(() => changeAccountStatus(user.id, 'SUSPENDED'), () => {
           setASuspendre(false)
           toast('Compte suspendu. Les sessions ont été invalidées.')
         })}
@@ -616,7 +641,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aReactiver}
         onClose={() => setAReactiver(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/status`, 'PATCH', { status: 'ACTIVE' }), () => {
+        onConfirm={() => modifier(() => changeAccountStatus(user.id, 'ACTIVE'), () => {
           setAReactiver(false)
           toast('Compte réactivé.')
         })}
@@ -634,7 +659,7 @@ export function UtilisateurDetail() {
       <ConfirmDialog
         open={aSupprimer}
         onClose={() => setASupprimer(false)}
-        onConfirm={() => modifier(() => protectedRequest(path, 'DELETE', { confirmed: true }), () => {
+        onConfirm={() => modifier(() => deleteAccount(user.id), () => {
           setASupprimer(false)
           toast('Compte supprimé. Ses commentaires sont conservés avec un auteur anonymisé.')
           navigate('/admin/utilisateurs')
@@ -651,11 +676,41 @@ export function UtilisateurDetail() {
         </p>
       </ConfirmDialog>
 
+      {/* Renvoi d'invitation : compte actif dont le premier mot de passe reste à définir */}
+      <ConfirmDialog
+        open={aRenvoyer}
+        busy={envoi}
+        onClose={() => setARenvoyer(false)}
+        onConfirm={() => {
+          let validite = 1440
+          return modifier(async () => {
+            validite = (await resendInvitation(user.id))?.validityMinutes ?? validite
+          }, () => {
+            setARenvoyer(false)
+            const duree = validite % 60 ? `${validite} minutes` : `${validite / 60} heures`
+            const message = `Un nouveau lien a été envoyé à ${user.email}. Il est valable ${duree} et ne peut servir qu’une fois. Les liens envoyés précédemment ne fonctionnent plus.`
+            setRenvoi({ kind: 'succes', message })
+            toast('Invitation renvoyée.')
+          }, (message) => {
+            setARenvoyer(false)
+            setRenvoi({ kind: 'erreur', message })
+          }, true, invitationError)
+        }}
+        title="Renvoyer l’invitation ?"
+        confirmLabel="Renvoyer l’invitation"
+        destructive={false}
+      >
+        <p>
+          Un nouveau lien d’activation sera envoyé à <strong>{user.email}</strong>. Les liens envoyés
+          précédemment cesseront immédiatement de fonctionner. Aucun nouveau compte n’est créé.
+        </p>
+      </ConfirmDialog>
+
       {/* Avatar (§13.2) : retrait/remplacement par l'avatar par défaut */}
       <ConfirmDialog
         open={aAvatar}
         onClose={() => setAAvatar(false)}
-        onConfirm={() => modifier(() => protectedRequest(`${path}/avatar`, 'DELETE', { confirmed: true }), () => {
+        onConfirm={() => modifier(() => resetAccountAvatar(user.id), () => {
           setAAvatar(false)
           toast('Avatar par défaut rétabli.')
         })}

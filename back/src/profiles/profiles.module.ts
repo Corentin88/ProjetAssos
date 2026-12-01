@@ -14,7 +14,6 @@ import {
   Post,
   Res,
   StreamableFile,
-  UnsupportedMediaTypeException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -22,7 +21,6 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
-import sharp from 'sharp';
 import { presentAvatar, profileFields } from './profile-avatar.js';
 import { AuthModule } from '../auth/auth.module.js';
 import {
@@ -32,10 +30,10 @@ import {
   CurrentUser,
 } from '../auth/access.guard.js';
 import { AvatarDto, NamesDto, PublicNameDto } from '../auth/auth.dto.js';
-import { formatPublicName } from './public-name.js';
+import { effectivePublicNameFormat, formatPublicName } from './public-name.js';
 import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
-import { imageFormat } from '../content/image-format.js';
+import { openImageInput, processImage } from '../image-input.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import {
@@ -91,8 +89,7 @@ class ProfilesService {
       firstName: user.profile.firstName,
       lastName: user.profile.lastName,
       avatar: presentAvatar(user.id, user.profile),
-      publicNameFormat: user.role === 'ADMIN' || user.profile.publicNameFormat !== 'ADMIN'
-        ? user.profile.publicNameFormat : 'INITIAL',
+      publicNameFormat: effectivePublicNameFormat(user.profile.publicNameFormat, user),
       hasPersonalAvatar: Boolean(user.profile.avatarMediaId),
       googleAvatar: user.googleId ? user.profile.googleAvatar : null,
       pendingEmail: user.accountTokens[0]?.newEmail ?? null,
@@ -106,11 +103,10 @@ class ProfilesService {
   async publicProfile(userId: string) {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, passwordSetupPending: false },
-      select: { createdAt: true, role: true, profile: { select: { ...profileFields, publicNameFormat: true } } },
+      select: { createdAt: true, role: true, status: true, profile: { select: { ...profileFields, publicNameFormat: true } } },
     });
     if (!user?.profile) throw new NotFoundException();
-    const format = user.role !== 'ADMIN' && user.profile.publicNameFormat === 'ADMIN'
-      ? 'INITIAL' : user.profile.publicNameFormat;
+    const format = effectivePublicNameFormat(user.profile.publicNameFormat, user);
     return {
       id: userId,
       firstName: format === 'ADMIN' ? 'Admin' : user.profile.firstName,
@@ -183,7 +179,6 @@ class ProfilesService {
   }
 
   async upload(principal: Principal, input: Buffer | undefined) {
-    if (!input?.length) throw new BadRequestException();
     const image = await this.prepareImage(input);
     const id = randomUUID();
     const path = avatarPath(id);
@@ -254,26 +249,16 @@ class ProfilesService {
     return image;
   }
 
-  private async prepareImage(input: Buffer) {
-    const format = imageFormat(input);
-    if (!format) throw new UnsupportedMediaTypeException();
-    try {
-      const image = sharp(input, {
-        limitInputPixels: 16_000_000,
-        failOn: 'warning',
-      });
-      const metadata = await image.metadata();
-      if (metadata.format !== format || (metadata.pages ?? 1) > 1) {
-        throw new UnsupportedMediaTypeException();
-      }
-      return await image
+  private async prepareImage(input: Buffer | undefined) {
+    // Limite de sécurité inchangée : 16 millions de pixels pour un avatar.
+    const { image } = await openImageInput(input, 16_000_000);
+    return processImage(() =>
+      image
         .autoOrient()
         .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
         .webp()
-        .toBuffer();
-    } catch {
-      throw new UnsupportedMediaTypeException();
-    }
+        .toBuffer(),
+    );
   }
 }
 

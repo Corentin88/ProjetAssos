@@ -42,7 +42,9 @@ import { AuthModule } from '../auth/auth.module.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
+import { libraryTypes } from '../content/media.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { AdminTrafficController, TrafficController, TrafficService } from './traffic.js';
 
 class JournalQuery {
   @ValidateIf((_query, value) => value !== undefined && value !== 'none')
@@ -164,14 +166,7 @@ class AdminController {
         this.prisma.user.count({ where: { status: 'SUSPENDED' } }),
         this.prisma.comment.count(),
         this.prisma.contactMessage.count({ where: { isRead: false } }),
-        this.prisma.media.count({
-          where: {
-            OR: [
-              { type: 'IMAGE', path: { startsWith: 'content/' } },
-              { type: 'GPX', path: { startsWith: 'trails/' } },
-            ],
-          },
-        }),
+        this.prisma.media.count({ where: { OR: libraryTypes } }),
         this.prisma.article.findMany({
           where: { status: 'SCHEDULED', scheduledAt: { not: null } },
           orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
@@ -257,18 +252,26 @@ class AdminController {
   ) {
     await this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
-      await tx.activityLog.delete({ where: { id }, select: { id: true } });
+      const removed = await tx.activityLog.delete({
+        where: { id },
+        select: { action: true, target: true, createdAt: true },
+      });
+      // La trace conserve la nature et la date de l'entrée effacée, sans recopier sa description libre.
       await contentLog(
         tx,
         actor.userId,
         'ACTIVITY_LOG',
         id,
         'DELETE',
-        'Entrée du journal supprimée manuellement.',
+        `Entrée du journal supprimée manuellement (${removed.action} · ${removed.target} · ${removed.createdAt.toISOString()}).`,
       );
     });
   }
 }
 
-@Module({ imports: [AuthModule], controllers: [AdminController] })
+@Module({
+  imports: [AuthModule],
+  controllers: [AdminController, AdminTrafficController, TrafficController],
+  providers: [TrafficService],
+})
 export class AdminModule {}

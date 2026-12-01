@@ -1,4 +1,4 @@
-export function imageFormat(buffer: Buffer) {
+export function imageFormat(buffer: Buffer): 'jpeg' | 'png' | 'webp' | undefined {
   if (buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255)
     return 'jpeg';
   if (

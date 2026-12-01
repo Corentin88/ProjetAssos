@@ -21,6 +21,12 @@ export function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/**
+ * Point de sérialisation d'un compte. Connexion, rafraîchissement, changements de rôle ou de statut,
+ * consommation de jetons et révocations prennent ce verrou de ligne AVANT de relire l'état du compte :
+ * deux opérations concurrentes sur un même compte s'exécutent donc l'une après l'autre et la seconde
+ * voit le résultat validé de la première (niveau READ COMMITTED, nouvelle lecture après le verrou).
+ */
 export async function lockUser(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
 }
@@ -87,6 +93,11 @@ export class SessionService {
     return this.assertLive(this.prisma, payload.sub, payload.sid);
   }
 
+  /**
+   * Un JWT valide ne suffit pas : il dure 10 minutes. La session, le statut du compte et le rôle sont relus
+   * en base à chaque requête, si bien qu'une révocation, une suspension ou un changement de rôle prend
+   * effet immédiatement, sans attendre l'expiration du jeton d'accès.
+   */
   async assertLive(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -115,6 +126,8 @@ export class SessionService {
       select: { session: { select: { userId: true } } },
     });
     if (!match) throw new UnauthorizedException();
+    // Cette première lecture, hors verrou, sert seulement à savoir quel compte verrouiller.
+    // Toutes les décisions sont prises plus bas, sur une relecture faite sous le verrou du compte.
     const { userId } = match.session;
     const result = await this.prisma.$transaction(async (tx) => {
       await lockUser(tx, userId);
@@ -170,10 +183,15 @@ export class SessionService {
   async revoke(
     tx: Prisma.TransactionClient,
     userId: string,
-    sessionId?: string,
+    scope?: string | { except: string },
   ) {
     const now = new Date();
-    const sessions = { userId, ...(sessionId ? { id: sessionId } : {}) };
+    // Seuls les jetons encore utilisables sont marqués révoqués. Un jeton déjà consommé garde sa date de
+    // consommation : c'est elle qui signale une réutilisation dans rotate() et déclenche la révocation complète.
+    const sessions = {
+      userId,
+      id: typeof scope === 'string' ? scope : scope && { not: scope.except },
+    };
     await tx.session.updateMany({
       where: { ...sessions, revokedAt: null },
       data: { revokedAt: now },
@@ -203,11 +221,11 @@ export class SessionService {
       );
   }
 
-  async revokeFromPrincipal(principal: Principal, sessionId?: string) {
+  async revokeFromPrincipal(principal: Principal, scope?: string | { except: string }) {
     await this.prisma.$transaction(async (tx) => {
       await lockUser(tx, principal.userId);
       await this.assertLive(tx, principal.userId, principal.sessionId);
-      await this.revoke(tx, principal.userId, sessionId);
+      await this.revoke(tx, principal.userId, scope);
     });
   }
 }

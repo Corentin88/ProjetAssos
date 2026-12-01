@@ -164,6 +164,9 @@ function requireSameAccount(expectedId: string | undefined) {
   return access.token
 }
 
+// Le jeton d'accès (10 min) est renouvelé 10 s avant son expiration pour ne pas partir en requête avec un
+// jeton sur le point d'expirer. requireSameAccount refuse le résultat si un autre compte s'est connecté
+// entre-temps dans un autre onglet : une action ne part jamais au nom d'un autre utilisateur.
 async function activeToken() {
   const expectedId = snapshot.user?.id
   if (!access || access.expiresAt - Date.now() < 10_000) await restoreSession()
@@ -176,7 +179,12 @@ export async function protectedRequest<T>(path: string, method = 'GET', data?: o
   try {
     return await request<T>(path, method, data, token, binary, timeoutMs)
   } catch (error) {
-    if (method !== 'GET' || !(error instanceof ApiError) || error.status !== 401) throw error
+    if (!(error instanceof ApiError) || error.status !== 401) throw error
+    if (method !== 'GET') {
+      // Une écriture peut aussi renvoyer 401 pour un mot de passe incorrect. Vérifier la session sans rejouer l’écriture.
+      await revalidateSession()
+      throw error
+    }
     await restoreSession()
     return request<T>(path, method, data, requireSameAccount(expectedId), binary, timeoutMs)
   }
@@ -202,7 +210,7 @@ export function register(firstName: string, lastName: string, email: string, pas
   return locked(async () => accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password })))
 }
 
-export async function logout() {
+export async function logout(allSessions = false) {
   const expectedId = snapshot.user?.id
   const token = await activeToken().catch(error => {
     if (snapshot.status === 'ready' && snapshot.user === null) return null
@@ -211,7 +219,7 @@ export async function logout() {
   if (!token) return
   await locked(async () => {
     try {
-      await request('/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
+      await request(allSessions ? '/auth/logout-all' : '/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
     }

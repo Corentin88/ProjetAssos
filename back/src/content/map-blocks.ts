@@ -63,6 +63,7 @@ export function mapBlockInput(block: BlockDto, position: number, mapPreview: Map
   };
 }
 
+/** Un bloc carte ou randonnée se reconnaît à type PARAGRAPH + data.kind ; tout autre PARAGRAPH est du texte. */
 export function storedMapBlock(type: string, data: Prisma.JsonValue) {
   if (type !== 'PARAGRAPH' || !data || typeof data !== 'object' || Array.isArray(data)) return;
   if (data.kind === 'randonnee' || data.kind === 'localisation') return data as unknown as StoredMapBlock;

@@ -19,11 +19,11 @@ import {
 } from 'lucide-react'
 import type { ContactMessage } from '../../types'
 import { useResource } from '../../lib/community'
-import { db, useDb } from '../../lib/db'
+import { db, useDb } from '../../lib/contentStore'
 import { authErrorMessage, logout, useCurrentUser } from '../../lib/auth'
 import { asset } from '../../lib/assets'
 import { Avatar } from '../ui/misc'
-import { fullName } from '../../lib/db'
+import { fullName } from '../../lib/format'
 import { useToast } from '../../hooks/useToast'
 
 const FAVICON = asset('favicon.svg')

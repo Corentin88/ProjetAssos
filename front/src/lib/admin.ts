@@ -1,5 +1,5 @@
-import type { ApiAvatar, User } from '../types'
-import { ApiError, mapAvatar, authErrorMessage } from './auth'
+import type { ApiAvatar, ContactReply, User } from '../types'
+import { ApiError, mapAvatar, authErrorMessage, protectedRequest } from './auth'
 import { useResource } from './community'
 
 export const actionLabels = {
@@ -91,4 +91,76 @@ export function adminError(error: unknown) {
   return error instanceof ApiError && error.status === 503
     ? 'Courriel indisponible. Vérifiez la configuration SMTP.'
     : authErrorMessage(error)
+}
+
+// ------------------------------------------------------------
+// Appels d’administration des comptes et des messages de contact.
+// Ils passent tous par protectedRequest : une écriture refusée en 401 n’est jamais rejouée automatiquement.
+// ------------------------------------------------------------
+type ApiRole = 'USER' | 'ADMIN'
+
+export function inviteAccount(invitation: { firstName: string; lastName: string; email: string; role: ApiRole }) {
+  return protectedRequest('/users/invitations', 'POST', invitation)
+}
+
+/** Le changement d’adresse n’est effectif qu’après confirmation par courriel ; la réponse indique si l’envoi a eu lieu. */
+export function updateAccount(id: string, changes: { firstName: string; lastName: string; email?: string }) {
+  return protectedRequest<{ emailConfirmationRequested: boolean; emailConfirmationSent: boolean }>(`/users/${id}`, 'PATCH', changes)
+}
+
+/** `currentRole` permet au serveur de refuser un changement décidé sur un écran devenu obsolète (409). */
+export function changeAccountRole(id: string, currentRole: ApiRole, role: ApiRole) {
+  return protectedRequest(`/users/${id}/role`, 'PATCH', { currentRole, role, confirmed: true })
+}
+
+export function changeAccountStatus(id: string, status: 'ACTIVE' | 'SUSPENDED') {
+  return protectedRequest(`/users/${id}/status`, 'PATCH', { status })
+}
+
+export function deleteAccount(id: string) {
+  return protectedRequest(`/users/${id}`, 'DELETE', { confirmed: true })
+}
+
+/**
+ * Renvoi d'invitation : nouveau lien à usage unique, les précédents sont révoqués par l'API.
+ * 429 : délai entre deux envois (message et Retry-After fournis par l'API).
+ * 503 : relais SMTP indisponible ou envoi non confirmé ; l'API a alors révoqué le lien non remis.
+ */
+export function resendInvitation(id: string) {
+  return protectedRequest<{ validityMinutes: number }>(`/users/${id}/invitation/resend`, 'POST')
+}
+
+export function invitationError(error: unknown) {
+  return error instanceof ApiError && error.status === 503
+    ? 'Le relais de courriel n’a pas confirmé l’envoi. Aucun lien valide n’a été conservé : vous pouvez renvoyer l’invitation.'
+    : adminError(error)
+}
+
+export function resetAccountAvatar(id: string) {
+  return protectedRequest(`/users/${id}/avatar`, 'DELETE', { confirmed: true })
+}
+
+export function markContactMessage(id: string, lu: boolean) {
+  return protectedRequest(`/admin/contact/${id}/read`, 'PATCH', { lu })
+}
+
+export function markAllContactMessagesRead() {
+  return protectedRequest('/admin/contact/read', 'PATCH')
+}
+
+/**
+ * Le même `operationId` doit être renvoyé tant que la réponse n’est pas résolue : le serveur retrouve
+ * alors l’intention existante au lieu d’envoyer un second courriel. Délai porté à 40 s pour couvrir SMTP.
+ */
+export function replyToContact(id: string, attempt: { operationId: string; message: string }) {
+  return protectedRequest<ContactReply>(`/admin/contact/${id}/reply`, 'POST', attempt, false, 40_000)
+}
+
+/** Confirmation manuelle d’un envoi incertain, après vérification dans la boîte d’envoi SMTP. */
+export function resolveContactReply(id: string, replyId: string, status: 'SENT' | 'FAILED') {
+  return protectedRequest<ContactReply>(`/admin/contact/${id}/replies/${replyId}`, 'PATCH', { status })
+}
+
+export function deleteContactMessage(id: string) {
+  return protectedRequest(`/admin/contact/${id}`, 'DELETE')
 }

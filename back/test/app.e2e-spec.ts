@@ -7,21 +7,27 @@ import {
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { vi } from 'vitest';
 import { AppModule } from './../src/app.module.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { GoogleAccountAlreadyLinkedError } from '../src/auth/google-account-already-linked.error.js';
 import { GoogleService } from '../src/auth/google.service.js';
+import { PrismaService } from '../src/prisma/prisma.module.js';
+import { SessionService } from '../src/auth/session.service.js';
+import { TrailsService } from '../src/content/trails.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
   const finishGoogle = vi.fn();
+  const findSession = vi.fn();
   const callback = '/api/v1/auth/google/callback';
   const frontOrigin = 'http://localhost:5173';
 
   beforeEach(async () => {
     finishGoogle.mockReset();
+    findSession.mockReset();
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -34,6 +40,8 @@ describe('AppController (e2e)', () => {
       })
       .overrideProvider(GoogleService)
       .useValue({ finish: finishGoogle })
+      .overrideProvider(PrismaService)
+      .useValue({ article: { findMany: vi.fn().mockResolvedValue([]) }, session: { findFirst: findSession } })
       .compile();
 
     app = moduleFixture.createNestApplication();
@@ -53,6 +61,21 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer())
       .get(`/api/v1/articles/${id}/blocks/${id}/gpx`)
       .expect(401);
+  });
+
+  it('nomme le téléchargement GPX et refuse une session devenue inactive', async () => {
+    const id = '00000000-0000-4000-a000-000000000000';
+    const path = `/api/v1/articles/${id}/blocks/${id}/gpx`;
+    const token = (await app.get(SessionService).access(id, id)).accessToken;
+    const download = vi.spyOn(app.get(TrailsService), 'download')
+      .mockResolvedValueOnce({ stream: Readable.from(['<gpx/>']), size: 6 });
+    findSession.mockResolvedValueOnce({ user: { role: 'USER' } }).mockResolvedValueOnce(null);
+    await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' })
+      .expect(200)
+      .expect('Content-Disposition', 'attachment; filename="parcours.gpx"')
+      .expect('Content-Type', /application\/gpx\+xml/);
+    await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' }).expect(401);
+    expect(download).toHaveBeenCalledExactlyOnceWith(id, id);
   });
 
   it('redirige une association Google réussie vers la sécurité du compte', () => {

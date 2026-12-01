@@ -7,6 +7,15 @@ const endpoint = 'https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevatio
 const batchSize = 500;
 let nextRequest = 0;
 
+/**
+ * Interroge le service altimétrique IGN pour les points sans altitude.
+ * - Au plus environ 2 000 points demandés : un point manquant sur `stride`, plus le premier et le dernier
+ *   de chaque segment ; les altitudes intermédiaires sont ensuite interpolées (mergeElevations).
+ * - Lots de 500 points, départs espacés de 250 ms pour tout le processus (`nextRequest` est partagé),
+ *   sous le plafond IGN de 5 requêtes par seconde ; 14 s au total, 4 s par requête.
+ * - -99999 signifie « hors couverture » : l'ancre vaut null et aucune interpolation ne la traverse.
+ * Une réponse incomplète ou invalide fait échouer tout l'enrichissement : le GPX d'origine reste servi.
+ */
 export async function lookupElevations(segments: GpxPoint[][]): Promise<ElevationAnchor[]> {
   const missing = segments.reduce((sum, segment) => sum + segment.filter(point => point.elevation === undefined).length, 0);
   if (!missing) return [];
@@ -52,6 +61,12 @@ export async function lookupElevations(segments: GpxPoint[][]): Promise<Elevatio
   return anchors;
 }
 
+/**
+ * Complète les altitudes sans jamais remplacer celles du fichier. Entre deux altitudes connues, la valeur
+ * est interpolée linéairement selon la distance parcourue le long de la trace (et non selon l'indice du
+ * point), pour respecter les points rapprochés ou espacés. Une ancre null (hors couverture) coupe
+ * l'interpolation : mieux vaut une lacune qu'une altitude inventée.
+ */
 export function mergeElevations(segments: GpxPoint[][], anchors: ElevationAnchor[]) {
   const bySegment = new Map<number, Map<number, number | null>>();
   for (const [segment, point, altitude] of anchors) {

@@ -50,6 +50,13 @@ export class GoogleService {
     }
   }
 
+  /**
+   * Trois secrets à usage unique, conservés dans un cookie signé de 10 minutes (jamais en base) :
+   * - state : le retour de Google doit correspondre à ce navigateur (protection contre la falsification de requête) ;
+   * - verifier (PKCE) : seul le serveur qui a lancé le parcours peut échanger le code d'autorisation ;
+   * - nonce : le jeton d'identité reçu a été émis pour ce parcours précis (protection contre le rejeu).
+   * `sub` et `sid` ne sont présents que pour lier Google à un compte déjà connecté.
+   */
   async start(principal?: Principal) {
     const client = this.client;
     if (!client) throw new ServiceUnavailableException();

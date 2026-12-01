@@ -1,5 +1,7 @@
 generator client {
   provider = "prisma-client"
+  // Index partiels déclarés pour que Prisma ne propose jamais leur suppression (voir ContactReply).
+  previewFeatures = ["partialIndexes"]
   output   = "../generated/prisma"
 }
 
@@ -622,8 +624,37 @@ model ContactMessage {
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  replies ContactReply[]
+
   @@index([isRead, createdAt])
   @@map("contact_messages")
+}
+
+enum ContactReplyStatus {
+  PENDING
+  SENT
+  FAILED
+  UNCERTAIN
+
+  @@map("contact_reply_status")
+}
+
+model ContactReply {
+  id               String             @id @db.Uuid
+  contactMessageId String             @map("contact_message_id") @db.Uuid
+  requestHash      String             @map("request_hash") @db.Char(64)
+  smtpMessageId    String             @map("smtp_message_id")
+  status           ContactReplyStatus @default(PENDING)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  message ContactMessage @relation(fields: [contactMessageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([contactMessageId, createdAt])
+  // Une seule réponse non résolue par message : empêche tout second envoi SMTP tant que l'issue est inconnue.
+  // Prédicat recopié sous la forme normalisée par PostgreSQL (pg_get_expr), sinon Prisma le recrée à chaque diff.
+  @@unique([contactMessageId], map: "contact_replies_one_unresolved_idx", where: raw("(status = ANY (ARRAY['PENDING'::contact_reply_status, 'UNCERTAIN'::contact_reply_status]))"))
+  @@map("contact_replies")
 }
 
 model ActivityLog {
@@ -643,4 +674,25 @@ model ActivityLog {
   @@index([target, targetId, createdAt])
   @@index([createdAt])
   @@map("activity_logs")
+}
+
+enum TrafficPage {
+  HOME
+  NEWS
+  ASSOCIATION
+  CONTACT
+  ARTICLE
+
+  @@map("traffic_page")
+}
+
+model TrafficDaily {
+  day        DateTime    @db.Date
+  page       TrafficPage
+  articleKey String      @default("") @map("article_key") @db.VarChar(36)
+  pageViews  Int         @map("page_views")
+  visits     Int
+
+  @@id([day, page, articleKey])
+  @@map("traffic_daily")
 }
