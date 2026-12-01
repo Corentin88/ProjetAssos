@@ -182,7 +182,7 @@ export function blockInput(block: BlockDto, position: number) {
   if (type === 'YOUTUBE' && url && !youtubeLink(url))
     throw new ContentInputError(`Bloc ${position + 1} : saisissez une adresse de vidéo YouTube valide.`);
   if (type === 'LINK' && url) {
-    const relative = /^\/(?![\/\\])[^\\\r\n\t]*$/.test(url);
+    const relative = /^\/(?![/\\])[^\\\r\n\t]*$/.test(url);
     const parsed = URL.parse(url);
     if (
       !relative &&
