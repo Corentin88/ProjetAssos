@@ -15,6 +15,8 @@ import { HttpRequestLimit } from './auth/request-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from './config/runtime.module.js';
 import { ContentInputError } from './content/content-input.error.js';
+import { ImageRejectedError } from './image-input.js';
+import { RetryLaterError } from './retry-later.error.js';
 import { GoogleAccountAlreadyLinkedError } from './auth/google-account-already-linked.error.js';
 import {
   passwordMaximumMessage,
@@ -108,11 +110,15 @@ class ApiErrors implements ExceptionFilter {
       429: 'Trop de tentatives. Réessayez plus tard.',
       503: 'Service temporairement indisponible.',
     };
+    if (error instanceof RetryLaterError)
+      response.set('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterSeconds))));
     response.status(status).json({
       statusCode: status,
       message:
         error instanceof ContentInputError ||
-        error instanceof PasswordValidationError
+        error instanceof PasswordValidationError ||
+        error instanceof ImageRejectedError ||
+        error instanceof RetryLaterError
           ? error.message
           : (labels[status] ?? 'Erreur interne.'),
       ...(error instanceof GoogleAccountAlreadyLinkedError
@@ -136,6 +142,10 @@ export function configureHttp(app: INestApplication) {
     credentials: true,
     exposedHeaders: ['Retry-After'],
     allowedHeaders: ['Authorization', 'Content-Type'],
+    // Les requêtes authentifiées déclenchent une requête préalable OPTIONS. Sans durée explicite, Chrome
+    // ne la conserve que 5 s : chaque vignette de la médiathèque en provoquait une. 10 minutes pour la
+    // seule origine autorisée ; les règles (origine, méthodes, en-têtes) restent celles ci-dessus.
+    maxAge: 600,
   });
   app.use(
     '/api/v1',
@@ -153,6 +163,8 @@ export function configureHttp(app: INestApplication) {
       });
       const retry = requestLimit.retryAfter(
         request.ip ?? request.socket.remoteAddress ?? 'unknown',
+        request.method,
+        request.path,
       );
       if (retry) {
         response.set('Retry-After', String(retry)).status(429).json({

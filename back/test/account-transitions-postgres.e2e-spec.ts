@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import { ServiceUnavailableException, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { LoginTicket, OAuth2Client } from 'google-auth-library';
 import request, { type Response } from 'supertest';
@@ -30,7 +30,7 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
   let sessions: SessionService;
   let admin: Session;
   let adminId: string;
-  const mail = { assertConfigured: vi.fn(), send: vi.fn<(email: string, purpose: string, token: string) => void>() };
+  const mail = { assertConfigured: vi.fn(), send: vi.fn<(email: string, purpose: string, token: string, context?: object) => Promise<void>>() };
   const api = () => request(app.getHttpServer());
   const bearer = { type: 'bearer' as const };
 
@@ -305,5 +305,179 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
     } finally {
       appExpress.set('trust proxy', trustProxyIp);
     }
+  });
+
+  // ------------------------------------------------------------------
+  // Phase 7B.2 : renvoi d'invitation (AN-09) et notification de retrait d'avatar (AN-10).
+  // Chaque appel utilise une IP de recette distincte pour ne pas consommer le quota d'authentification des autres tests.
+  // ------------------------------------------------------------------
+  describe('7B.2 — invitations et avatars', () => {
+    let owner: Session & { id?: string };
+    let ownerId: string;
+    let ip = 10;
+    const nextIp = () => `198.51.100.${(ip++ % 250) + 1}`;
+    const invite = (by: Session, email: string) => api().post(`${users}/invitations`).set('X-Forwarded-For', nextIp())
+      .auth(by.access, bearer).send({ email, firstName: 'Inès', lastName: 'Invitée', role: 'USER' });
+    const resend = (by: Session, id: string, from = nextIp()) =>
+      api().post(`${users}/${id}/invitation/resend`).set('X-Forwarded-For', from).auth(by.access, bearer);
+    const complete = (token: string) => api().post(`${auth}/invitations/complete`).set('X-Forwarded-For', nextIp())
+      .send({ token, password, passwordConfirmation: password });
+    const invitationTokens = (email: string) =>
+      mail.send.mock.calls.filter(([to, purpose]) => to === email && purpose === 'INVITATION').map(([, , token]) => token);
+    const activeInvitations = (userId: string) => prisma.accountToken.findMany({
+      where: { userId, purpose: 'INVITATION', revokedAt: null, consumedAt: null },
+    });
+    // Simule l'écoulement du délai entre deux envois sans attendre une minute réelle.
+    const age = (userId: string, minutes: number) => prisma.accountToken.updateMany({
+      where: { userId, purpose: 'INVITATION' },
+      data: { createdAt: new Date(Date.now() - minutes * 60_000) },
+    });
+
+    beforeAll(async () => {
+      ownerId = (await makeUser('ADMIN')).id;
+      owner = await session(ownerId);
+    });
+
+    it('renvoie sur le même compte, révoque l’ancien lien, applique le délai et garde le jeton à usage unique', async () => {
+      const email = mailbox();
+      const { body: { id } } = await invite(owner, email).expect(201);
+      const [first] = invitationTokens(email);
+      const early = await resend(owner, id).expect(429);
+      expect(Number(early.headers['retry-after'])).toBeGreaterThan(0);
+      expect(early.body.message).toMatch(/Une invitation vient d’être envoyée/);
+
+      await age(id, 2);
+      const before = Date.now();
+      const resent = await resend(owner, id).expect(202);
+      expect(resent.body).toEqual({ validityMinutes: 1440 });
+      const tokens = invitationTokens(email);
+      expect(tokens).toHaveLength(2);
+      const second = tokens[1];
+      expect(second).not.toBe(first);
+      // Aucun second compte : une seule ligne pour cette adresse, le courriel part vers l'adresse existante.
+      expect(await prisma.user.count({ where: { email } })).toBe(1);
+      const [active] = await activeInvitations(id);
+      expect(active.expiresAt.getTime() - before).toBeGreaterThanOrEqual(1440 * 60_000 - 5_000);
+      expect(active.expiresAt.getTime() - before).toBeLessThanOrEqual(1440 * 60_000 + 60_000);
+
+      await complete(first).expect(400);
+      await complete(second).expect(204);
+      await complete(second).expect(400);
+      expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ passwordSetupPending: false });
+      // Compte activé : plus de lien de premier mot de passe par ce mécanisme.
+      await resend(owner, id).expect(409);
+      expect(invitationTokens(email)).toHaveLength(2);
+      const journal = await prisma.activityLog.findMany({ where: { target: 'ACCOUNT', targetId: id } });
+      expect(journal.map(entry => entry.description)).toContain('Lien d’invitation renouvelé ; les liens précédents sont révoqués.');
+      for (const entry of journal) for (const token of [first, second]) expect(entry.description).not.toContain(token);
+    });
+
+    it('permet le renvoi après expiration et le nouveau lien fonctionne', async () => {
+      const email = mailbox();
+      const { body: { id } } = await invite(owner, email).expect(201);
+      const [expired] = invitationTokens(email);
+      await prisma.accountToken.updateMany({
+        where: { userId: id, purpose: 'INVITATION' },
+        data: { createdAt: new Date(Date.now() - 25 * 3_600_000), expiresAt: new Date(Date.now() - 3_600_000) },
+      });
+      await complete(expired).expect(400);
+      await resend(owner, id).expect(202);
+      await complete(invitationTokens(email)[1]).expect(204);
+    });
+
+    it('sérialise deux renvois simultanés : un seul nouveau lien valide', async () => {
+      const email = mailbox();
+      const { body: { id } } = await invite(owner, email).expect(201);
+      await age(id, 2);
+      const results = await Promise.all([resend(owner, id), resend(owner, id)]);
+      expect(results.map(result => result.status).sort((a, b) => a - b)).toEqual([202, 429]);
+      expect(await activeInvitations(id)).toHaveLength(1);
+      expect(invitationTokens(email)).toHaveLength(2);
+    });
+
+    it('refuse les comptes non éligibles, les non-administrateurs et applique le quota par IP', async () => {
+      const suspended = await makeUser('USER', 'SUSPENDED', true);
+      await resend(owner, suspended.id).expect(409);
+      await resend(owner, randomUUID()).expect(404);
+      const member = await makeUser('USER');
+      await resend(await session(member.id), suspended.id).expect(403);
+      const sent = mail.send.mock.calls.length;
+      // Quota des routes de comptes : 30 requêtes par minute et par IP, puis 429.
+      const statuses: number[] = [];
+      for (let index = 0; index < 31; index++) statuses.push((await resend(owner, suspended.id, '203.0.113.200')).status);
+      expect(statuses.slice(0, 30).every(status => status === 409)).toBe(true);
+      expect(statuses[30]).toBe(429);
+      expect(mail.send.mock.calls.length).toBe(sent);
+    });
+
+    it('révoque le lien quand le relais SMTP ne confirme pas l’envoi et autorise un nouvel essai', async () => {
+      const email = mailbox();
+      const { body: { id } } = await invite(owner, email).expect(201);
+      await age(id, 2);
+      mail.send.mockRejectedValueOnce(new ServiceUnavailableException());
+      await resend(owner, id).expect(503);
+      const undelivered = invitationTokens(email)[1];
+      // Ni l'ancien lien (révoqué par le renvoi) ni le lien non confirmé ne restent utilisables.
+      expect(await activeInvitations(id)).toHaveLength(0);
+      await complete(undelivered).expect(400);
+      const journal = await prisma.activityLog.findMany({ where: { target: 'ACCOUNT', targetId: id }, orderBy: { createdAt: 'asc' } });
+      expect(journal.at(-1)?.description).toMatch(/non confirmé par le relais SMTP/);
+      // Un jeton révoqué ne bloque pas le délai : l'administrateur peut renvoyer immédiatement.
+      await resend(owner, id).expect(202);
+      await complete(invitationTokens(email)[2]).expect(204);
+    });
+
+    async function withPhoto() {
+      const user = await makeUser('USER');
+      const mediaId = randomUUID();
+      await prisma.media.create({ data: { id: mediaId, path: `avatars/${mediaId}.webp`, name: 'Avatar', type: 'IMAGE', format: 'WEBP', sizeBytes: 10n } });
+      await prisma.profile.update({ where: { userId: user.id }, data: { avatarKind: 'PERSONAL', avatarMediaId: mediaId } });
+      return { user, mediaId };
+    }
+    const resetAvatar = (by: Session, id: string) =>
+      api().delete(`${users}/${id}/avatar`).set('X-Forwarded-For', nextIp()).auth(by.access, bearer).send({ confirmed: true });
+    const photoNotifications = (userId: string) => prisma.notification.findMany({
+      where: { userId, message: 'Votre photo de profil a été retirée par l’administration.' },
+    });
+
+    it('notifie le membre quand un administrateur retire effectivement sa photo, une seule fois', async () => {
+      const { user, mediaId } = await withPhoto();
+      await resetAvatar(owner, user.id).expect(204);
+      const [notification] = await photoNotifications(user.id);
+      expect(notification).toMatchObject({ type: 'MODERATION', title: 'Photo de profil retirée', isRead: false });
+      expect(await prisma.media.findUnique({ where: { id: mediaId } })).toBeNull();
+      const journal = await prisma.activityLog.findMany({ where: { target: 'ACCOUNT', targetId: user.id } });
+      expect(journal.map(entry => entry.description)).toContain('Photo de profil retirée par l’administration ; avatar par défaut rétabli.');
+      // Aucune modification effective : ni nouvelle notification ni nouvelle entrée de journal.
+      await resetAvatar(owner, user.id).expect(204);
+      expect(await photoNotifications(user.id)).toHaveLength(1);
+      expect(await prisma.activityLog.count({ where: { target: 'ACCOUNT', targetId: user.id } })).toBe(journal.length);
+    });
+
+    it('ne notifie pas sans photo retirée, lors d’un retrait par le membre ou d’une opération refusée', async () => {
+      const preset = await makeUser('USER');
+      await prisma.profile.update({ where: { userId: preset.id }, data: { avatarKind: 'PRESET', avatarPreset: '2' } });
+      await resetAvatar(owner, preset.id).expect(204);
+      expect(await photoNotifications(preset.id)).toHaveLength(0);
+
+      const self = await withPhoto();
+      await api().patch(`${profile.replace('/me', '')}/me/avatar`).auth((await session(self.user.id)).access, bearer)
+        .send({ kind: 'DEFAULT' }).expect(200);
+      expect(await photoNotifications(self.user.id)).toHaveLength(0);
+
+      const refused = await withPhoto();
+      const member = await makeUser('USER');
+      await resetAvatar(await session(member.id), refused.user.id).expect(403);
+      expect(await photoNotifications(refused.user.id)).toHaveLength(0);
+      expect(await prisma.profile.findUniqueOrThrow({ where: { userId: refused.user.id } })).toMatchObject({ avatarMediaId: refused.mediaId });
+    });
+
+    it('sérialise deux retraits simultanés par deux administrateurs : une seule notification', async () => {
+      const { user } = await withPhoto();
+      const second = await session((await makeUser('ADMIN')).id);
+      const results = await Promise.all([resetAvatar(owner, user.id), resetAvatar(second, user.id)]);
+      expect(results.map(result => result.status)).toEqual([204, 204]);
+      expect(await photoNotifications(user.id)).toHaveLength(1);
+    });
   });
 });

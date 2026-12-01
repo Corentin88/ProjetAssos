@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Ban,
   CheckCircle2,
+  Mail,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -15,8 +16,8 @@ import {
 import type { Role } from '../../types'
 import type { AdminAccount } from '../../lib/admin'
 import {
-  accountDisplay, adminError, changeAccountRole, changeAccountStatus, deleteAccount, inviteAccount,
-  resetAccountAvatar, updateAccount,
+  accountDisplay, adminError, changeAccountRole, changeAccountStatus, deleteAccount, invitationError, inviteAccount,
+  resendInvitation, resetAccountAvatar, updateAccount,
 } from '../../lib/admin'
 import { useResource } from '../../lib/community'
 import { fullName } from '../../lib/format'
@@ -189,9 +190,11 @@ export function UtilisateursAdmin() {
           </div>
         ) : (
           <>
-            {/* Tableau desktop */}
-            <div className="scrollzone mt-6 hidden overflow-x-auto rounded-2xl border border-line bg-white md:block">
-              <table className="w-full min-w-[900px] border-collapse text-left text-[1rem]">
+            {/* Tableau à partir de 768 px. « relative » contient les textes masqués (sr-only, positionnés en absolu)
+                dans la zone défilante : sans lui, ils élargissaient toute la page. Seul ce conteneur défile. */}
+            <div className="scrollzone relative mt-6 hidden overflow-x-auto rounded-2xl border border-line bg-white md:block"
+              role="region" aria-label="Liste des comptes, défilement horizontal possible" tabIndex={0}>
+              <table className="w-full min-w-[960px] border-collapse text-left text-[1rem]">
                 <caption className="sr-only">Liste des comptes utilisateurs</caption>
                 <thead>
                   <tr className="border-b border-line bg-sand">
@@ -214,7 +217,7 @@ export function UtilisateursAdmin() {
                           <span className="font-bold">{fullName(u)}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 break-all">{u.email}</td>
+                      <td className="min-w-[14rem] px-4 py-3 [overflow-wrap:anywhere]">{u.email}</td>
                       <td className="px-4 py-3"><RoleBadge user={u} /></td>
                       <td className="px-4 py-3"><MethodeBadge user={u} /></td>
                       <td className="px-4 py-3">{formatDate(u.createdAt)}</td>
@@ -350,6 +353,8 @@ export function UtilisateurDetail() {
   const [aReactiver, setAReactiver] = useState(false)
   const [aSupprimer, setASupprimer] = useState(false)
   const [aAvatar, setAAvatar] = useState(false)
+  const [aRenvoyer, setARenvoyer] = useState(false)
+  const [renvoi, setRenvoi] = useState<{ kind: 'succes' | 'erreur'; message: string }>()
 
   if (!data && !error && path) return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Chargement du compte…</p>
 
@@ -369,7 +374,8 @@ export function UtilisateurDetail() {
   }
 
   const estDernierAdmin = Boolean(user.isLastAdmin)
-  const modifier = async (operation: () => Promise<unknown>, done: () => void, afficherErreur = (message: string) => toast(message, 'erreur'), shouldRefresh = true) => {
+  const modifier = async (operation: () => Promise<unknown>, done: () => void, afficherErreur = (message: string) => toast(message, 'erreur'), shouldRefresh = true,
+    messageErreur: (error: unknown) => string = adminError) => {
     if (actionEnCours.current) return
     actionEnCours.current = true
     setEnvoi(true)
@@ -378,7 +384,7 @@ export function UtilisateurDetail() {
       done()
       if (admin?.id === user.id) await revalidateSession()
       if (shouldRefresh) await refresh()
-    } catch (error) { afficherErreur(adminError(error)) }
+    } catch (error) { afficherErreur(messageErreur(error)) }
     finally { actionEnCours.current = false; setEnvoi(false) }
   }
 
@@ -463,6 +469,14 @@ export function UtilisateurDetail() {
                   </Button>
                 </li>
               )}
+              {user.invitationPending && user.statut === 'actif' ? (
+                <li className="sm:col-span-2">
+                  <Button variant="secondaire" className="w-full" disabled={envoi} onClick={() => { setRenvoi(undefined); setARenvoyer(true) }}>
+                    <Mail aria-hidden="true" className="h-5 w-5" />
+                    Renvoyer l’invitation
+                  </Button>
+                </li>
+              ) : null}
               <li>
                 <Button variant="fantome" className="w-full" onClick={() => setAAvatar(true)}>
                   Avatar par défaut
@@ -475,6 +489,13 @@ export function UtilisateurDetail() {
                 </Button>
               </li>
             </ul>
+            {renvoi ? (
+              <div className="mt-4">
+                <Alert kind={renvoi.kind === 'succes' ? 'succes' : 'erreur'} title={renvoi.kind === 'succes' ? 'Invitation renvoyée' : 'Invitation non renvoyée'}>
+                  <p>{renvoi.message}</p>
+                </Alert>
+              </div>
+            ) : null}
             {estDernierAdmin ? (
               <div className="mt-4">
                 <Alert kind="attention" title="Dernier administrateur">
@@ -652,6 +673,36 @@ export function UtilisateurDetail() {
           seront conservés pour préserver les discussions : leur auteur deviendra{' '}
           <strong>« Utilisateur supprimé »</strong> et aucune information permettant de
           l'identifier ne sera plus affichée.
+        </p>
+      </ConfirmDialog>
+
+      {/* Renvoi d'invitation : compte actif dont le premier mot de passe reste à définir */}
+      <ConfirmDialog
+        open={aRenvoyer}
+        busy={envoi}
+        onClose={() => setARenvoyer(false)}
+        onConfirm={() => {
+          let validite = 1440
+          return modifier(async () => {
+            validite = (await resendInvitation(user.id))?.validityMinutes ?? validite
+          }, () => {
+            setARenvoyer(false)
+            const duree = validite % 60 ? `${validite} minutes` : `${validite / 60} heures`
+            const message = `Un nouveau lien a été envoyé à ${user.email}. Il est valable ${duree} et ne peut servir qu’une fois. Les liens envoyés précédemment ne fonctionnent plus.`
+            setRenvoi({ kind: 'succes', message })
+            toast('Invitation renvoyée.')
+          }, (message) => {
+            setARenvoyer(false)
+            setRenvoi({ kind: 'erreur', message })
+          }, true, invitationError)
+        }}
+        title="Renvoyer l’invitation ?"
+        confirmLabel="Renvoyer l’invitation"
+        destructive={false}
+      >
+        <p>
+          Un nouveau lien d’activation sera envoyé à <strong>{user.email}</strong>. Les liens envoyés
+          précédemment cesseront immédiatement de fonctionner. Aucun nouveau compte n’est créé.
         </p>
       </ConfirmDialog>
 

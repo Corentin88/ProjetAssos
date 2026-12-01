@@ -121,6 +121,21 @@ export function deleteAccount(id: string) {
   return protectedRequest(`/users/${id}`, 'DELETE', { confirmed: true })
 }
 
+/**
+ * Renvoi d'invitation : nouveau lien à usage unique, les précédents sont révoqués par l'API.
+ * 429 : délai entre deux envois (message et Retry-After fournis par l'API).
+ * 503 : relais SMTP indisponible ou envoi non confirmé ; l'API a alors révoqué le lien non remis.
+ */
+export function resendInvitation(id: string) {
+  return protectedRequest<{ validityMinutes: number }>(`/users/${id}/invitation/resend`, 'POST')
+}
+
+export function invitationError(error: unknown) {
+  return error instanceof ApiError && error.status === 503
+    ? 'Le relais de courriel n’a pas confirmé l’envoi. Aucun lien valide n’a été conservé : vous pouvez renvoyer l’invitation.'
+    : adminError(error)
+}
+
 export function resetAccountAvatar(id: string) {
   return protectedRequest(`/users/${id}/avatar`, 'DELETE', { confirmed: true })
 }

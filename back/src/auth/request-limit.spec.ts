@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HttpRequestLimit, RequestLimit } from './request-limit.js';
+import { HttpRequestLimit, mediaReadPath, RequestLimit } from './request-limit.js';
 import type { ExecutionContext } from '@nestjs/common';
 import { RegistrationRateGuard } from './access.guard.js';
 
@@ -29,7 +29,7 @@ describe('Quota en mémoire', () => {
     limit.retryAfter('192.0.2.1');
     expect(vi.getTimerCount()).toBe(1);
     limit.onModuleDestroy();
-    expect(limit['windows'].size).toBe(0);
+    expect(limit['general']['windows'].size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -57,5 +57,30 @@ describe('Quota en mémoire', () => {
     expect(attempt('192.0.2.1')).toBe(true);
     guard.onModuleDestroy();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('compte les lectures d’images dans un quota distinct du quota général (AN-01)', () => {
+    const limit = new HttpRequestLimit();
+    const id = '0b7c5d0e-7a52-4d9f-9a8a-0d6b8a3c2f11';
+    // 600 miniatures pour une même IP : le quota général reste intact pour les autres appels de l’API.
+    for (let i = 0; i < 600; i++)
+      expect(limit.retryAfter('192.0.2.7', 'GET', `/admin/content/media/${id}/thumbnail`)).toBe(0);
+    expect(limit.retryAfter('192.0.2.7', 'GET', '/content')).toBe(0);
+    // Le quota des images reste une protection : la 601ᵉ lecture est refusée.
+    expect(limit.retryAfter('192.0.2.7', 'GET', `/media/${id}`)).toBeGreaterThan(0);
+    // Le quota général continue de s’appliquer à toutes les autres routes, y compris les écritures sur les médias.
+    for (let i = 1; i < 180; i++) expect(limit.retryAfter('192.0.2.7', 'POST', `/admin/content/media/${id}/replace`)).toBe(0);
+    expect(limit.retryAfter('192.0.2.7', 'GET', '/admin/content/media')).toBeGreaterThan(0);
+    limit.onModuleDestroy();
+  });
+
+  it('ne classe comme lecture d’image que les routes de fichiers identifiées', () => {
+    const id = '0b7c5d0e-7a52-4d9f-9a8a-0d6b8a3c2f11';
+    expect(mediaReadPath.test(`/media/${id}`)).toBe(true);
+    expect(mediaReadPath.test(`/admin/content/media/${id}/file`)).toBe(true);
+    expect(mediaReadPath.test(`/admin/content/media/${id}/thumbnail`)).toBe(true);
+    for (const path of ['/admin/content/media', `/admin/content/media/${id}`, `/admin/content/media/${id}/pdf`,
+      '/media/../auth/login', `/media/${id}/extra`, '/auth/login'])
+      expect(mediaReadPath.test(path)).toBe(false);
   });
 });

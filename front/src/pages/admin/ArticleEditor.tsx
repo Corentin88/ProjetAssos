@@ -18,7 +18,7 @@ import type { Article, Category, PublicNameFormat } from '../../types'
 import { useCurrentUser } from '../../lib/auth'
 import { publicNameOptions } from '../../lib/publicName'
 import { db, useDb } from '../../lib/contentStore'
-import { articleAction, saveArticle, useContentAction } from '../../lib/content'
+import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
@@ -42,13 +42,27 @@ import { useToast } from '../../hooks/useToast'
  *  barre d'actions collante toujours accessible, panneau latéral de
  *  paramètres repliable sur mobile. */
 export function ArticleEditor() {
-  useDb()
   const { id } = useParams()
-  const existant = id ? db.articles.find((a) => a.id === id) : undefined
-  if (id && !existant) {
-    return <div className="mx-auto max-w-3xl px-4 py-16"><Alert kind="erreur" title="Article introuvable" /></div>
-  }
+  const { article: existant, status } = useAdminArticle(id)
+  if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
+  if (status === 'missing') return <ArticleIntrouvable />
   return <ArticleForm key={id ?? 'nouveau'} existant={existant} />
+}
+
+function ArticleIntrouvable() {
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-16">
+      <Alert kind="erreur" title="Article introuvable">
+        <p>Cet article n'existe pas ou a été supprimé définitivement.</p>
+      </Alert>
+      <p className="mt-4">
+        <Link to="/admin/articles" className={buttonClasses('secondaire')}>
+          <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+          Retour à la liste des articles
+        </Link>
+      </p>
+    </div>
+  )
 }
 
 function ArticleForm({ existant }: { existant?: Article }) {
@@ -288,9 +302,9 @@ function ArticleForm({ existant }: { existant?: Article }) {
         </div>
       ) : null}
 
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-8 md:px-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Colonne principale : titre + contenu par blocs */}
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {enCorbeille ? (
             <>
               <Alert kind="attention" title="Cet article est dans la corbeille">
@@ -319,7 +333,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
             </Alert>
           ) : null}
 
-          <div className="carte p-6">
+          <div className="carte p-4 sm:p-6">
             <Field
               label="Titre de l'article"
               htmlFor="art-titre"
@@ -343,12 +357,12 @@ function ArticleForm({ existant }: { existant?: Article }) {
             </p>
           </div>
 
-          <section className="carte p-6">
+          <section className="carte p-4 sm:p-6">
             <h2 className="text-xl text-forest">Résumé automatique</h2>
             <p className="mt-2 break-words text-mist">{articleExcerpt(blocks) || 'Le premier paragraphe fournit l’extrait affiché dans les actualités.'}</p>
           </section>
 
-          <section className="carte min-w-0 p-6">
+          <section className="carte min-w-0 p-4 sm:p-6">
             <h2 className="text-xl text-forest">Image de couverture</h2>
             {/* Priorité (§22) : couverture choisie > première image du contenu > visuel par défaut */}
             {cover ? (
@@ -376,7 +390,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
             </div>
           </section>
 
-          <fieldset className="carte min-w-0 p-6" disabled={enCorbeille || saving}>
+          <fieldset className="carte min-w-0 p-4 sm:p-6" disabled={enCorbeille || saving}>
             <BlockEditor article blocks={blocks} onChange={setBlocks} errors={erreurs}
               onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
           </fieldset>
@@ -402,7 +416,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
         </div>
 
         {/* Panneau de paramètres repliable sous 1280 px : à côté de la barre latérale admin, deux colonnes rendraient l’éditeur trop étroit (brief V3 §4) */}
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           <button
             type="button"
             onClick={() => setParametresOuverts((o) => !o)}
@@ -428,7 +442,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
             aria-label="Propriétés de l'article"
             className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 xl:flex`}
           >
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Statut</h2>
               <p className="mt-3">{statutBadge}</p>
               {existant?.statut === 'programme' ? (
@@ -503,7 +517,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               ) : null}
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Catégories</h2>
               {!db.categories.length && (
                 <p className="mt-3 text-mist">Aucune catégorie créée. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
@@ -537,7 +551,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               <QuickClassification kind="categories" onCreated={id => setCategorieIds(ids => [...ids, id])} />
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Tags</h2>
               {!db.tags.length && (
                 <p className="mt-3 text-mist">Aucun tag créé. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
@@ -569,7 +583,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               <QuickClassification kind="tags" onCreated={id => setTagIds(ids => [...ids, id])} />
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <Field label="Nom affiché comme auteur" htmlFor="art-auteur">
                 <Select id="art-auteur" value={authorNameFormat} onChange={event => setAuthorNameFormat(event.target.value as PublicNameFormat)}>
                   <option value="FULL">{authorOptions.FULL}</option>
@@ -580,7 +594,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               <p className="mt-2 text-sm text-mist">Aperçu public · {authorOptions[authorNameFormat]}</p>
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">À la une</h2>
               <div className="mt-3">
                 <p className="mb-2 text-[0.9375rem] text-mist">
@@ -595,7 +609,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
             </section>
 
             {existant && !enCorbeille ? (
-              <section className="carte p-6">
+              <section className="carte p-4 sm:p-6">
                 <h2 className="text-xl text-forest">Informations</h2>
                 <dl className="mt-3 flex flex-col gap-2 text-[0.9375rem]">
                   <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
@@ -664,18 +678,11 @@ function ArticleForm({ existant }: { existant?: Article }) {
 export function ArticlePreview() {
   useDb()
   const { id } = useParams()
-  const article = id ? db.articles.find((a) => a.id === id) : undefined
+  const { article, status } = useAdminArticle(id)
   const navigate = useNavigate()
 
-  if (!article) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
-        <Alert kind="erreur" title="Article introuvable">
-          <p>Cet article n'existe pas (ou plus).</p>
-        </Alert>
-      </div>
-    )
-  }
+  if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
+  if (!article) return <ArticleIntrouvable />
 
   const blocks = article.blocks
   const cover = getMedia(article.coverMediaId ?? firstArticleImage(blocks) ?? db.defaultArticleCoverId)

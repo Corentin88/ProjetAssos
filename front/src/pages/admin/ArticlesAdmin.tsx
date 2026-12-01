@@ -338,7 +338,7 @@ export function ArticlesAdmin() {
         ) : (
           <>
             {/* Tableau desktop */}
-            <div className="scrollzone carte mt-6 hidden overflow-x-auto md:block">
+            <div className="scrollzone carte relative mt-6 hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1050px] border-collapse text-left text-[1rem]">
                 <caption className="sr-only">
                   Liste des articles de l'onglet {onglets.find((o) => o.id === onglet)?.label}

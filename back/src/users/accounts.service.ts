@@ -36,6 +36,7 @@ import {
 
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
+import { RetryLaterError } from '../retry-later.error.js';
 
 const operationalAdmin = {
   role: 'ADMIN',
@@ -43,6 +44,8 @@ const operationalAdmin = {
   passwordSetupPending: false,
 } satisfies Prisma.UserWhereInput;
 const passwordLinkCooldownMs = 60_000;
+// Délai minimal entre deux invitations effectivement émises pour un même compte.
+const invitationResendCooldownMs = 60_000;
 const accountFields = {
   id: true,
   email: true,
@@ -210,13 +213,27 @@ export class AccountsService {
           avatarMediaId: null,
         },
       });
+      const photoRemoved = Boolean(profile.avatarMediaId);
       await this.log(
         tx,
         actor.userId,
         userId,
         'UPDATE',
-        'Avatar remplacé par l’avatar par défaut.',
+        photoRemoved
+          ? 'Photo de profil retirée par l’administration ; avatar par défaut rétabli.'
+          : 'Avatar remplacé par l’avatar par défaut.',
       );
+      // La notification n'est créée que si une photo personnelle a réellement été retirée, dans la même
+      // transaction que le retrait : un échec ou un rollback n'en laisse aucune trace.
+      if (photoRemoved)
+        await tx.notification.create({
+          data: {
+            userId,
+            type: 'MODERATION',
+            title: 'Photo de profil retirée',
+            message: 'Votre photo de profil a été retirée par l’administration.',
+          },
+        });
       return removeAvatarRecord(tx, profile.avatarMediaId);
     });
     await removeAvatarFile(this.config.avatarDirectory, path);
@@ -459,31 +476,94 @@ export class AccountsService {
         token: await this.issue(tx, user.id, 'INVITATION'),
       };
     });
-    await this.mail.send(dto.email, 'INVITATION', token);
+    await this.deliverInvitation(principal, userId, dto.email, token);
     return { id: userId };
   }
 
+  /**
+   * Renvoi d'une invitation par un administrateur, sur le compte existant (aucun second compte).
+   * Sous le verrou du compte : relecture de l'état, contrôle du délai entre deux envois, révocation des
+   * jetons d'invitation encore utilisables et création d'un nouveau jeton à usage unique.
+   * Deux renvois simultanés sont sérialisés : le second constate le jeton créé par le premier et reçoit 429.
+   */
   async resendInvitation(principal: Principal, userId: string) {
     this.mail.assertConfigured();
     const { email, token } = await this.prisma.$transaction(async (tx) => {
       await this.authorize(tx, principal, userId, true);
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-      if (!user.passwordSetupPending || user.status !== 'ACTIVE') {
-        throw new ConflictException();
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) throw new NotFoundException();
+      // Un compte activé, suspendu ou sans invitation en cours ne reçoit pas de lien de premier mot de passe.
+      if (!user.passwordSetupPending || user.status !== 'ACTIVE') throw new ConflictException();
+      const recent = await tx.accountToken.findFirst({
+        where: {
+          userId,
+          purpose: 'INVITATION',
+          revokedAt: null,
+          createdAt: { gt: new Date(Date.now() - invitationResendCooldownMs) },
+        },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (recent) {
+        const seconds = Math.ceil((recent.createdAt.getTime() + invitationResendCooldownMs - Date.now()) / 1000);
+        throw new RetryLaterError(
+          seconds,
+          `Une invitation vient d’être envoyée à ce compte. Vous pourrez la renvoyer dans ${seconds} s.`,
+        );
       }
       await this.log(
         tx,
         principal.userId,
         userId,
         'UPDATE',
-        'Lien d’invitation renouvelé.',
+        'Lien d’invitation renouvelé ; les liens précédents sont révoqués.',
       );
       return {
         email: user.email,
         token: await this.issue(tx, userId, 'INVITATION'),
       };
     });
-    await this.mail.send(email, 'INVITATION', token);
+    await this.deliverInvitation(principal, userId, email, token);
+    return { validityMinutes: accountLinkMinutes.INVITATION };
+  }
+
+  /**
+   * Envoi après commit : un courriel ne peut pas être annulé par une transaction SQL.
+   * Si le relais ne confirme pas l'envoi (refus, panne ou délai), le nouveau jeton est révoqué par une
+   * transaction de compensation. Aucun lien d'état incertain ne reste valide, et l'administrateur peut
+   * renvoyer immédiatement l'invitation, car un jeton révoqué ne compte pas dans le délai entre deux envois.
+   */
+  private async deliverInvitation(principal: Principal | null, userId: string, email: string, token: string) {
+    try {
+      const context = await this.prisma.$transaction(async (tx) => {
+        const [profile, association] = await Promise.all([
+          tx.profile.findUnique({ where: { userId }, select: { firstName: true } }),
+          tx.association.findFirst({ select: { name: true }, orderBy: { createdAt: 'asc' } }),
+        ]);
+        return { firstName: profile?.firstName, association: association?.name };
+      }).catch(() => ({}));
+      await this.mail.send(email, 'INVITATION', token, context);
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      await this.prisma
+        .$transaction(async (tx) => {
+          await lockUser(tx, userId);
+          const revoked = await tx.accountToken.updateMany({
+            where: { tokenHash: tokenHash(token), consumedAt: null, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          if (revoked.count && principal)
+            await this.log(
+              tx,
+              principal.userId,
+              userId,
+              'UPDATE',
+              'Envoi du lien d’invitation non confirmé par le relais SMTP ; ce lien a été révoqué.',
+            );
+        })
+        .catch(() => this.logger.warn('Un lien d’invitation non envoyé doit être révoqué.'));
+      throw error;
+    }
   }
 
   async changeStatus(

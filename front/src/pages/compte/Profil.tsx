@@ -4,7 +4,7 @@ import { Camera, CheckCircle2, Info } from 'lucide-react'
 import type { Avatar as AvatarSpec, PublicNameFormat } from '../../types'
 import { authErrorMessage, requestEmailChange, updateAvatar, updateProfile, updatePublicName, uploadAvatar, useCurrentUser } from '../../lib/auth'
 import { publicNameOptions } from '../../lib/publicName'
-import { Avatar } from '../../components/ui/misc'
+import { AVATAR_COLOR_NAMES, Avatar } from '../../components/ui/misc'
 import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
@@ -31,6 +31,7 @@ export function Profil() {
   const publicOptions = publicNameOptions(user.prenom, user.nom)
 
   const couleurParDefaut = user.avatar.colorIndex ?? 0
+  const initiales = `${user.prenom.charAt(0)}${user.nom.charAt(0)}`.toUpperCase()
   const avatarsPredefinis: AvatarSpec[] = [0, 1, 2, 3, 4, 5].map((i) => ({
     type: 'initiales',
     colorIndex: i,
@@ -154,7 +155,8 @@ export function Profil() {
                   <button
                     type="button"
                     onClick={() => void choisirAvatar(av)}
-                    aria-label={`Choisir l'avatar prédéfini ${i + 1}`}
+                    // Le nom accessible reprend les initiales visibles (critère 2.5.3) et distingue chaque choix par sa couleur.
+                    aria-label={`${initiales} sur fond ${AVATAR_COLOR_NAMES[i]}, avatar prédéfini ${i + 1}`}
                     aria-pressed={user.avatar.type === 'initiales' && couleurParDefaut === i}
                     className={`inline-grid h-14 w-14 place-items-center rounded-full border-4 ${
                       user.avatar.type === 'initiales' && couleurParDefaut === i

@@ -57,10 +57,31 @@ export class RequestLimit {
   }
 }
 
+/**
+ * Lectures d'images par identifiant : miniatures et fichiers de la médiathèque, images publiques.
+ * Ces requêtes, nombreuses mais peu coûteuses (ETag, miniatures en mémoire), ont leur propre quota
+ * par IP pour ne pas épuiser le quota général de l'API. Une page de médiathèque déclenche jusqu'à
+ * 24 lectures : 600 par minute couvrent environ 25 pages nouvelles par minute et par IP.
+ * Les autres familles (authentification, inscription, imports, conversions) gardent leurs quotas propres.
+ */
+export const mediaReadPath =
+  /^\/(?:media\/[0-9a-f-]{36}|admin\/content\/media\/[0-9a-f-]{36}\/(?:thumbnail|file))$/i;
+
 @Injectable()
-export class HttpRequestLimit extends RequestLimit implements OnModuleDestroy {
-  constructor() {
-    super(180, 10_000);
+export class HttpRequestLimit implements OnModuleDestroy {
+  private readonly general = new RequestLimit(180, 10_000);
+  private readonly mediaReads = new RequestLimit(600, 10_000);
+
+  /** `path` est relatif à /api/v1. Chaque requête n'est comptée que dans une seule famille. */
+  retryAfter(address: string, method = 'GET', path = '') {
+    return method === 'GET' && mediaReadPath.test(path)
+      ? this.mediaReads.retryAfter(address)
+      : this.general.retryAfter(address);
+  }
+
+  clear() {
+    this.general.clear();
+    this.mediaReads.clear();
   }
 
   onModuleDestroy() {

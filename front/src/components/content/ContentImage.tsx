@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import { protectedRequest } from '../../lib/auth'
+import { loadProtectedImage } from '../../lib/protectedImages'
 
 export function ContentImage({ src, ...props }: ComponentProps<'img'>) {
   const protectedPath = src?.startsWith('/admin/content/media/') ? src : undefined
@@ -12,7 +12,7 @@ export function ContentImage({ src, ...props }: ComponentProps<'img'>) {
     let objectUrl: string | undefined
     function load() {
       if (!protectedPath) return
-      void protectedRequest<Blob>(protectedPath, 'GET', undefined, true).then(blob => {
+      void loadProtectedImage(protectedPath).then(blob => {
         if (alive) {
           objectUrl = URL.createObjectURL(blob)
           setLoaded({ path: protectedPath, url: objectUrl })

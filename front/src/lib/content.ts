@@ -1,8 +1,9 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useToast } from '../hooks/useToast'
 import type { Article, Block, Category, CategoryVisual, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
-import { setContent, setContentError } from './contentStore'
+import { db, setContent, setContentError, useDbVersion } from './contentStore'
+import { clearProtectedImages } from './protectedImages'
 import type { ContentSnapshot } from './contentStore'
 
 type Scope = 'public' | 'admin'
@@ -42,10 +43,45 @@ export function loadContent(scope: Scope) {
   return task
 }
 
+/*
+ * Un article absent de l'instantané d'administration peut avoir été créé depuis son chargement
+ * (cache de 15 s), par exemple par un autre administrateur. Avant de conclure à son absence, on
+ * recharge l'instantané une seule fois par identifiant et par instantané : une requête déjà en cours
+ * est réutilisée, et un identifiant déjà vérifié sur l'instantané courant n'en déclenche pas d'autre.
+ * L'absence est alors définitive (article inexistant ou supprimé), sans boucle ni requêtes répétées.
+ */
+const adminChecks = new Map<string, number>()
+
+async function refreshAdminFor(id: string) {
+  if (current.admin) await current.admin
+  if (db.articles.some(article => article.id === id)) return
+  if (adminChecks.get(id) === loadedAt.admin && loadedAt.admin) return
+  await loadContent('admin')
+  adminChecks.set(id, loadedAt.admin)
+}
+
+export function useAdminArticle(id?: string) {
+  useDbVersion()
+  const article = id ? db.articles.find(item => item.id === id) : undefined
+  const [checkedId, setCheckedId] = useState<string>()
+  const missing = Boolean(id && !article)
+  useEffect(() => {
+    if (!id || !missing) return
+    let alive = true
+    void refreshAdminFor(id).finally(() => { if (alive) setCheckedId(id) })
+    return () => { alive = false }
+  }, [id, missing])
+  const status: 'found' | 'checking' | 'missing' | 'none' =
+    article ? 'found' : !id ? 'none' : checkedId === id ? 'missing' : 'checking'
+  return { article, status }
+}
+
 export function clearAdminContent() {
   requests.admin += 1
   current.admin = undefined
   loadedAt.admin = 0
+  adminChecks.clear()
+  clearProtectedImages()
   setContent('admin')
 }
 
@@ -147,6 +183,9 @@ export function useContentAction() {
       await action()
     } catch (error) {
       toast(authErrorMessage(error), 'erreur')
+      // Contenu supprimé ou modifié entre-temps par un autre administrateur : l'instantané local est
+      // périmé. Un seul rechargement, déclenché par l'échec, aligne l'écran sur l'état réel.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) void loadContent('admin')
     } finally {
       active.current = false
     }

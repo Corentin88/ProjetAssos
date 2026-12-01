@@ -14,12 +14,15 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Res,
   StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
   AccessGuard,
@@ -114,6 +117,29 @@ function snapshot(
   );
 }
 
+/**
+ * Politique de cache des images servies par l'API.
+ * - `no-cache` : le navigateur peut conserver le fichier, mais doit le revalider auprès de l'API avant
+ *   chaque réutilisation. L'API revérifie alors les droits (publication, rôle administrateur) avant de
+ *   répondre 304 : une révocation ou un retrait de publication prend effet immédiatement.
+ * - `private` pour la médiathèque d'administration : aucun cache partagé (proxy, CDN) ne peut stocker ces réponses.
+ */
+function mediaResponse(
+  response: Response,
+  scope: 'public' | 'private',
+  file: Awaited<ReturnType<MediaService['file']>>,
+) {
+  response.set({
+    'Cache-Control': scope === 'private' ? 'private, no-cache' : 'no-cache',
+    ETag: file.etag,
+  });
+  if ('notModified' in file) {
+    response.status(304);
+    return;
+  }
+  return new StreamableFile(file.data, { type: file.mime });
+}
+
 function pdfDownload(mode: string) {
   if (mode !== 'view' && mode !== 'download') throw new NotFoundException();
   return mode === 'download';
@@ -148,9 +174,8 @@ class PublicContentController {
   }
 
   @Get('media/:id')
-  async image(@Param('id', ParseUUIDPipe) id: string) {
-    const file = await this.media.file(id, false);
-    return new StreamableFile(file.data, { type: file.mime });
+  async image(@Param('id', ParseUUIDPipe) id: string, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return mediaResponse(response, 'public', await this.media.file(id, false, false, request.headers['if-none-match']));
   }
 
   @Get('articles/:id/blocks/:blockId/pdf/:mode')
@@ -329,15 +354,13 @@ class AdminContentController {
   }
 
   @Get('media/:id/thumbnail')
-  async thumbnail(@Param('id', ParseUUIDPipe) id: string) {
-    const file = await this.media.file(id, true, true);
-    return new StreamableFile(file.data, { type: file.mime });
+  async thumbnail(@Param('id', ParseUUIDPipe) id: string, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return mediaResponse(response, 'private', await this.media.file(id, true, true, request.headers['if-none-match']));
   }
 
   @Get('media/:id/file')
-  async image(@Param('id', ParseUUIDPipe) id: string) {
-    const file = await this.media.file(id, true);
-    return new StreamableFile(file.data, { type: file.mime });
+  async image(@Param('id', ParseUUIDPipe) id: string, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return mediaResponse(response, 'private', await this.media.file(id, true, false, request.headers['if-none-match']));
   }
 
   @Get('media/:id/pdf')
