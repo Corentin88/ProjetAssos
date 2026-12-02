@@ -38,11 +38,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           execute=true
+          # Une PR ouverte reçoit synchronize pour ce push, même si l'API affiche encore son ancien SHA.
           # En cas d'erreur de l'API, le push effectue tous les contrôles.
           if pulls=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
               -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:$GITHUB_REF_NAME" -F per_page=100 --paginate --slurp) \
-            && jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
-              'any(.[][]; .head.sha == $sha and .head.repo.full_name == $repo
+            && jq -e --arg ref "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" \
+                'any(.[][]; .head.ref == $ref and .head.repo.full_name == $repo
                  and (.base.ref == "develop" or .base.ref == "main"))' <<< "$pulls" >/dev/null; then
             execute=false
             echo "Une PR ouverte couvre ce commit." >> "$GITHUB_STEP_SUMMARY"
@@ -148,25 +149,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      APP_DB_PASSWORD: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-      MIGRATOR_DB_PASSWORD: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    services:
-      db:
-        image: postgres:18.7-trixie
-        env:
-          POSTGRES_DB: projetassos_ci
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres-ci-fictif
-          APP_DB_PASSWORD: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-          MIGRATOR_DB_PASSWORD: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "PGPASSWORD=postgres-ci-fictif psql -XAt -w -h 127.0.0.1 -U postgres -d projetassos_ci -c 'SELECT 1' > /dev/null"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+      PG_CONTAINER: projetassos-ci-pg-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,15 +163,47 @@ jobs:
         working-directory: back
       - run: npm run prisma:generate
         working-directory: back
+      - name: Générer les identifiants PostgreSQL temporaires
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD
+      - name: Démarrer PostgreSQL sur la boucle locale
+        run: |
+          docker run --detach --name "$PG_CONTAINER" \
+            --tmpfs /var/lib/postgresql:rw --publish 127.0.0.1::5432 \
+            --env POSTGRES_DB=projetassos_ci --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD --env APP_DB_PASSWORD --env MIGRATOR_DB_PASSWORD \
+            --env POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+            --health-cmd 'PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtw -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null' \
+            --health-interval 2s --health-timeout 3s --health-retries 25 \
+            postgres:18.7-trixie
+          for attempt in {1..30}; do
+            case "$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER")" in
+              healthy)
+                binding=$(docker port "$PG_CONTAINER" 5432/tcp)
+                printf 'PG_LOCAL_PORT=%s\n' "${binding##*:}" >> "$GITHUB_ENV"
+                exit 0
+                ;;
+              unhealthy) break ;;
+            esac
+            sleep 2
+          done
+          echo 'PostgreSQL temporaire indisponible.' >&2
+          exit 1
       - name: Migrer et tester les sept bases PostgreSQL
-        env:
-          PG_CONTAINER: ${{ job.services.db.id }}
-          PG_LOCAL_PORT: ${{ job.services.db.ports['5432'] }}
         run: bash .github/ci/postgres.sh "$PG_CONTAINER" "$PG_LOCAL_PORT"
       - name: Vérifier que les suites ont réellement été exécutées
         run: node .github/ci/reports.mjs postgres
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Masquer les identifiants dans les rapports PostgreSQL
+        id: redact-postgres
         if: '!cancelled()'
+        run: |
+          for report in back/coverage/{rapports,blobs}/postgres.json; do
+            if [[ -f "$report" ]]; then
+              bash .github/ci/credentials.sh redact < "$report" > "$report.redacted"
+              mv -- "$report.redacted" "$report"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.redact-postgres.outcome == 'success' }}
         with:
           name: vitest-e2e-postgres
           path: |
@@ -198,9 +213,17 @@ jobs:
           overwrite: true
       - name: Recueillir le diagnostic PostgreSQL
         if: failure()
-        env:
-          PG_CONTAINER: ${{ job.services.db.id }}
-        run: docker logs "$PG_CONTAINER" > "$RUNNER_TEMP/postgres.log" 2>&1
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker logs "$PG_CONTAINER" 2>&1 | bash .github/ci/credentials.sh redact > "$RUNNER_TEMP/postgres.log"
+          fi
+      - name: Supprimer PostgreSQL temporaire
+        if: always()
+        timeout-minutes: 1
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force --volumes "$PG_CONTAINER"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -259,10 +282,6 @@ jobs:
     timeout-minutes: 25
     env:
       COMPOSE_PROJECT_NAME: projetassos-ci-smoke
-      POSTGRES_PASSWORD: postgres-smoke-fictif
-      APP_DB_PASSWORD: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-      MIGRATOR_DB_PASSWORD: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-      AUTH_JWT_SECRET: cle-publique-fictive-ci-uniquement-0000000000
       PUBLIC_DOMAIN: localhost
       ACME_EMAIL: ci@example.test
       # Le réseau privé PostgreSQL reçoit un sous-réseau du pool Docker par défaut.
@@ -273,6 +292,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Générer les identifiants et la clé JWT temporaires
+        id: credentials
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD AUTH_JWT_SECRET
       - name: Valider et construire le Compose de production
         timeout-minutes: 17
         run: |
@@ -291,16 +313,18 @@ jobs:
             docker compose --env-file /dev/null -f compose.production.yaml -f "$RUNNER_TEMP/compose.smoke.yaml" --profile operations "$@"
           }
           compose up -d --wait --wait-timeout 90 --no-build db
-          compose run --rm --no-deps migrate 2>&1 | tee "$RUNNER_TEMP/migrations.log"
+          compose run --rm --no-deps migrate 2>&1 \
+            | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
           compose up -d --wait --wait-timeout 120 --no-build pdf-worker back front
           compose ps
       - name: Recueillir le diagnostic Compose
-        if: failure()
+        if: failure() && steps.credentials.outcome == 'success'
         run: |
           docker compose --env-file /dev/null -f compose.production.yaml --profile operations ps --all > "$RUNNER_TEMP/compose.log"
-          docker compose --env-file /dev/null -f compose.production.yaml --profile operations logs --no-color --tail 200 >> "$RUNNER_TEMP/compose.log" 2>&1
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations logs --no-color --tail 200 2>&1 \
+            | bash .github/ci/credentials.sh redact >> "$RUNNER_TEMP/compose.log"
       - name: Nettoyer le projet Docker temporaire
-        if: always()
+        if: always() && steps.credentials.outcome == 'success'
         timeout-minutes: 2
         run: |
           docker compose --env-file /dev/null -f compose.production.yaml --profile operations down --volumes --rmi local
