@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import type { ApiAvatar, Avatar, PublicNameFormat, User } from '../types'
+import { memoriserRetourGoogle } from './auth-return'
 
 const api = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '')
 const sessionLock = `projetassos-auth:${api}`
@@ -32,7 +35,8 @@ type ApiPublicProfile = {
 }
 
 type Access = { accessToken: string; expiresIn: number }
-type Snapshot = { status: 'loading' | 'ready' | 'unavailable'; user: User | null }
+type Session = { status: 'loading' | 'ready' | 'unavailable'; user: User | null }
+type Snapshot = Session & { signingOut: boolean }
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly retryAfter = 0) {
@@ -44,7 +48,7 @@ export function authErrorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Un problème est survenu. Réessayez.'
 }
 
-let snapshot: Snapshot = { status: 'loading', user: null }
+let snapshot: Snapshot = { status: 'loading', user: null, signingOut: false }
 let access: { token: string; expiresAt: number } | null = null
 let restoring: Promise<User | null> | null = null
 let transition = Promise.resolve()
@@ -63,8 +67,8 @@ export function useCurrentUser() {
   return useAuthSession().user
 }
 
-function publish(next: Snapshot) {
-  snapshot = next
+function publish(next: Session, signingOut = snapshot.signingOut) {
+  snapshot = { ...next, signingOut }
   listeners.forEach(listener => listener())
 }
 
@@ -210,21 +214,39 @@ export function register(firstName: string, lastName: string, email: string, pas
   return locked(async () => accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password })))
 }
 
-export async function logout(allSessions = false) {
+export function useLogout() {
+  const navigate = useNavigate()
+  return (allSessions = false) => logout(() => {
+    // Quitter la route protégée avant de réactiver les redirections des guards.
+    flushSync(() => navigate('/', { replace: true }))
+  }, allSessions)
+}
+
+async function logout(quitterPage: () => void, allSessions: boolean) {
+  if (snapshot.signingOut) return
   const expectedId = snapshot.user?.id
-  const token = await activeToken().catch(error => {
-    if (snapshot.status === 'ready' && snapshot.user === null) return null
-    throw error
-  })
-  if (!token) return
-  await locked(async () => {
-    try {
-      await request(allSessions ? '/auth/logout-all' : '/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 401) throw error
+  // Le renouvellement effectué pour révoquer la session peut lui-même constater son expiration.
+  publish(snapshot, true)
+  try {
+    const token = await activeToken().catch(error => {
+      if (snapshot.status === 'ready' && snapshot.user === null) return null
+      throw error
+    })
+    if (token) {
+      await locked(async () => {
+        try {
+          await request(allSessions ? '/auth/logout-all' : '/auth/logout', 'POST', undefined, requireSameAccount(expectedId))
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 401) throw error
+        }
+        if (snapshot.user?.id === expectedId) clearSession()
+      })
     }
-    if (snapshot.user?.id === expectedId) clearSession()
-  })
+    memoriserRetourGoogle(null)
+    quitterPage()
+  } finally {
+    publish(snapshot, false)
+  }
 }
 
 export async function updateProfile(firstName: string, lastName: string) {

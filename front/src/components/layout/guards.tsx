@@ -1,6 +1,8 @@
 import { Link, Navigate, useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { restoreSession, useAuthSession } from '../../lib/auth'
+import type { RetourConnexion } from '../../lib/auth-return'
 import { Alert } from '../ui/feedback'
 import { Button } from '../ui/form'
 
@@ -47,14 +49,28 @@ function AccesAdministrationRefuse({ titre, children, espacePersonnel }: { titre
   )
 }
 
+function useSessionProtegee() {
+  const location = useLocation()
+  const session = useAuthSession()
+  const accountId = useRef<string>()
+  useEffect(() => {
+    if (session.user) accountId.current = session.user.id
+  }, [session.user])
+  const retour: RetourConnexion = {
+    from: location.pathname + location.search + location.hash,
+    accountId: accountId.current,
+  }
+  return { ...session, retour }
+}
+
 /** Protection des routes nécessitant une session (§2). */
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const location = useLocation()
-  const { status, user: sessionUser } = useAuthSession()
+  const { status, user: sessionUser, signingOut, retour } = useSessionProtegee()
 
+  if (signingOut && !sessionUser) return null
   if (status !== 'ready') return <SessionEnAttente indisponible={status === 'unavailable'} />
   if (!sessionUser) {
-    return <Navigate to="/connexion" state={{ from: location.pathname + location.search + location.hash }} replace />
+    return <Navigate to="/connexion" state={retour} replace />
   }
   // Compte suspendu : les sessions sont invalidées (§10)
   if (sessionUser.statut === 'suspendu') {
@@ -75,12 +91,12 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
 /** Protection des routes d'administration (§2.3) */
 export function RequireAdmin({ children }: { children: ReactNode }) {
-  const location = useLocation()
-  const { status, user: sessionUser } = useAuthSession()
+  const { status, user: sessionUser, signingOut, retour } = useSessionProtegee()
 
+  if (signingOut && !sessionUser) return null
   if (status !== 'ready') return <SessionEnAttente indisponible={status === 'unavailable'} />
   if (!sessionUser) {
-    return <Navigate to="/connexion" state={{ from: location.pathname + location.search + location.hash }} replace />
+    return <Navigate to="/connexion" state={retour} replace />
   }
   if (sessionUser.statut === 'suspendu') {
     // Un compte suspendu n'a plus accès à son espace personnel : seules les pages publiques sont proposées.
