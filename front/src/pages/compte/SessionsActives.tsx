@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { authErrorMessage, logout, protectedRequest } from '../../lib/auth'
+import { authErrorMessage, protectedRequest, useLogout } from '../../lib/auth'
 import { useResource } from '../../lib/community'
 import { formatDateTime } from '../../lib/format'
 import { Button } from '../../components/ui/form'
@@ -17,7 +16,7 @@ export function SessionsActives() {
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const { toast } = useToast()
-  const navigate = useNavigate()
+  const logout = useLogout()
   const sessions = data?.filter(session => Date.parse(session.expiresAt) > Date.now()) ?? []
   const others = sessions.filter(session => !session.current)
   const label = action?.type === 'toutes' ? 'Tout déconnecter'
@@ -30,7 +29,6 @@ export function SessionsActives() {
     try {
       if (action.type === 'toutes') {
         await logout(true)
-        navigate('/connexion', { replace: true })
         return
       }
       await protectedRequest(action.type === 'session' ? `/auth/sessions/${action.id}` : '/auth/sessions/others', 'DELETE')

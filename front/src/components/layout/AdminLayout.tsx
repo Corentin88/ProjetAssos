@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { SkipLink } from '../ui/nav'
 import { CommandesAffichage, useAffichage } from './Affichage'
 import {
@@ -20,7 +20,7 @@ import {
 import type { ContactMessage } from '../../types'
 import { useResource } from '../../lib/community'
 import { db, useDb } from '../../lib/contentStore'
-import { authErrorMessage, logout, useCurrentUser } from '../../lib/auth'
+import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { asset } from '../../lib/assets'
 import { Avatar } from '../ui/misc'
 import { fullName } from '../../lib/format'
@@ -136,7 +136,7 @@ export type AdminMessagesContext = ReturnType<typeof useResource<ContactMessage[
 
 export function AdminLayout() {
   useDb()
-  const navigate = useNavigate()
+  const logout = useLogout()
   const { pathname } = useLocation()
   const { toast } = useToast()
   const drawer = useRef<HTMLDialogElement>(null)
@@ -167,7 +167,6 @@ export function AdminLayout() {
   const onDeconnexion = async () => {
     try {
       await logout()
-      navigate('/')
     } catch (error) {
       toast(authErrorMessage(error), 'erreur')
     }

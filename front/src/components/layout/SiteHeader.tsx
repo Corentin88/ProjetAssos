@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { LayoutDashboard, LogIn, LogOut, Menu, UserPlus, X } from 'lucide-react'
-import { authErrorMessage, logout, useCurrentUser } from '../../lib/auth'
+import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { useToast } from '../../hooks/useToast'
 import { useNotifications } from '../../lib/community'
 import { asset } from '../../lib/assets'
@@ -20,7 +20,7 @@ function lienClasse({ isActive }: { isActive: boolean }): string {
 }
 
 export function SiteHeader() {
-  const navigate = useNavigate()
+  const logout = useLogout()
   const { key } = useLocation()
   const dialogMobile = useRef<HTMLDialogElement>(null)
   const { navigationCompacte } = useAffichage()
@@ -50,7 +50,6 @@ export function SiteHeader() {
     closeMenu()
     try {
       await logout()
-      navigate('/')
     } catch (error) {
       toast(authErrorMessage(error), 'erreur')
     }

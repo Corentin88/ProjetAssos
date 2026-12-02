@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
 import { ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, startGoogle, useAuthSession } from '../../lib/auth'
+import { consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
 import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
 import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
@@ -10,11 +11,6 @@ import { useToast } from '../../hooks/useToast'
 
 const CLASSE_PAGE = 'mx-auto max-w-xl px-4 py-6 sm:py-10'
 const CLASSE_FORMULAIRE = 'carte mt-5 flex flex-col gap-4 p-4 sm:gap-5 sm:p-6'
-const RETOUR_GOOGLE = 'projetassos_retour_google'
-
-function destinationLocale(depuis?: string | null) {
-  return depuis && /^\/(?![\/\\])/.test(depuis) ? depuis : '/mon-compte'
-}
 
 /** Connexion classique + Google (§4, §5) */
 export function Connexion() {
@@ -36,20 +32,15 @@ export function Connexion() {
     return () => window.clearTimeout(timer)
   }, [delai])
 
-  const depuis = (location.state as { from?: string } | null)?.from
-  const destination = destinationLocale(depuis)
+  const retour = location.state as RetourConnexion | null
   const retourGoogle = new URLSearchParams(location.search).get('google') === 'ok'
+  const retourGoogleTraite = useRef<string>()
   useEffect(() => {
-    if (!retourGoogle || status !== 'ready' || !user) return
-    let retour: string | null = null
-    try {
-      retour = sessionStorage.getItem(RETOUR_GOOGLE)
-      sessionStorage.removeItem(RETOUR_GOOGLE)
-    } catch {
-      // La navigation fonctionne aussi si le stockage est indisponible.
-    }
-    navigate(destinationLocale(retour), { replace: true })
-  }, [retourGoogle, status, user, navigate])
+    if (!retourGoogle || status === 'loading' || retourGoogleTraite.current === location.key) return
+    retourGoogleTraite.current = location.key
+    const destination = consommerRetourGoogle()
+    if (user) navigate(destinationConnexion(destination, user), { replace: true })
+  }, [retourGoogle, status, user, location.key, navigate])
 
   const soumettre = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -67,9 +58,10 @@ export function Connexion() {
     setErreurs({})
     setEnCours(true)
     try {
-      await login(email, motdepasse)
+      const compte = await login(email, motdepasse)
+      memoriserRetourGoogle(null)
       toast('Vous êtes connecté.')
-      navigate(destination, { replace: true })
+      navigate(destinationConnexion(retour, compte), { replace: true })
     } catch (error) {
       setGlobalErreur(authErrorMessage(error))
       if (error instanceof ApiError && error.retryAfter) setDelai(error.retryAfter)
@@ -83,13 +75,10 @@ export function Connexion() {
     setGlobalErreur('')
     setEnCours(true)
     try {
-      try {
-        sessionStorage.setItem(RETOUR_GOOGLE, destination)
-      } catch {
-        // Le retour par défaut reste disponible.
-      }
+      memoriserRetourGoogle(retour)
       await startGoogle()
     } catch (error) {
+      memoriserRetourGoogle(null)
       setGlobalErreur(authErrorMessage(error))
     } finally {
       setEnCours(false)
@@ -103,7 +92,7 @@ export function Connexion() {
         Connectez-vous pour commenter les articles et accéder à votre espace personnel.
       </p>
 
-      {depuis ? (
+      {retour?.from ? (
         <div className="mt-4">
           <Alert kind="info" title="Connexion requise">
             La page demandée nécessite d'être connecté.
