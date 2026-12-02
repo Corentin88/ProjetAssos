@@ -1,0 +1,339 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22.23.5'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  routing:
+    name: Déclenchement CI
+    if: github.event_name == 'push' && github.ref_name != 'develop' && github.ref_name != 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.routing.outputs.run }}
+    steps:
+      - id: routing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          execute=true
+          # Une PR ouverte reçoit synchronize pour ce push, même si l'API affiche encore son ancien SHA.
+          # En cas d'erreur de l'API, le push effectue tous les contrôles.
+          if pulls=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:$GITHUB_REF_NAME" -F per_page=100 --paginate --slurp) \
+            && jq -e --arg ref "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" \
+                'any(.[][]; .head.ref == $ref and .head.repo.full_name == $repo
+                 and (.base.ref == "develop" or .base.ref == "main"))' <<< "$pulls" >/dev/null; then
+            execute=false
+            echo "Une PR ouverte couvre ce commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "run=$execute" >> "$GITHUB_OUTPUT"
+
+  # Les statuts de push, y compris les jobs dédoublonnés, ne satisfont pas les contrôles de PR.
+  frontend:
+    name: Frontend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          VITE_API_URL: /api/v1
+      - name: Audit npm (production et développement)
+        run: npm audit --audit-level=high
+
+  backend:
+    name: Backend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: back
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm run prisma:generate
+      - name: Valider le schéma Prisma
+        run: npm exec -- prisma validate --config prisma7.config.ts
+        env:
+          DATABASE_URL: postgresql://ci@127.0.0.1:5432/projetassos_ci
+      - name: Vérifier TypeScript
+        run: npm exec -- tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
+      - name: Tests unitaires
+        id: unitaires
+        run: |
+          npm test -- --reporter=default --reporter=json --reporter=blob \
+            --outputFile.json=coverage/rapports/unitaires.json --outputFile.blob=coverage/blobs/unitaires.json \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reporter=json \
+            --coverage.reportsDirectory=coverage/brut/unitaires --coverage.reportOnFailure
+      - name: E2E simulés
+        if: success() || steps.unitaires.outcome == 'failure'
+        run: |
+          npm run test:e2e -- --exclude '**/*-postgres.e2e-spec.ts' \
+            --reporter=default --reporter=json --reporter=blob \
+            --outputFile.json=coverage/rapports/simules.json --outputFile.blob=coverage/blobs/simules.json \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reporter=json \
+            --coverage.reportsDirectory=coverage/brut/simules --coverage.reportOnFailure
+      - name: Audit npm (production et développement)
+        if: '!cancelled()'
+        run: npm audit --audit-level=high
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: vitest-unitaires
+          path: |
+            back/coverage/rapports/unitaires.json
+            back/coverage/blobs/unitaires.json
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: vitest-e2e-simules
+          path: |
+            back/coverage/rapports/simules.json
+            back/coverage/blobs/simules.json
+          retention-days: 7
+          overwrite: true
+
+  postgres:
+    name: PostgreSQL réel${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PG_CONTAINER: projetassos-ci-pg-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - run: npm ci --no-audit
+        working-directory: back
+      - run: npm run prisma:generate
+        working-directory: back
+      - name: Générer les identifiants PostgreSQL temporaires
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD
+      - name: Démarrer PostgreSQL sur la boucle locale
+        run: |
+          docker run --detach --name "$PG_CONTAINER" \
+            --tmpfs /var/lib/postgresql:rw --publish 127.0.0.1::5432 \
+            --env POSTGRES_DB=projetassos_ci --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD --env APP_DB_PASSWORD --env MIGRATOR_DB_PASSWORD \
+            --env POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+            --health-cmd 'PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtw -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null' \
+            --health-interval 2s --health-timeout 3s --health-retries 25 \
+            postgres:18.7-trixie
+          for attempt in {1..30}; do
+            case "$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER")" in
+              healthy)
+                binding=$(docker port "$PG_CONTAINER" 5432/tcp)
+                printf 'PG_LOCAL_PORT=%s\n' "${binding##*:}" >> "$GITHUB_ENV"
+                exit 0
+                ;;
+              unhealthy) break ;;
+            esac
+            sleep 2
+          done
+          echo 'PostgreSQL temporaire indisponible.' >&2
+          exit 1
+      - name: Migrer et tester les sept bases PostgreSQL
+        run: bash .github/ci/postgres.sh "$PG_CONTAINER" "$PG_LOCAL_PORT"
+      - name: Vérifier que les suites ont réellement été exécutées
+        run: node .github/ci/reports.mjs postgres
+      - name: Masquer les identifiants dans les rapports PostgreSQL
+        id: redact-postgres
+        if: '!cancelled()'
+        run: |
+          for report in back/coverage/{rapports,blobs}/postgres.json; do
+            if [[ -f "$report" ]]; then
+              bash .github/ci/credentials.sh redact < "$report" > "$report.redacted"
+              mv -- "$report.redacted" "$report"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.redact-postgres.outcome == 'success' }}
+        with:
+          name: vitest-e2e-postgres
+          path: |
+            back/coverage/rapports/postgres.json
+            back/coverage/blobs/postgres.json
+          retention-days: 7
+          overwrite: true
+      - name: Recueillir le diagnostic PostgreSQL
+        if: failure()
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker logs "$PG_CONTAINER" 2>&1 | bash .github/ci/credentials.sh redact > "$RUNNER_TEMP/postgres.log"
+          fi
+      - name: Supprimer PostgreSQL temporaire
+        if: always()
+        timeout-minutes: 1
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force --volumes "$PG_CONTAINER"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-postgres
+          path: ${{ runner.temp }}/postgres.log
+          retention-days: 7
+          overwrite: true
+
+  coverage:
+    name: Couverture backend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: [routing, backend, postgres]
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-*
+          merge-multiple: true
+          path: back/coverage
+      - run: npm ci --no-audit
+        working-directory: back
+      - name: Fusionner les couvertures V8
+        working-directory: back
+        run: |
+          for group in unitaires simules postgres; do
+            test -s "coverage/blobs/$group.json" || { echo "Rapport Vitest manquant pour $group"; exit 1; }
+          done
+          npm exec -- vitest run --merge-reports=coverage/blobs --reporter=default \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reportsDirectory=coverage/fusion \
+            --coverage.reporter=json-summary --coverage.reporter=html --coverage.reporter=lcov
+      - name: Publier le bilan dans le résumé GitHub
+        if: '!cancelled()'
+        run: node .github/ci/reports.mjs >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: couverture-backend
+          path: back/coverage/fusion/
+          retention-days: 7
+          overwrite: true
+
+  docker:
+    name: Docker production${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: projetassos-ci-smoke
+      PUBLIC_DOMAIN: localhost
+      ACME_EMAIL: ci@example.test
+      # Le réseau privé PostgreSQL reçoit un sous-réseau du pool Docker par défaut.
+      EDGE_SUBNET: 10.214.72.0/24
+      EDGE_IP_RANGE: 10.214.72.128/25
+      EDGE_IP: 10.214.72.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Générer les identifiants et la clé JWT temporaires
+        id: credentials
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD AUTH_JWT_SECRET
+      - name: Valider et construire le Compose de production
+        timeout-minutes: 17
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations config --quiet
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations build front back migrate pdf-worker
+      - name: Démarrer la pile isolée et vérifier les sondes
+        timeout-minutes: 5
+        run: |
+          # Les sondes internes testent le backend et Caddy sans publication de ports sur l'hôte.
+          cat > "$RUNNER_TEMP/compose.smoke.yaml" <<'YAML'
+          services:
+            front:
+              ports: !reset []
+          YAML
+          compose() {
+            docker compose --env-file /dev/null -f compose.production.yaml -f "$RUNNER_TEMP/compose.smoke.yaml" --profile operations "$@"
+          }
+          compose up -d --wait --wait-timeout 90 --no-build db
+          compose run --rm --no-deps migrate 2>&1 \
+            | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
+          compose up -d --wait --wait-timeout 120 --no-build pdf-worker back front
+          compose ps
+      - name: Recueillir le diagnostic Compose
+        if: failure() && steps.credentials.outcome == 'success'
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations ps --all > "$RUNNER_TEMP/compose.log"
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations logs --no-color --tail 200 2>&1 \
+            | bash .github/ci/credentials.sh redact >> "$RUNNER_TEMP/compose.log"
+      - name: Nettoyer le projet Docker temporaire
+        if: always() && steps.credentials.outcome == 'success'
+        timeout-minutes: 2
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations down --volumes --rmi local
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-compose
+          path: |
+            ${{ runner.temp }}/compose.log
+            ${{ runner.temp }}/migrations.log
+          retention-days: 7
+          overwrite: true

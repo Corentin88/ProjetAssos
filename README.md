@@ -67,6 +67,12 @@ npm --prefix back run test:e2e
 
 Les E2E simulées s’exécutent sans PostgreSQL. Les sept suites PostgreSQL de `back/test/` sont conditionnelles et requièrent des bases de recette isolées et migrées. Leurs scénarios écrivent des données, donc les bases de développement et de production doivent rester hors de ces scénarios. La couverture des tests unitaires est disponible via `npm --prefix back run test:cov`.
 
+## Intégration continue
+
+Le [workflow CI](.github/workflows/ci.yml) s’exécute sur les pushes de branches, les PR vers `develop` ou `main` et les lancements manuels. Lorsqu’une branche de travail a déjà une PR ouverte vers `develop` ou `main`, la mise à jour de la PR déclenche les contrôles.
+
+La CI vérifie les builds, le typage, Oxlint, les audits npm et les tests backend, dont les sept suites sur PostgreSQL temporaire. Elle construit et démarre les images de production sur le runner, sans ports publiés. Le résumé GitHub Actions affiche les résultats et la couverture cumulée. Les rapports et les diagnostics d’échec sont disponibles pendant sept jours dans **Artifacts**.
+
 ## Production
 
 Le [guide de déploiement](deploy/README.md) couvre Caddy, les comptes PostgreSQL, les migrations, les sauvegardes et la restauration.
