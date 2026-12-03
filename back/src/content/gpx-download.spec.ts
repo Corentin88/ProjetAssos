@@ -99,6 +99,22 @@ describe('Téléchargement automatique du GPX publié', () => {
 });
 
 describe('Carte publique du GPX', () => {
+  it.each([
+    { visibility: { dates: false, altitude: false }, profile: false, withTime: false, withElevation: false },
+    { visibility: { departure: false, arrival: true, elevationMin: false, elevationMax: true }, profile: false, withTime: true, withElevation: true },
+    { visibility: { departure: false, arrival: false, elevationMin: false, elevationMax: false }, profile: true, withTime: false, withElevation: true },
+  ])('adapte les données interactives à la visibilité et au profil (%j)', async ({ visibility, profile, withTime, withElevation }) => {
+    const time = '2026-04-04T09:00:00.000Z';
+    const bytes = Buffer.from(original(true).toString().replace('</ele></trkpt>', `</ele><time>${time}</time></trkpt>`));
+    const { service, findFirst } = fixture(bytes, null);
+    findFirst.mockResolvedValue({ type: 'PARAGRAPH', data: { kind: 'randonnee', trail: {
+      gpxMediaId: id, visibility: { ...visibility, map: true, download: false },
+      mapSettings: { profile, slopes: false, initialMode: 'classic' },
+    } } });
+    const { samples } = await service.map(id, id);
+    expect(samples[0][0]).toMatchObject({ time: withTime ? time : null, elevation: withElevation ? 348.83 : null });
+  });
+
   it('partage l’analyse du fichier entre affichages, mais revérifie la publication à chaque requête', async () => {
     const { service, findFirst } = fixture(original(true), null);
     findFirst.mockResolvedValue({ type: 'PARAGRAPH', data: { kind: 'randonnee', trail: {

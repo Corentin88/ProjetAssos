@@ -19,7 +19,7 @@ import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
 import { usePublicPageView } from '../../lib/traffic'
 
-/** Accueil (§26) : présentation, articles à la une, recherche et six dernières actualités. */
+/** Accueil (§26) : présentation, recherche, catégories, carrousel et dernières actualités. */
 export function Accueil() {
   usePublicPageView('HOME')
   useDb()
@@ -86,14 +86,6 @@ export function Accueil() {
         </section>
       </div>
 
-      {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
-      {aLaUne.length > 0 ? (
-        <section aria-labelledby="titre-une">
-          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
-          <ArticleCarousel articles={aLaUne} seconds={publicContent.featuredSeconds} />
-        </section>
-      ) : null}
-
       <div className="space-y-4">
         {/* Accès à la recherche (§26) */}
         <form
@@ -128,6 +120,14 @@ export function Accueil() {
         </form>
         <ArticleCategories filters={criteres} />
       </div>
+
+      {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
+      {aLaUne.length > 0 ? (
+        <section aria-labelledby="titre-une">
+          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
+          <ArticleCarousel articles={aLaUne} seconds={publicContent.featuredSeconds} />
+        </section>
+      ) : null}
 
       {/* Les six dernières actualités (§26) */}
       <section aria-labelledby="titre-derniers">

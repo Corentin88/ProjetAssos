@@ -203,6 +203,31 @@ describe('Visuels de catégories et blocs article (e2e)', () => {
     });
   });
 
+  it('enregistre les options individuelles de randonnée et valide le mode de carte indépendamment de sa visibilité', async () => {
+    const visibility = {
+      distance: false, duration: true, difficulty: false, description: true,
+      departure: false, arrival: true, elevationGain: true, elevationLoss: false,
+      elevationMin: false, elevationMax: true, map: false, download: true,
+    };
+    const create = (options: typeof visibility & { dates?: boolean } = visibility, slopes = true) => api()
+      .post(`${adminUrl}/articles`).set('Authorization', authorization).send({
+        titre: 'Randonnée', coverMediaId: null, categorieIds: [], tagIds: [],
+        blocks: [{
+          type: 'randonnee', trail: { name: 'Boucle', description: '', durationSeconds: 9027 },
+          visibility: options, mapSettings: { initialMode: 'slopes', slopes, profile: false },
+        }],
+      });
+
+    await create({ ...visibility, dates: true }).expect(400);
+    await create(visibility, false).expect(400);
+    const result = await create().expect(201);
+    expect(result.body.blocks).toMatchObject([{
+      type: 'randonnee', trail: { durationSeconds: 9027 },
+      mapSettings: { initialMode: 'slopes', slopes: true, profile: false },
+    }]);
+    expect(result.body.blocks[0].visibility).toEqual(visibility);
+  });
+
   it('conserve une alternative décorative vide et exige une description pour les autres images', async () => {
     const draft = (decorative?: boolean, alt = '') => ({
       titre: 'Images',

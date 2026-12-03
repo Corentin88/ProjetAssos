@@ -60,12 +60,14 @@ export function BlockEditor({
   errors,
   article = false,
   onTrailBusy,
+  onTrailDurationError,
 }: {
   blocks: Block[]
   onChange: Dispatch<SetStateAction<Block[]>>
   errors?: Record<string, string>
   article?: boolean
   onTrailBusy?: (id: string, busy: boolean) => void
+  onTrailDurationError?: (id: string, fieldId?: string) => void
 }) {
   const [menuOuvert, setMenuOuvert] = useState(false)
   const [aSupprimer, setASupprimer] = useState<number | null>(null)
@@ -241,7 +243,7 @@ export function BlockEditor({
       case 'randonnee':
         return <TrailEditor block={b}
           onChange={patch => onChange(current => current.map(block => block.id === b.id ? { ...block, ...patch } : block))}
-          onBusy={onTrailBusy} errors={errors} />
+          onBusy={onTrailBusy} onDurationError={onTrailDurationError} errors={errors} />
       case 'localisation':
         return <LocationEditor id={b.id} location={b.location ?? emptyLocation}
           error={errors?.[`blk-${b.id}-latitude`]} onChange={location => majBloc(index, { location })} />

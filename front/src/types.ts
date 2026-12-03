@@ -158,7 +158,6 @@ export interface TrailMeasurements {
   name: string
   distance: number | null
   durationSeconds: number | null
-  estimatedDurationSeconds?: number | null
   departureAt: string | null
   arrivalAt: string | null
   elevationGain: number | null
@@ -173,9 +172,10 @@ export interface TrailBlockFields extends TrailMeasurements {
 }
 
 export type TrailVisibility = Record<
-  'distance' | 'duration' | 'dates' | 'elevation' | 'altitude' | 'difficulty' | 'description' | 'map' | 'download',
+  'distance' | 'duration' | 'difficulty' | 'description' | 'departure' | 'arrival'
+  | 'elevationGain' | 'elevationLoss' | 'elevationMin' | 'elevationMax' | 'map' | 'download',
   boolean
-> & Partial<Record<'departure' | 'arrival' | 'elevationGain' | 'elevationLoss' | 'elevationMin' | 'elevationMax' | 'estimatedDuration', boolean>>
+>
 
 export type TrailMapSettings = {
   slopes: boolean

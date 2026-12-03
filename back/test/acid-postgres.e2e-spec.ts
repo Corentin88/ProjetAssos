@@ -349,9 +349,11 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     }
     const trailBlock = (mediaId: string) => ({
       type: 'randonnee', mediaId,
-      visibility: { distance: true, duration: true, dates: true, elevation: true, altitude: true, difficulty: true, description: true, map: true, download: true },
+      visibility: { distance: true, duration: true, difficulty: true, description: true,
+        departure: true, arrival: true, elevationGain: true, elevationLoss: true, elevationMin: true, elevationMax: true,
+        map: true, download: true },
       mapSettings: { slopes: true, profile: true, initialMode: 'classic' },
-      trail: { name: 'Boucle', description: '', difficulty: null, distance: null, durationSeconds: null, estimatedDurationSeconds: null,
+      trail: { name: 'Boucle', description: '', difficulty: null, distance: null, durationSeconds: null,
         departureAt: null, arrivalAt: null, elevationGain: null, elevationLoss: null, elevationMin: null, elevationMax: null },
     });
     const gpxReferences = (id: string) => prisma.articleBlock.count({ where: { data: { path: ['trail', 'gpxMediaId'], equals: id } } });

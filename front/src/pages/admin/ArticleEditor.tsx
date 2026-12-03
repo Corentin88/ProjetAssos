@@ -75,7 +75,9 @@ function ArticleForm({ existant }: { existant?: Article }) {
   // État local du formulaire
   const [titre, setTitre] = useState(existant?.titre ?? '')
   const [blocks, setBlocks] = useState(() => editableArticleBlocks(existant))
+  const [revisionBlocs, setRevisionBlocs] = useState(0)
   const [gpxEnCours, setGpxEnCours] = useState<string[]>([])
+  const [champsDureeInvalides, setChampsDureeInvalides] = useState<Record<string, string | undefined>>({})
   const [saving, setSaving] = useState(false)
   const [validation, setValidation] = useState<'draft' | 'publish' | 'schedule' | 'reprogram' | null>(null)
   const [categorieIds, setCategorieIds] = useState<string[]>(existant?.categorieIds ?? [])
@@ -133,6 +135,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
           errors[`blk-${block.id}`] = 'Limitez la liste à 100 éléments de 4 000 caractères chacun.'
       }
       if (block.type === 'randonnee') {
+        const champDureeInvalide = champsDureeInvalides[block.id]
+        if (champDureeInvalide) errors[champDureeInvalide] = 'Vérifiez la durée de la randonnée.'
         if (publication && !block.trail?.name.trim()) errors[`blk-${block.id}-name`] = 'Renseignez le nom du parcours.'
         if (publication && !block.mediaId) errors[`blk-${block.id}-file`] = 'Importez ou choisissez un fichier GPX.'
         const trail = block.trail
@@ -142,7 +146,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               errors[`blk-${block.id}-${champ}`] = 'Saisissez un nombre positif ou nul.'
           }
           if (trail.durationSeconds != null && (!Number.isSafeInteger(trail.durationSeconds) || trail.durationSeconds < 0))
-            errors[`blk-${block.id}-durationSeconds`] = 'Saisissez une durée en secondes entières, positive ou nulle.'
+            errors[`blk-${block.id}-duration-hours`] = 'Vérifiez la durée de la randonnée.'
           if (trail.elevationMin != null && trail.elevationMax != null && trail.elevationMax < trail.elevationMin)
             errors[`blk-${block.id}-elevationMax`] = 'Saisissez une altitude supérieure ou égale au minimum.'
           if (trail.departureAt && trail.arrivalAt && Date.parse(trail.arrivalAt) < Date.parse(trail.departureAt))
@@ -203,6 +207,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
     if (!article) return
     setTitre(article.titre)
     setBlocks(editableArticleBlocks(article))
+    setRevisionBlocs(revision => revision + 1)
+    setChampsDureeInvalides({})
     setCategorieIds(article.categorieIds)
     setTagIds(article.tagIds)
     setAuthorNameFormat(article.authorNameFormat ?? 'FULL')
@@ -391,7 +397,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
           </section>
 
           <fieldset className="carte min-w-0 p-4 sm:p-6" disabled={enCorbeille || saving}>
-            <BlockEditor article blocks={blocks} onChange={setBlocks} errors={erreurs}
+            <BlockEditor key={revisionBlocs} article blocks={blocks} onChange={setBlocks} errors={erreurs}
+              onTrailDurationError={(id, champ) => setChampsDureeInvalides(champs => ({ ...champs, [id]: champ }))}
               onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
           </fieldset>
 
