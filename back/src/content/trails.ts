@@ -27,7 +27,7 @@ import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { ContentInputError } from './content-input.error.js';
 import { describeGpx, sampleGpx } from './gpx-details.js';
 import type { GpxPoint } from './gpx-details.js';
-import { defaultMapSettings, storedMapBlock } from './map-blocks.js';
+import { defaultMapSettings, storedMapBlock, trailVisibility } from './map-blocks.js';
 import { lookupElevations, mergeElevations } from './ign-altimetry.js';
 import type { ElevationAnchor } from './ign-altimetry.js';
 
@@ -171,7 +171,6 @@ function trackPreview(track: ReturnType<typeof parseTrack>, interactive: boolean
     const missing = hasMissingElevations(segments);
     const fromIgn = anchors?.some(anchor => anchor[2] !== null) ?? false;
     const fromGpx = track.segments.some(segment => segment.some(point => point.elevation !== undefined));
-    const details = describeGpx(track.name, segments);
     // La carte reçoit un tracé simplifié, sans métadonnées ni fichier d’origine.
     const segmentStride = Math.ceil(drawable.length / 160);
     const selection = drawable.filter(
@@ -187,11 +186,7 @@ function trackPreview(track: ReturnType<typeof parseTrack>, interactive: boolean
             index % stride === 0 || index === points.length - 1,
         ).map(point => point.coordinates),
       ),
-      details: {
-        ...details,
-        estimatedDurationSeconds: details.durationSeconds === null && details.elevationGain !== null && !missing
-          ? Math.round((details.distance / 5 + details.elevationGain / 600) * 60) * 60 : null,
-      },
+      details: describeGpx(track.name, segments),
       samples: interactive ? sampleGpx(segments) : [],
       elevationSource: fromIgn ? fromGpx ? 'mixed' as const : 'ign' as const : fromGpx ? 'gpx' as const : null,
       enrichment: failed ? 'failed' as const : !missing ? 'complete' as const : anchors ? 'partial' as const : 'pending' as const,
@@ -459,12 +454,14 @@ export class TrailsService {
     const { path, trail, elevations } = await this.publishedTrail(articleId, blockId, 'map');
     const { samples } = await this.cachedPreview(path, elevations);
     const settings = trail?.mapSettings ?? defaultMapSettings;
-    const withElevation = !trail || settings.profile || trail.visibility.altitude;
+    const visibility = trail && trailVisibility(trail.visibility);
+    const withElevation = !visibility || settings.profile || visibility.elevationMin || visibility.elevationMax;
+    const withTimes = !visibility || visibility.departure || visibility.arrival;
     return { samples: samples.map(segment => segment.map(point => ({
       ...point,
       elevation: withElevation ? point.elevation : null,
       elevationBreak: withElevation && point.elevationBreak,
-      time: !trail || trail.visibility.dates ? point.time : null,
+      time: withTimes ? point.time : null,
       slope: settings.slopes ? point.slope : null,
     }))) };
   }

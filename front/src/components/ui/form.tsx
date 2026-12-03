@@ -164,20 +164,21 @@ interface FieldProps {
   label: ReactNode
   htmlFor: string
   required?: boolean
+  showOptional?: boolean
   hint?: ReactNode
   error?: string
   children: ReactNode
   className?: string
 }
 
-export function Field({ label, htmlFor, required, hint, error, children, className = '' }: FieldProps) {
+export function Field({ label, htmlFor, required, showOptional = true, hint, error, children, className = '' }: FieldProps) {
   return (
     <div className={`flex flex-col gap-2 ${className}`}>
       <label htmlFor={htmlFor} className="font-bold text-[1.0625rem]">
         {label}
         {required ? (
           <span className="text-brique"> — champ obligatoire</span>
-        ) : (
+        ) : showOptional && (
           <span className="font-normal text-mist"> (facultatif)</span>
         )}
       </label>

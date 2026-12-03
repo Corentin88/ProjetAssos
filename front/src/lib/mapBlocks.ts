@@ -1,13 +1,13 @@
 import type { Article, Block, LocationBlockFields, TrailBlockFields, TrailMapSettings, TrailVisibility } from '../types'
 
 export const emptyTrail: TrailBlockFields = {
-  name: '', description: '', difficulty: null, distance: null, durationSeconds: null, estimatedDurationSeconds: null,
+  name: '', description: '', difficulty: null, distance: null, durationSeconds: null,
   departureAt: null, arrivalAt: null, elevationGain: null, elevationLoss: null, elevationMin: null, elevationMax: null,
 }
 
 export const defaultTrailVisibility: TrailVisibility = {
-  distance: true, duration: true, dates: true, elevation: true, altitude: true,
-  difficulty: true, description: true, map: true, download: true,
+  distance: true, duration: true, difficulty: true, description: true, departure: true, arrival: true,
+  elevationGain: true, elevationLoss: true, elevationMin: true, elevationMax: true, map: true, download: true,
 }
 
 export const defaultTrailMapSettings: TrailMapSettings = { slopes: true, profile: true, initialMode: 'classic' }

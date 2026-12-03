@@ -10,8 +10,11 @@ type MapPreview = {
   elevationSource?: 'gpx' | 'ign' | 'mixed' | null;
 };
 export const defaultMapSettings: TrailMapSettingsDto = { slopes: true, profile: true, initialMode: 'classic' };
+type PairedTrailMeasure = 'departure' | 'arrival' | 'elevationGain' | 'elevationLoss' | 'elevationMin' | 'elevationMax';
+type StoredTrailVisibility = Omit<TrailVisibilityDto, PairedTrailMeasure>
+  & Partial<Record<PairedTrailMeasure | 'dates' | 'elevation' | 'altitude', boolean>>;
 type StoredTrail = TrailBlockFieldsDto & {
-  visibility: TrailVisibilityDto;
+  visibility: StoredTrailVisibility;
   mapPreview: MapPreview | null;
   gpxMediaId: string | null;
   mapSettings?: TrailMapSettingsDto;
@@ -19,6 +22,20 @@ type StoredTrail = TrailBlockFieldsDto & {
 type StoredMapBlock =
   | { kind: 'randonnee'; trail: StoredTrail }
   | { kind: 'localisation'; location: LocationBlockDto };
+
+export function trailVisibility(visibility: StoredTrailVisibility) {
+  const { distance, duration, dates, elevation, altitude, difficulty, description, map, download,
+    departure, arrival, elevationGain, elevationLoss, elevationMin, elevationMax } = visibility;
+  // Les anciennes cases générales primaient sur les cases individuelles.
+  return { distance, duration, difficulty, description, map, download,
+    departure: dates !== false && departure !== false,
+    arrival: dates !== false && arrival !== false,
+    elevationGain: elevation !== false && elevationGain !== false,
+    elevationLoss: elevation !== false && elevationLoss !== false,
+    elevationMin: altitude !== false && elevationMin !== false,
+    elevationMax: altitude !== false && elevationMax !== false,
+  } satisfies TrailVisibilityDto;
+}
 
 export function mapBlockInput(block: BlockDto, position: number, mapPreview: MapPreview | null) {
   // Le discriminant JSON étend les blocs sans changer l’enum PostgreSQL.
@@ -39,7 +56,7 @@ export function mapBlockInput(block: BlockDto, position: number, mapPreview: Map
   const mapSettings = block.mapSettings ?? defaultMapSettings;
   if (!mapSettings.slopes && mapSettings.initialMode === 'slopes')
     throw new ContentInputError(`Bloc ${position + 1} : autorisez les pentes en couleur ou choisissez le tracé classique.`);
-  const { name, description, distance, durationSeconds, estimatedDurationSeconds, departureAt, arrivalAt, elevationGain, elevationLoss, elevationMin, elevationMax, difficulty } = block.trail;
+  const { name, description, distance, durationSeconds, departureAt, arrivalAt, elevationGain, elevationLoss, elevationMin, elevationMax, difficulty } = block.trail;
   const departure = departureAt ? Date.parse(departureAt) : null;
   const arrival = arrivalAt ? Date.parse(arrivalAt) : null;
   if (Number.isNaN(departure) || Number.isNaN(arrival))
@@ -53,12 +70,11 @@ export function mapBlockInput(block: BlockDto, position: number, mapPreview: Map
     data: { kind: 'randonnee', trail: {
       name: name.trim(), description: description.trim(), distance: distance ?? null,
       durationSeconds: durationSeconds ?? null,
-      estimatedDurationSeconds: estimatedDurationSeconds ?? null,
       departureAt: departure === null ? null : new Date(departure).toISOString(),
       arrivalAt: arrival === null ? null : new Date(arrival).toISOString(),
       elevationGain: elevationGain ?? null, elevationLoss: elevationLoss ?? null,
       elevationMin: elevationMin ?? null, elevationMax: elevationMax ?? null, difficulty: difficulty ?? null,
-      visibility: { ...block.visibility }, mapSettings: { ...mapSettings }, mapPreview, gpxMediaId: block.mediaId ?? null,
+      visibility: trailVisibility(block.visibility), mapSettings: { ...mapSettings }, mapPreview, gpxMediaId: block.mediaId ?? null,
     } } satisfies Prisma.InputJsonObject,
   };
 }
@@ -71,29 +87,31 @@ export function storedMapBlock(type: string, data: Prisma.JsonValue) {
 
 export function presentMapBlock(block: StoredMapBlock, id: string, admin: boolean) {
   if (block.kind === 'localisation') return { id, type: block.kind, location: block.location };
-  const { visibility, mapPreview, gpxMediaId, mapSettings = defaultMapSettings, ...trail } = block.trail;
+  const { mapPreview, gpxMediaId, mapSettings = defaultMapSettings } = block.trail;
+  const trail = block.trail;
+  const visibility = trailVisibility(trail.visibility);
   return {
     id,
     type: block.kind,
     mediaId: admin ? gpxMediaId ?? undefined : undefined,
     gpxAvailable: Boolean(gpxMediaId && mapPreview?.segments.some(segment => segment.length >= 2)),
-    elevationSource: admin || visibility.elevation || visibility.altitude || visibility.map ? mapPreview?.elevationSource : undefined,
+    elevationSource: admin || visibility.map || visibility.elevationGain || visibility.elevationLoss
+      || visibility.elevationMin || visibility.elevationMax ? mapPreview?.elevationSource : undefined,
     visibility,
     mapSettings,
     mapPreview: admin || visibility.map ? mapPreview : null,
-    trail: admin ? trail : {
+    trail: {
       name: trail.name,
-      description: visibility.description ? trail.description : '',
-      distance: visibility.distance ? trail.distance : null,
-      durationSeconds: visibility.duration ? trail.durationSeconds : null,
-      estimatedDurationSeconds: visibility.estimatedDuration ? trail.estimatedDurationSeconds ?? null : null,
-      departureAt: visibility.dates && visibility.departure !== false ? trail.departureAt : null,
-      arrivalAt: visibility.dates && visibility.arrival !== false ? trail.arrivalAt : null,
-      elevationGain: visibility.elevation && visibility.elevationGain !== false ? trail.elevationGain : null,
-      elevationLoss: visibility.elevation && visibility.elevationLoss !== false ? trail.elevationLoss : null,
-      elevationMin: visibility.altitude && visibility.elevationMin !== false ? trail.elevationMin : null,
-      elevationMax: visibility.altitude && visibility.elevationMax !== false ? trail.elevationMax : null,
-      difficulty: visibility.difficulty ? trail.difficulty : null,
+      description: admin || visibility.description ? trail.description : '',
+      distance: admin || visibility.distance ? trail.distance : null,
+      durationSeconds: admin || visibility.duration ? trail.durationSeconds ?? null : null,
+      departureAt: admin || visibility.departure ? trail.departureAt : null,
+      arrivalAt: admin || visibility.arrival ? trail.arrivalAt : null,
+      elevationGain: admin || visibility.elevationGain ? trail.elevationGain : null,
+      elevationLoss: admin || visibility.elevationLoss ? trail.elevationLoss : null,
+      elevationMin: admin || visibility.elevationMin ? trail.elevationMin : null,
+      elevationMax: admin || visibility.elevationMax ? trail.elevationMax : null,
+      difficulty: admin || visibility.difficulty ? trail.difficulty : null,
     },
   };
 }

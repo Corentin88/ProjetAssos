@@ -1,22 +1,18 @@
-import { IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class TrailVisibilityDto {
   @IsBoolean() distance: boolean;
   @IsBoolean() duration: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() estimatedDuration?: boolean;
-  @IsBoolean() dates: boolean;
-  @IsBoolean() elevation: boolean;
-  @IsBoolean() altitude: boolean;
   @IsBoolean() difficulty: boolean;
   @IsBoolean() description: boolean;
   @IsBoolean() map: boolean;
   @IsBoolean() download: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() departure?: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() arrival?: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() elevationGain?: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() elevationLoss?: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() elevationMin?: boolean;
-  @ValidateIf((_, value) => value !== undefined) @IsBoolean() elevationMax?: boolean;
+  @IsBoolean() departure: boolean;
+  @IsBoolean() arrival: boolean;
+  @IsBoolean() elevationGain: boolean;
+  @IsBoolean() elevationLoss: boolean;
+  @IsBoolean() elevationMin: boolean;
+  @IsBoolean() elevationMax: boolean;
 }
 
 export class TrailMapSettingsDto {
@@ -30,7 +26,6 @@ export class TrailBlockFieldsDto {
   @IsString() @MaxLength(4000) description: string;
   @IsOptional() @IsNumber() @Min(0) distance?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) durationSeconds?: number | null;
-  @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) estimatedDurationSeconds?: number | null;
   @IsOptional() @IsNumber() @Min(0) elevationGain?: number | null;
   @IsOptional() @IsNumber() @Min(0) elevationLoss?: number | null;
   @IsOptional() @IsNumber() elevationMin?: number | null;

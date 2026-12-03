@@ -45,12 +45,26 @@ describe('Altitudes IGN', () => {
     await expect(lookupElevations(segments)).rejects.toThrow();
   });
 
-  it('laisse les horaires mesurés vides et sépare la durée estimée', () => {
+  it('laisse la durée réelle et les horaires vides même si le relief est complet', () => {
     const xml = '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>' +
       '<trkpt lat="47" lon="6"><ele>200</ele></trkpt><trkpt lat="47" lon="6.01"><ele>300</ele></trkpt></trkseg></trk></gpx>';
     const { details, enrichment } = parseGpx(Buffer.from(xml));
     expect(enrichment).toBe('complete');
-    expect(details).toMatchObject({ departureAt: null, arrivalAt: null, durationSeconds: null, elevationGain: 100 });
-    expect(details.estimatedDurationSeconds).toBeGreaterThan(0);
+    expect(details).toEqual({
+      name: '', distance: 0.758, durationSeconds: null, departureAt: null, arrivalAt: null,
+      elevationGain: 100, elevationLoss: 0, elevationMin: 200, elevationMax: 300,
+    });
+  });
+
+  it.each([
+    ['', null, null],
+    ['<time>2026-04-04T11:30:27Z</time>', 9027, '2026-04-04T11:30:27.000Z'],
+  ])('calcule la durée à la seconde uniquement avec deux horodatages valides', (lastTime, durationSeconds, arrivalAt) => {
+    const xml = '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>' +
+      '<trkpt lat="47" lon="6"><time>2026-04-04T09:00:00Z</time></trkpt>' +
+      `<trkpt lat="47" lon="6.01">${lastTime}</trkpt></trkseg></trk></gpx>`;
+    const { details, enrichment } = parseGpx(Buffer.from(xml));
+    expect(enrichment).toBe('pending');
+    expect(details).toMatchObject({ durationSeconds, arrivalAt, departureAt: '2026-04-04T09:00:00.000Z' });
   });
 });
