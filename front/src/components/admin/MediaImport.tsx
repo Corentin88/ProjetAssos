@@ -12,13 +12,13 @@ import { Modal } from '../ui/overlay'
 import { FolderOptions } from './MediaLibrary'
 import type { useMediaLibrary } from './MediaLibrary'
 import { ImageAlternativeField } from './ImageAlternativeField'
+import { imageAccept, imageFileError, imageMaxMiB, isHeicFile, isImageFile } from '../../lib/imageFiles'
 
-export const imageFormats = 'image/jpeg,image/png,image/webp'
 const mebibyte = 1024 * 1024
 const documentFormats = '.docx,.xlsx,.pptx,.odt,.ods,.odp,.txt,.csv,.rtf'
 // Limites affichées et contrôlées avant envoi ; le serveur reste la source de vérité.
 const presentationFormats = ['.pptx', '.odp']
-const fileFormats = { IMAGE: imageFormats, GPX: '.gpx,application/gpx+xml', PDF: '.pdf,application/pdf', DOCUMENT: documentFormats }
+const fileFormats = { IMAGE: imageAccept, GPX: '.gpx,application/gpx+xml', PDF: '.pdf,application/pdf', DOCUMENT: documentFormats }
 
 type ImportEntry = {
   key: string
@@ -35,16 +35,17 @@ type ImportEntry = {
 function prepareImport(file: File, allowed: LibraryItem['type'][], pdfLimit: number): ImportEntry {
   const gpx = /\.gpx$/i.test(file.name) || file.type === 'application/gpx+xml'
   const pdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
-  const image = /\.(?:jpe?g|png|webp)$/i.test(file.name) || imageFormats.split(',').includes(file.type)
+  const image = isImageFile(file) || isHeicFile(file)
   const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   const document = documentFormats.split(',').includes(extension)
   const type = document ? 'DOCUMENT' : gpx ? 'GPX' : pdf ? 'PDF' : 'IMAGE'
-  const limit = document ? (presentationFormats.includes(extension) ? 50 : 20) : gpx ? 5 : pdf ? pdfLimit : 8
+  const limit = document ? (presentationFormats.includes(extension) ? 50 : 20) : gpx ? 5 : pdf ? pdfLimit : imageMaxMiB.library
   let validationError: string | undefined
   if ((!gpx && !pdf && !image && !document) || !allowed.includes(type))
     validationError = ['.doc', '.xls', '.ppt'].includes(extension)
       ? 'Les anciens formats Office binaires sont refusés. Enregistrez une copie en DOCX, XLSX ou PPTX.'
       : 'Format de fichier non autorisé.'
+  else if (type === 'IMAGE') validationError = imageFileError(file, limit)
   else if (file.size === 0) validationError = 'Ce fichier est vide.'
   else if (file.size > limit * mebibyte) validationError = `Ce fichier dépasse ${limit} Mio.`
   return {
@@ -249,7 +250,7 @@ export function MediaImport({ library, type = 'IMAGE', maxFiles, embedded = fals
           <Upload className="h-7 w-7 text-forest" aria-hidden="true" />
           <p className="font-bold">{type === 'IMAGE' ? 'Glissez vos images ici' : type === 'PDF' ? 'Glissez vos PDF ici' : type === 'VISUAL' ? 'Glissez vos images ou PDF ici' : 'Glissez vos fichiers ici'}</p>
           <p id={`${id}-formats`} className="text-sm text-mist">
-            {allowed.includes('IMAGE') && 'JPEG, PNG et WebP, 8 Mio maximum par image. '}
+            {allowed.includes('IMAGE') && `JPEG, PNG, WebP, AVIF et GIF — ${imageMaxMiB.library} Mio maximum par image. GIF et WebP animés acceptés : 200 images et 60 secondes par cycle au plus. `}
             {allowed.includes('GPX') && 'GPX, 5 Mio maximum. '}
             {allowed.includes('PDF') && `PDF, ${pdfLimit} Mio maximum.`}
             {allowed.includes('DOCUMENT') && ' DOCX, XLSX, PPTX, ODT, ODS, ODP, TXT, CSV et RTF. 20 Mio par document, 50 Mio pour les présentations PPTX et ODP.'}

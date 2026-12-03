@@ -33,7 +33,7 @@ import { AvatarDto, NamesDto, PublicNameDto } from '../auth/auth.dto.js';
 import { effectivePublicNameFormat, formatPublicName } from './public-name.js';
 import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
-import { openImageInput, processImage } from '../image-input.js';
+import { ImageUploadLimit, imageLimits, openImageInput, processImage } from '../image-input.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import {
@@ -250,13 +250,13 @@ class ProfilesService {
   }
 
   private async prepareImage(input: Buffer | undefined) {
-    // Limite de sécurité inchangée : 16 millions de pixels pour un avatar.
-    const { image } = await openImageInput(input, 16_000_000);
+    // Avatar : image fixe uniquement (une animation est refusée, jamais aplatie), 16 millions de pixels.
+    const { image } = await openImageInput(input, { maxPixels: imageLimits.avatar.maxPixels, allowAnimation: false });
     return processImage(() =>
       image
         .autoOrient()
         .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
-        .webp()
+        .webp({ quality: 80 })
         .toBuffer(),
     );
   }
@@ -291,8 +291,9 @@ class ProfilesController {
   @HttpCode(200)
   @UseGuards(AuthRateGuard)
   @UseInterceptors(
+    ImageUploadLimit,
     FileInterceptor('image', {
-      limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 0, parts: 2 },
+      limits: { fileSize: imageLimits.avatar.uploadBytes, files: 1, fields: 0, parts: 2 },
     }),
   )
   upload(

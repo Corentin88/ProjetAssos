@@ -4,7 +4,8 @@ import type { FormEvent } from 'react'
 import type { LibraryDetails, LibraryItem } from '../../types'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { FolderOptions, folderPath, MediaLibrary, useMediaLibrary } from '../../components/admin/MediaLibrary'
-import { MediaImport, imageFormats } from '../../components/admin/MediaImport'
+import { MediaImport } from '../../components/admin/MediaImport'
+import { imageAccept, imageFileError, imageMaxMiB } from '../../lib/imageFiles'
 import { ImageAlternativeField } from '../../components/admin/ImageAlternativeField'
 import { QuickClassification } from '../../components/admin/QuickClassification'
 import { ContentImage } from '../../components/content/ContentImage'
@@ -125,7 +126,7 @@ export function MediasAdmin() {
           <p>{details.error}</p><Button variant="secondaire" onClick={() => void details.refresh()}>Réessayer</Button>
         </Alert> : !item ? <p role="status">Chargement des détails…</p> : <div className="grid min-w-0 gap-5 sm:grid-cols-2">
           {item.type === 'IMAGE'
-            ? <ContentImage src={item.file} alt={item.alt} className="max-h-64 w-full rounded-xl bg-sand object-contain" />
+            ? <ContentImage src={item.file} alt={item.alt} animated={item.animated} className="max-h-64 w-full rounded-xl bg-sand object-contain" />
             : <div className="grid min-h-24 place-items-center rounded-xl bg-sand">
                 {item.type === 'DOCUMENT' ? <DocumentIcon extension={item.extension} className="size-12 text-forest" />
                   : item.type === 'PDF' ? <FileText aria-hidden="true" className="h-12 w-12 text-forest" /> : <Route aria-hidden="true" className="h-12 w-12 text-forest" />}
@@ -133,7 +134,7 @@ export function MediasAdmin() {
           <div className="min-w-0">
             <h3 className="break-all font-bold">{item.nom}</h3>
             <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-              <dt>Type</dt><dd>{item.type === 'IMAGE' ? `Image · ${item.format}` : item.type === 'DOCUMENT' ? item.extension.toUpperCase()
+              <dt>Type</dt><dd>{item.type === 'IMAGE' ? `Image · ${item.format}${item.animated ? ' · Animé' : ''}` : item.type === 'DOCUMENT' ? item.extension.toUpperCase()
                 : item.type === 'PDF' ? 'Document PDF' : 'Parcours GPX'}</dd>
               {(item.type === 'PDF' || item.type === 'DOCUMENT') && item.originalName !== item.nom &&
                 <><dt>Nom original</dt><dd className="break-words">{item.originalName}</dd></>}
@@ -230,9 +231,15 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
         case 'classify':
           if (item) await saveMediaClassification(item.id, categorieIds, tagIds)
           break
-        case 'replace':
+        case 'replace': {
+          const invalid = file && imageFileError(file, imageMaxMiB.library)
+          if (invalid) {
+            setError(invalid)
+            return
+          }
           if (item && file) await replaceMedia(item.id, file)
           break
+        }
         case 'delete':
           if (item) await removeMedia(item.id)
           break
@@ -279,8 +286,8 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
         </Field>}
         {action === 'replace' && <>
           <p>Le nouveau fichier remplacera l’image dans tous les contenus qui l’utilisent. Ses références seront conservées.</p>
-          <Field label="Nouveau fichier" htmlFor="media-replace" required hint="JPEG, PNG ou WebP. 8 Mio maximum.">
-            <Input id="media-replace" required type="file" accept={imageFormats} onChange={event => setFile(event.target.files?.[0])} />
+          <Field label="Nouveau fichier" htmlFor="media-replace" required hint={`JPEG, PNG, WebP, AVIF et GIF — ${imageMaxMiB.library} Mio maximum. GIF et WebP animés acceptés.`}>
+            <Input id="media-replace" required type="file" accept={imageAccept} onChange={event => setFile(event.target.files?.[0])} />
           </Field>
         </>}
         {action === 'delete-folder' && <p className="break-words">Les médias de « {folder?.name} » passeront dans « Non classés ». Ses sous-dossiers remonteront à la racine avec leur contenu.</p>}

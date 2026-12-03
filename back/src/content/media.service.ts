@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import sharp from 'sharp';
+import type { Sharp } from 'sharp';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { Media } from '../../generated/prisma/client.js';
 import { SessionService } from '../auth/session.service.js';
@@ -25,10 +26,11 @@ import type {
   NamedDto,
 } from './content.dto.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
-import { imageRejections, openImageInput, processImage } from '../image-input.js';
+import { imageLimits, imageRejections, openImageInput, processImage, verifyAnimation } from '../image-input.js';
 import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
+import { animatedImagePaths, forgetAnimatedImage } from './animated-image.js';
 import { gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
 import { documentListItem, documentMediaLibrary, resolveDocumentPath } from './documents.service.js';
 import type { DocumentMedia } from '../../generated/prisma/client.js';
@@ -74,9 +76,6 @@ const articleUsage = {
 } satisfies Prisma.MediaInclude;
 type LibraryMedia = Omit<Media, 'gpxElevations'> & { document?: Pick<DocumentMedia, 'extension' | 'previewStatus' | 'blockedAt'> | null };
 const pageSize = 24;
-// Limites de sécurité inchangées : 24 millions de pixels décodés, 10 Mio après réencodage.
-const maxLibraryImagePixels = 24_000_000;
-const maxLibraryImageMiB = 10;
 // Miniatures récemment générées, réutilisées tant que la version du média (updatedAt) ne change pas.
 const thumbnailCacheEntries = 256;
 const sortOrder = {
@@ -89,6 +88,20 @@ const formats = {
   png: { db: 'PNG', display: 'PNG', mime: 'image/png' },
   webp: { db: 'WEBP', display: 'WebP', mime: 'image/webp' },
 } as const;
+/**
+ * Format importé → format stocké et réglages d'encodage. Seuls JPEG, PNG et WebP sont stockés :
+ * AVIF et GIF sont convertis, ce qui évite toute évolution de l'énumération MediaFormat.
+ * Les qualités sont des paramètres d'encodage, pas un pourcentage de fidélité visuelle.
+ */
+const libraryEncodings = {
+  jpeg: { stored: 'jpeg', encode: image => image.jpeg({ quality: 85 }) },
+  // Niveau de compression par défaut de Sharp, explicité : le PNG reste sans perte.
+  png: { stored: 'png', encode: image => image.png({ compressionLevel: 6 }) },
+  webp: { stored: 'webp', encode: image => image.webp({ quality: 85 }) },
+  avif: { stored: 'webp', encode: image => image.webp({ quality: 85 }) },
+  // Un GIF fixe est limité à 256 couleurs : le WebP sans perte le reproduit à l'identique.
+  gif: { stored: 'webp', encode: image => image.webp({ lossless: true }) },
+} satisfies Record<string, { stored: keyof typeof formats; encode: (image: Sharp) => Sharp }>;
 
 @Injectable()
 export class MediaService {
@@ -107,7 +120,8 @@ export class MediaService {
       // L’instantané de contenu ne transporte que les références utiles au rendu.
       where: { ...library, ...(admin ? adminUsed : publiclyUsed) },
     });
-    return items.map((item) => this.present(item, admin));
+    const animated = await animatedImagePaths(items);
+    return items.map((item) => this.present(item, admin, animated.has(item.path)));
   }
 
   async browse(query: MediaLibraryQuery) {
@@ -141,15 +155,19 @@ export class MediaService {
           skip: (page - 1) * pageSize,
           take: pageSize,
         });
-        return {
-          total,
-          pageSize,
-          pdfMaxBytes,
-          items: items.map((item) => this.presentLibraryItem(item)),
-        };
+        return { total, items };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-    );
+    ).then(async ({ total, items }) => {
+      // Lecture des en-têtes de fichiers après la transaction, pour ne pas la prolonger.
+      const animated = await animatedImagePaths(items);
+      return {
+        total,
+        pageSize,
+        pdfMaxBytes,
+        items: items.map((item) => this.presentLibraryItem(item, animated.has(item.path))),
+      };
+    });
   }
 
   async details(id: string) {
@@ -186,7 +204,7 @@ export class MediaService {
         ? item._count.trails + (await gpxBlockUsage(this.prisma, id))
         : 0;
     return {
-      ...this.presentLibraryItem(item),
+      ...this.presentLibraryItem(item, (await animatedImagePaths([item])).has(item.path)),
       categorieIds: item.categories.map(category => category.id),
       tagIds: item.tags.map(tag => tag.id),
       largeur: metadata?.width ?? 0,
@@ -441,7 +459,7 @@ export class MediaService {
 
   private async storeContent(
     actor: Principal,
-    file: { data: Buffer; extension: string; format: Media['format'] },
+    file: { data: Buffer; extension: string; format: Media['format']; animated?: boolean },
     creation?: Pick<Media, 'type' | 'name'> & { altText?: string; originalName?: string; folderId?: string; previewOfId?: string },
     id?: string,
   ) {
@@ -474,7 +492,7 @@ export class MediaService {
             'CREATE',
             creation.type === 'PDF' ? 'Document PDF importé.' : 'Image importée.',
           );
-          return { imported: this.presentLibraryItem(item) };
+          return { imported: this.presentLibraryItem(item, file.animated) };
         }
         const item = await this.lock(tx, id);
         await tx.media.update({ where: { id }, data });
@@ -616,6 +634,7 @@ export class MediaService {
 
 
   private async remove(path: string) {
+    forgetAnimatedImage(path);
     try {
       await unlink(
         path.startsWith('trails/') ? gpxPath(path) : path.startsWith('documents/') ? resolveDocumentPath(path) : this.resolve(path),
@@ -626,15 +645,26 @@ export class MediaService {
     }
   }
 
+  /**
+   * Réencode systématiquement l'image importée ; le fichier reçu n'est jamais stocké ni servi.
+   * Sharp ne recopie aucune métadonnée (EXIF, GPS, XMP, IPTC) sans demande explicite.
+   */
   private async decode(buffer?: Buffer) {
-    const { format: extension, image } = await openImageInput(buffer, maxLibraryImagePixels);
-    const data = await processImage(() => image.autoOrient().toFormat(extension).toBuffer());
-    if (data.length > maxLibraryImageMiB * 1024 * 1024)
-      throw imageRejections.outputTooLarge(maxLibraryImageMiB);
-    return { data, extension, format: formats[extension].db };
+    const { maxPixels, storedBytes } = imageLimits.library;
+    const { format, animation, image } = await openImageInput(buffer, { maxPixels, allowAnimation: true });
+    // Une animation n'a pas d'orientation EXIF : `autoOrient` pivoterait la bande verticale des images.
+    // Durées et répétition sont transmises explicitement à l'encodeur WebP animé.
+    const encoding = animation
+      ? { stored: 'webp' as const, encode: (input: Sharp) => input.webp({ quality: 80, delay: animation.delay, loop: animation.loop }) }
+      : libraryEncodings[format as keyof typeof libraryEncodings];
+    const data = await processImage(() => encoding.encode(animation ? image : image.autoOrient()).toBuffer());
+    if (animation) await verifyAnimation(data, animation);
+    if (data.length > storedBytes)
+      throw imageRejections.outputTooLarge(storedBytes / 1024 / 1024);
+    return { data, extension: encoding.stored, format: formats[encoding.stored].db, animated: Boolean(animation) };
   }
 
-  private presentLibraryItem(item: LibraryMedia) {
+  private presentLibraryItem(item: LibraryMedia, animated = false) {
     const common = {
       type: item.type,
       folderId: item.folderId,
@@ -647,16 +677,17 @@ export class MediaService {
     if (item.type === 'PDF') return { ...common, type: 'PDF' as const, originalName: item.originalName ?? item.name };
     if (item.type === 'DOCUMENT' && item.document) return documentListItem(item, item.document);
     return {
-      ...this.present(item, true),
+      ...this.present(item, true, animated),
       ...common,
       type: 'IMAGE' as const,
       thumbnail: `/admin/content/media/${item.id}/thumbnail?v=${item.updatedAt.getTime()}`,
     };
   }
 
-  private present(item: LibraryMedia, admin: boolean) {
+  private present(item: LibraryMedia, admin: boolean, animated = false) {
     return {
       id: item.id,
+      ...(animated ? { animated: true } : {}),
       nom: item.name,
       alt: item.altText ?? '',
       ...(item.previewOfId ? { fromPdf: true, ...(admin ? { sourcePdfId: item.previewOfId } : {}) } : {}),

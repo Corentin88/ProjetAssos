@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Camera, CheckCircle2, Info } from 'lucide-react'
 import type { Avatar as AvatarSpec, PublicNameFormat } from '../../types'
 import { authErrorMessage, requestEmailChange, updateAvatar, updateProfile, updatePublicName, uploadAvatar, useCurrentUser } from '../../lib/auth'
+import { imageAccept, imageFileError, imageMaxMiB } from '../../lib/imageFiles'
 import { publicNameOptions } from '../../lib/publicName'
 import { AVATAR_COLOR_NAMES, Avatar } from '../../components/ui/misc'
 import { Button, Field, Input, Select } from '../../components/ui/form'
@@ -210,6 +211,11 @@ export function Profil() {
         <form className="mt-5 flex flex-col items-start gap-3" onSubmit={async event => {
           event.preventDefault()
           if (!fichierAvatar || enCours) return
+          const invalide = imageFileError(fichierAvatar, imageMaxMiB.avatar)
+          if (invalide) {
+            toast(invalide, 'erreur')
+            return
+          }
           const form = event.currentTarget
           setEnCours(true)
           try {
@@ -223,8 +229,9 @@ export function Profil() {
             setEnCours(false)
           }
         }}>
-          <Field label="Image personnelle" htmlFor="profil-avatar" hint="JPEG, PNG ou WebP. 2 Mio maximum.">
-            <Input id="profil-avatar" type="file" accept="image/jpeg,image/png,image/webp" disabled={enCours}
+          <Field label="Image personnelle" htmlFor="profil-avatar"
+            hint={`Image fixe JPEG, PNG, WebP, AVIF ou GIF — ${imageMaxMiB.avatar} Mio maximum. Les images animées ne sont pas acceptées.`}>
+            <Input id="profil-avatar" type="file" accept={imageAccept} disabled={enCours}
               onChange={event => setFichierAvatar(event.target.files?.[0])} />
           </Field>
           <Button type="submit" variant="secondaire" disabled={enCours || !fichierAvatar}>Importer mon image</Button>

@@ -6,12 +6,14 @@ import { mediaUrl } from '../../lib/assets'
 import { getMedia } from '../../lib/selectors'
 import { Button } from '../ui/form'
 import { Modal } from '../ui/overlay'
-import { ContentImage } from './ContentImage'
+import { AnimationToggle, ContentImage } from './ContentImage'
 import { PdfActions } from './PdfActions'
 
 export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[]; pdfPath?: string; secure?: boolean }) {
   const [index, setIndex] = useState(0)
   const [viewerOpen, setViewerOpen] = useState(false)
+  // Pause d'une image animée, réinitialisée à chaque changement d'image.
+  const [paused, setPaused] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
   const origin = useRef<{ x: number; y: number }>()
   const lastSwipe = useRef(0)
@@ -64,7 +66,12 @@ export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[
     onTouchStart: startSwipe, onTouchEnd: endSwipe, onTouchCancel: () => { origin.current = undefined },
   }
   const image = <ContentImage key={slide.mediaId} src={mediaUrl(media.file)} alt={alt}
+    animated={media.animated} paused={paused === slide.mediaId}
     className="absolute inset-0 block size-full object-contain" />
+  // Hors du bouton « Agrandir » : un bouton ne peut pas en contenir un autre.
+  const animationToggle = media.animated && <div className="flex justify-end px-3 pt-3">
+    <AnimationToggle paused={paused === slide.mediaId} onToggle={() => setPaused(current => current === slide.mediaId ? undefined : slide.mediaId)} />
+  </div>
   const document = media.fromPdf && <div className="grid gap-2 p-3">
     <p className="text-sm font-bold text-mist">Document PDF</p>
     {pdfPath && (slide.viewPdf || slide.downloadPdf) && <PdfActions key={slide.mediaId} title={media.nom} secure={secure}
@@ -99,6 +106,7 @@ export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[
       </button>
       {slide.caption && <figcaption className="break-words bg-sand px-4 py-2 text-mist">{slide.caption}</figcaption>}
     </figure>
+    {animationToggle}
     {document}
     {controls}
     {viewerOpen && <Modal open onClose={closeViewer} title="Visionneuse du carrousel" size="fullscreen">
@@ -107,6 +115,7 @@ export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[
           <div className="relative min-h-0 flex-1 touch-pan-y">{image}</div>
           {slide.caption && <figcaption className="max-h-[25dvh] shrink-0 overflow-y-auto break-words px-4 py-2 text-center text-mist">{slide.caption}</figcaption>}
         </figure>
+        {animationToggle}
         {document}
         {controls}
       </div>

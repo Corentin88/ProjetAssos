@@ -10,6 +10,7 @@ import { Button, buttonClasses } from '../ui/form'
 import { useAffichage } from '../layout/Affichage'
 import { NeutralArticleVisual } from './NeutralArticleVisual'
 import './articleCarousel.css'
+import { ContentImage } from './ContentImage'
 
 /** Carrousel d'articles mis en avant (§26) — accessibilité RGAA :
  *  contrôles explicites, pause possible, autoplay respecte
@@ -92,7 +93,9 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
         <div className="relative min-h-44 overflow-hidden bg-leaf-pale sm:min-h-60 md:min-h-72">
           <div key={article.id} className="article-carousel-enter absolute inset-0">
             {cover ? (
-              <img src={mediaUrl(cover.file)} alt="" className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain p-2' : 'object-cover'}`} />
+              // Aperçu fixe d'une couverture animée : l'animation reste visible dans l'article.
+              <ContentImage src={mediaUrl(cover.file)} alt="" animated={cover.animated} paused
+                className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain p-2' : 'object-cover'}`} />
             ) : (
               <NeutralArticleVisual className="h-full w-full" />
             )}

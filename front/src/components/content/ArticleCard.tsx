@@ -10,6 +10,7 @@ import type { BadgeVariant } from '../ui/feedback'
 import { articleCategoryLink } from './ArticleCategories'
 import { CategoryVisualMark } from './CategoryVisualMark'
 import { NeutralArticleVisual } from './NeutralArticleVisual'
+import { ContentImage } from './ContentImage'
 
 /** Nombre de tags affichés directement sur la carte ; au-delà, un « +N »
  *  évite de masquer la photographie (brief §2 : traitement élégant) */
@@ -68,9 +69,12 @@ export function ArticleCard({ article }: { article: Article }) {
         {/* Zone visuelle standardisée : image + badges superposés (§22, §25) */}
         <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-forest-dark">
           {cover ? (
-            <img
+            // Aperçu fixe d'une couverture animée : l'animation reste visible dans l'article.
+            <ContentImage
               src={mediaUrl(cover.file)}
               alt=""
+              animated={cover.animated}
+              paused
               className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain' : 'carte-article-image object-cover'}`}
               loading="lazy"
             />

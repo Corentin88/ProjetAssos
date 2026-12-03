@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { useAffichage } from '../layout/Affichage'
+import { ContentImage } from './ContentImage'
 import './homeBannerPhotos.css'
 
 const fadeDuration = 1200
 
-export function HomeBannerPhotos({ sources, seconds }: { sources: string[]; seconds: number }) {
+/** `animatedSources` : photos animées, affichées fixes dans ce fond décoratif déjà en mouvement. */
+export function HomeBannerPhotos({ sources, seconds, animatedSources }: { sources: string[]; seconds: number; animatedSources?: Set<string> }) {
   const visible = usePageVisible()
   const { reduireAnimations } = useAffichage()
   const [failed, setFailed] = useState<string[]>([])
@@ -48,7 +50,7 @@ export function HomeBannerPhotos({ sources, seconds }: { sources: string[]; seco
         const first = source === active
         const entering = !first && fading
         return (
-          <img key={source} src={source} alt="" draggable={false}
+          <ContentImage key={source} src={source} alt="" draggable={false} animated={animatedSources?.has(source)} paused
             className="home-banner-photo absolute inset-0 h-full w-full object-cover object-center"
             data-active={first && ready.includes(source) || undefined}
             data-zoom={animate && (first || entering) || undefined}
