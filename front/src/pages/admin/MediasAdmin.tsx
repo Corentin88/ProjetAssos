@@ -9,6 +9,7 @@ import { ImageAlternativeField } from '../../components/admin/ImageAlternativeFi
 import { QuickClassification } from '../../components/admin/QuickClassification'
 import { ContentImage } from '../../components/content/ContentImage'
 import { PdfActions } from '../../components/content/PdfActions'
+import { DocumentActions, DocumentIcon } from '../../components/content/DocumentActions'
 import { Alert } from '../../components/ui/feedback'
 import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Modal } from '../../components/ui/overlay'
@@ -96,7 +97,7 @@ export function MediasAdmin() {
     || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length))
 
   return <>
-    <AdminPageHead titre="Médiathèque" description="Images, documents PDF et fichiers GPX réutilisables.">
+    <AdminPageHead titre="Médiathèque" description="Images, PDF, fichiers GPX et documents réutilisables.">
       <Button onClick={() => setOperation({ action: 'import' })}><Import aria-hidden="true" className="h-5 w-5" /> Importer</Button>
     </AdminPageHead>
     <div className="mx-auto grid max-w-6xl gap-5 px-4 pb-8 md:px-8">
@@ -126,13 +127,16 @@ export function MediasAdmin() {
           {item.type === 'IMAGE'
             ? <ContentImage src={item.file} alt={item.alt} className="max-h-64 w-full rounded-xl bg-sand object-contain" />
             : <div className="grid min-h-24 place-items-center rounded-xl bg-sand">
-                {item.type === 'PDF' ? <FileText aria-hidden="true" className="h-12 w-12 text-forest" /> : <Route aria-hidden="true" className="h-12 w-12 text-forest" />}
+                {item.type === 'DOCUMENT' ? <DocumentIcon extension={item.extension} className="size-12 text-forest" />
+                  : item.type === 'PDF' ? <FileText aria-hidden="true" className="h-12 w-12 text-forest" /> : <Route aria-hidden="true" className="h-12 w-12 text-forest" />}
               </div>}
           <div className="min-w-0">
             <h3 className="break-all font-bold">{item.nom}</h3>
             <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-              <dt>Type</dt><dd>{item.type === 'IMAGE' ? `Image · ${item.format}` : item.type === 'PDF' ? 'Document PDF' : 'Parcours GPX'}</dd>
-              {item.type === 'PDF' && item.originalName !== item.nom && <><dt>Nom original</dt><dd className="break-words">{item.originalName}</dd></>}
+              <dt>Type</dt><dd>{item.type === 'IMAGE' ? `Image · ${item.format}` : item.type === 'DOCUMENT' ? item.extension.toUpperCase()
+                : item.type === 'PDF' ? 'Document PDF' : 'Parcours GPX'}</dd>
+              {(item.type === 'PDF' || item.type === 'DOCUMENT') && item.originalName !== item.nom &&
+                <><dt>Nom original</dt><dd className="break-words">{item.originalName}</dd></>}
               <dt>Taille</dt><dd>{formatTaille(item.tailleKo)}</dd>
               <dt>Ajout</dt><dd>{formatDate(item.createdAt)}</dd>
               <dt>Dossier</dt><dd className="break-all">{item.folderId ? folderPath(library.byId, item.folderId).map(folder => folder.name).join(' / ') || 'Dossier indisponible' : folderName}</dd>
@@ -153,6 +157,13 @@ export function MediasAdmin() {
               ].filter(Boolean).join(' · ')}</dd>
             </dl>
             {item.type === 'PDF' && <div className="mt-4"><PdfActions title={item.nom} viewPath={`${libraryUrl}/media/${item.id}/pdf`} secure /></div>}
+            {item.type === 'DOCUMENT' && <div className="mt-4">
+              <DocumentActions key={item.id} path={`${libraryUrl}/documents/${item.id}`} title={item.nom}
+                extension={item.extension} blocked={item.blocked} onRetry={async () => {
+                  await protectedRequest(`${libraryUrl}/documents/${item.id}/retry`, 'POST')
+                  await results.refresh()
+                }} />
+            </div>}
             <div className="mt-4 flex flex-wrap gap-2">
               <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'edit' })}>Modifier</Button>
               <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'classify' })}>Catégories et tags</Button>

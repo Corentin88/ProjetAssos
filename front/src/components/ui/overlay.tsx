@@ -13,7 +13,8 @@ interface ModalProps {
   title: string
   children: ReactNode
   footer?: ReactNode
-  size?: 'normal' | 'large' | 'fullscreen'
+  /** wide : grande fenêtre de hauteur fixe dont seul le contenu défile, le pied restant visible. */
+  size?: 'normal' | 'large' | 'wide' | 'fullscreen'
   preventClose?: boolean
 }
 
@@ -21,6 +22,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const fullscreen = size === 'fullscreen'
+  const panel = fullscreen || size === 'wide'
 
   useEffect(() => {
     const d = ref.current
@@ -34,7 +36,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
   }, [open])
 
   useEffect(() => {
-    if (!open || !fullscreen) return
+    if (!open || !panel) return
     const root = document.documentElement
     const body = document.body
     const rootOverflow = root.style.overflow
@@ -45,7 +47,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
       root.style.overflow = rootOverflow
       body.style.overflow = bodyOverflow
     }
-  }, [open, fullscreen])
+  }, [open, panel])
 
   return (
     <dialog
@@ -56,6 +58,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
       tabIndex={-1}
       className={fullscreen
         ? 'fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none flex-col overflow-hidden bg-white p-3 backdrop:bg-bark/90 open:flex sm:p-5'
+        : size === 'wide'
+          ? 'fixed inset-0 m-auto h-[calc(100dvh-1rem)] max-h-none w-[calc(100vw-1rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-line bg-white p-3 shadow-2xl backdrop:bg-bark/60 open:flex sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:p-5'
           : `fixed inset-0 m-auto w-[calc(100vw-2rem)] rounded-2xl border border-line bg-white p-4 shadow-2xl backdrop:bg-bark/60 sm:p-6 ${
           size === 'large' ? 'max-w-3xl' : 'max-w-xl'
         } max-h-[calc(100vh-2rem)] overflow-y-auto scrollzone`}
@@ -74,8 +78,9 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
           <span className="sr-only">Fermer la fenêtre</span>
         </button>
       </div>
-      <div className={fullscreen ? 'mt-2 flex min-h-0 flex-1 flex-col' : 'mt-4'}>{children}</div>
-      {footer ? <div className="mt-6 flex flex-wrap justify-end gap-3">{footer}</div> : null}
+      <div className={panel ? 'mt-2 flex min-h-0 flex-1 flex-col' : 'mt-4'}>{children}</div>
+      {footer ? <div className={panel ? 'mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3'
+        : 'mt-6 flex flex-wrap justify-end gap-3'}>{footer}</div> : null}
     </dialog>
   )
 }

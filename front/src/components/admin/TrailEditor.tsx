@@ -99,15 +99,12 @@ export function TrailEditor({ block, onChange, onBusy, onDurationError, errors }
   const visibility = block.visibility ?? defaultTrailVisibility
   const settings = block.mapSettings ?? defaultTrailMapSettings
   const fieldId = (field: string) => `blk-${block.id}-${field}`
-  const [failedFile, setFailedFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [imported, setImported] = useState<{ id: string; name: string }>()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [analysis, setAnalysis] = useState<{ id: string; preview: GpxPreview }>()
   const [durationInput, setDurationInput] = useState<TrailDurationInput>()
-  const fileInput = useRef<HTMLInputElement>(null)
-  const pendingUpload = useRef<{ file: File; id: string }>()
   const lastExtraction = useRef<{ id: string; details: TrailMeasurements }>()
 
   const durationValues = durationInput ?? splitTrailDuration(trail.durationSeconds)
@@ -124,9 +121,8 @@ export function TrailEditor({ block, onChange, onBusy, onDurationError, errors }
   }
 
   async function chooseGpx(load: () => Promise<{ id: string; preview: GpxPreview }>,
-    { localFile, selectedName, enrichAltitude = false }: { localFile?: File; selectedName?: string; enrichAltitude?: boolean } = {}) {
+    { selectedName, enrichAltitude = false }: { selectedName?: string; enrichAltitude?: boolean } = {}) {
     setError('')
-    setFailedFile(null)
     setBusy(true)
     onBusy?.(block.id, true)
     try {
@@ -150,36 +146,13 @@ export function TrailEditor({ block, onChange, onBusy, onDurationError, errors }
       })
       lastExtraction.current = { id, details: preview.details }
       setAnalysis({ id, preview })
-      const name = localFile?.name ?? selectedName
-      if (name) setImported({ id, name })
-      if (localFile) pendingUpload.current = undefined
-      else if (fileInput.current) fileInput.current.value = ''
+      if (selectedName) setImported({ id, name: selectedName })
     } catch (error) {
-      setFailedFile(localFile ?? null)
-      setError(`${localFile ? 'Import GPX impossible.' : 'Association du GPX impossible.'} ${authErrorMessage(error)}`)
+      setError(`${enrichAltitude ? 'Enrichissement IGN impossible.' : 'Association du GPX impossible.'} ${authErrorMessage(error)}`)
     } finally {
       setBusy(false)
       onBusy?.(block.id, false)
     }
-  }
-
-  function upload(file: File) {
-    if (!file.size || file.size > 5 * 1024 * 1024) {
-      setFailedFile(null)
-      setError('Sélectionnez un fichier GPX non vide de 5 Mio maximum.')
-      return
-    }
-    void chooseGpx(async () => {
-      if (pendingUpload.current?.file === file) {
-        const { id } = pendingUpload.current
-        return { id, preview: await getGpxPreview(id) }
-      }
-      const body = new FormData()
-      body.set('file', file)
-      const { id, preview } = await protectedRequest<{ id: string; preview?: GpxPreview }>('/admin/content/gpx', 'POST', body)
-      pendingUpload.current = { file, id }
-      return { id, preview: preview?.details ? preview : await getGpxPreview(id) }
-    }, { localFile: file })
   }
 
   const gpxError = error || errors?.[fieldId('file')]
@@ -223,32 +196,22 @@ export function TrailEditor({ block, onChange, onBusy, onDurationError, errors }
     <div className="@container/trail min-w-0">
       <fieldset className="grid min-w-0 gap-4 @lg/trail:grid-cols-2" disabled={busy} aria-busy={busy}>
         <legend className="sr-only">Données du parcours</legend>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondaire" onClick={() => setPickerOpen(true)}>Choisir un GPX</Button>
+        <div className="col-span-full flex flex-wrap items-center gap-2">
+          <Button id={fieldId('file')} variant="secondaire" aria-describedby={gpxError ? fieldId('file-err') : undefined}
+            onClick={() => setPickerOpen(true)}>Choisir un GPX</Button>
           {block.mediaId && <Button variant="blanc" onClick={() => {
               setError('')
-              setFailedFile(null)
               lastExtraction.current = undefined
-              if (fileInput.current) fileInput.current.value = ''
               onChange({ mediaId: undefined, mapPreview: null })
           }}>Retirer le GPX</Button>}
         </div>
-        <MediaPicker open={pickerOpen} onClose={() => setPickerOpen(false)} titre="Choisir un parcours GPX"
+        <MediaPicker open={pickerOpen} onClose={() => setPickerOpen(false)} titre="Choisir un GPX"
           type="GPX" selectionActive={block.mediaId} onChoose={item => {
-            void chooseGpx(async () => ({ id: item.id, preview: await getGpxPreview(item.id) }), { selectedName: item.nom })
+            if (item.type === 'GPX')
+              void chooseGpx(async () => ({ id: item.id, preview: item.preview ?? await getGpxPreview(item.id) }), { selectedName: item.nom })
           }} />
-        <Field label="Fichier GPX à importer" htmlFor={fieldId('file')} error={gpxError} className="min-w-0"
-          hint="La sélection lance l’import et préremplit les mesures disponibles. 5 Mio maximum."
-        >
-          <Input ref={fileInput} id={fieldId('file')} type="file" accept=".gpx,application/gpx+xml"
-            invalid={Boolean(gpxError)} describedBy={`${fieldId('file')}-hint${gpxError ? ` ${fieldId('file')}-err` : ''}`}
-            onChange={event => {
-              const file = event.target.files?.[0]
-              if (file) upload(file)
-            }} />
-          {failedFile && <Button variant="secondaire" size="petit" onClick={() => upload(failedFile)}>Réessayer l’import GPX</Button>}
-          {block.mediaId && <p role="status">{associatedName ? `Fichier associé : ${associatedName}` : 'Fichier GPX associé.'}</p>}
-        </Field>
+        {gpxError && <p id={fieldId('file-err')} role="alert" className="col-span-full font-bold text-brique">{gpxError}</p>}
+        {block.mediaId && <p role="status" className="col-span-full break-all">{associatedName ? `Fichier associé : ${associatedName}` : 'Fichier GPX associé.'}</p>}
         {busy && <p className="col-span-full" role="status">Analyse du GPX et vérification des altitudes IGN…</p>}
         {block.mediaId && !busy && <div className="col-span-full space-y-2">
           <p role="status">

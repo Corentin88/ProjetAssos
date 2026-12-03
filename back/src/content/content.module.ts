@@ -5,7 +5,9 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
+  Injectable,
   Module,
   NotFoundException,
   Param,
@@ -17,11 +19,14 @@ import {
   Req,
   Res,
   StreamableFile,
+  ServiceUnavailableException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import type { CallHandler, ExecutionContext, NestInterceptor } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { defer, finalize } from 'rxjs';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -57,6 +62,9 @@ import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
 import { InvalidatePublicContent, PublicContentCache } from './public-content-cache.js';
 import { categoryVisual, classification, ClassificationService } from './classification.service.js';
+import { DocumentsService } from './documents.service.js';
+import { presentationMaxBytes } from './document-input.js';
+import type { DocumentUpload } from './document-input.js';
 
 function snapshot(
   prisma: PrismaService,
@@ -150,9 +158,9 @@ function pdfResponse(file: Awaited<ReturnType<MediaService['articlePdf']>>) {
 }
 
 async function articlePdfResponse(media: MediaService, id: string, blockId: string, mode: string, admin: boolean, slide?: number, page?: number) {
-  if (mode === 'info' || mode === 'page') {
-    if (mode === 'page' && page === undefined) throw new BadRequestException();
-    const result = await media.articlePdfRaster(id, blockId, admin, mode === 'page' ? page : undefined, slide);
+  if (mode === 'info' || mode === 'page' || mode === 'hd') {
+    if (mode !== 'info' && page === undefined) throw new BadRequestException();
+    const result = await media.articlePdfRaster(id, blockId, admin, mode === 'info' ? undefined : page, slide, mode === 'hd');
     return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'image/png' }) : result;
   }
   return pdfResponse(await media.articlePdf(id, blockId, pdfDownload(mode), admin, slide));
@@ -166,6 +174,7 @@ class PublicContentController {
     private readonly media: MediaService,
     private readonly trails: TrailsService,
     private readonly cache: PublicContentCache,
+    private readonly documents: DocumentsService,
   ) {}
 
   @Get('content')
@@ -188,6 +197,17 @@ class PublicContentController {
   @UseGuards(AccessGuard)
   gpx(@Param('id', ParseUUIDPipe) id: string) {
     return this.gpxFile(id);
+  }
+
+  @Get('articles/:articleId/blocks/:blockId/documents/:mediaId/:mode')
+  @UseGuards(AccessGuard)
+  @Header('Cache-Control', 'private, no-store')
+  document(
+    @Param('articleId', ParseUUIDPipe) articleId: string, @Param('blockId', ParseUUIDPipe) blockId: string,
+    @Param('mediaId', ParseUUIDPipe) mediaId: string, @Param('mode') mode: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+  ) {
+    return this.documents.access(mediaId, mode, page, { articleId, blockId });
   }
 
   @Get('articles/:id/gpx/map')
@@ -229,6 +249,19 @@ const gpxUploadOptions = {
   limits: { fileSize: gpxSizeLimit, files: 1, fields: 0, parts: 2 },
 };
 
+@Injectable()
+class DocumentUploadLimit implements NestInterceptor {
+  private active = 0;
+
+  intercept(_context: ExecutionContext, next: CallHandler) {
+    return defer(() => {
+      if (this.active >= 2) throw new ServiceUnavailableException('Deux imports documentaires sont déjà en cours.');
+      this.active++;
+      return defer(() => next.handle()).pipe(finalize(() => { this.active--; }));
+    });
+  }
+}
+
 @Controller('admin/content')
 @UseGuards(AccessGuard, BrowserOriginGuard, RoleGuard)
 @UseInterceptors(InvalidatePublicContent)
@@ -240,6 +273,7 @@ class AdminContentController {
     private readonly media: MediaService,
     private readonly trails: TrailsService,
     private readonly classifications: ClassificationService,
+    private readonly documents: DocumentsService,
   ) {}
 
   @Get()
@@ -386,6 +420,29 @@ class AdminContentController {
     return this.media.uploadPdf(actor, file, dto, folderId);
   }
 
+  @Post('media/document')
+  @UseInterceptors(DocumentUploadLimit, FileInterceptor('file', {
+    // Plafond commun aux formats (50 Mio, présentations) ; la limite propre à chaque extension est vérifiée ensuite.
+    limits: { fileSize: presentationMaxBytes + 1, files: 1, fields: 1, fieldSize: 4096, parts: 3 },
+  }))
+  uploadDocument(@CurrentUser() actor: Principal, @UploadedFile() file: DocumentUpload | undefined, @Body() dto: NamedDto,
+    @Query('folderId', new ParseUUIDPipe({ optional: true })) folderId?: string) {
+    return this.documents.upload(actor, file, dto.nom, folderId);
+  }
+
+  @Get('documents/:mediaId/:mode')
+  @Header('Cache-Control', 'private, no-store')
+  document(@Param('mediaId', ParseUUIDPipe) mediaId: string, @Param('mode') mode: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number) {
+    return this.documents.access(mediaId, mode, page);
+  }
+
+  @Post('documents/:mediaId/retry')
+  @HttpCode(204)
+  retryDocument(@CurrentUser() actor: Principal, @Param('mediaId', ParseUUIDPipe) mediaId: string) {
+    return this.documents.retry(actor, mediaId);
+  }
+
   @Post('media')
   @UseInterceptors(FileInterceptor('image', uploadOptions))
   upload(
@@ -474,6 +531,6 @@ class AdminContentController {
 @Module({
   imports: [AuthModule],
   controllers: [PublicContentController, AdminContentController],
-  providers: [ArticlesService, MediaService, TrailsService, ClassificationService],
+  providers: [ArticlesService, MediaService, TrailsService, ClassificationService, DocumentsService, DocumentUploadLimit],
 })
 export class ContentModule {}

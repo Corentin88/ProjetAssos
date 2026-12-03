@@ -41,6 +41,7 @@ export const blockTypes = {
   image: 'IMAGE',
   carrousel: 'CAROUSEL',
   pdf: 'PDF',
+  document: 'DOCUMENT',
   video: 'YOUTUBE',
   liste: 'LIST',
   lien: 'LINK',
@@ -94,6 +95,33 @@ export class BlockImageDto extends VisualPdfOptionsDto {
   caption?: string;
 }
 
+class DocumentLinkDto {
+  @IsUUID()
+  mediaId: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString() @MaxLength(255)
+  title?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString() @MaxLength(1000)
+  description?: string;
+}
+
+class DocumentBlockDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString() @MaxLength(255)
+  title?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString() @MaxLength(4000)
+  description?: string;
+
+  @IsArray() @ArrayMaxSize(10) @ArrayUnique((item: DocumentLinkDto) => item?.mediaId)
+  @IsObject({ each: true }) @ValidateNested({ each: true }) @Type(() => DocumentLinkDto)
+  items: DocumentLinkDto[];
+}
+
 export class BlockDto extends VisualPdfOptionsDto {
   @IsIn([...Object.keys(blockTypes), 'randonnee', 'localisation'])
   type: keyof typeof blockTypes | 'randonnee' | 'localisation';
@@ -104,6 +132,9 @@ export class BlockDto extends VisualPdfOptionsDto {
   @Type(() => PdfBlockDto)
   pdf?: PdfBlockDto;
 
+  @ValidateIf((block, value) => block.type === 'document' || value !== undefined)
+  @IsObject() @ValidateNested() @Type(() => DocumentBlockDto)
+  document?: DocumentBlockDto;
   @ValidateIf((block, value) => block.type === 'carrousel' || value !== undefined)
   @IsArray()
   @ArrayMaxSize(24)
@@ -289,8 +320,8 @@ export class MediaLibraryQuery {
   q?: string;
 
   @ValidateIf((_dto, value) => value !== undefined)
-  @IsIn(['IMAGE', 'GPX', 'PDF', 'VISUAL'])
-  type?: 'IMAGE' | 'GPX' | 'PDF' | 'VISUAL';
+  @IsIn(['IMAGE', 'GPX', 'PDF', 'DOCUMENT', 'VISUAL'])
+  type?: 'IMAGE' | 'GPX' | 'PDF' | 'DOCUMENT' | 'VISUAL';
 
   @ValidateIf((_dto, value) => value !== undefined && value !== 'unfiled')
   @IsUUID()

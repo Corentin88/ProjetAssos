@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useToast } from '../hooks/useToast'
-import type { Article, Block, Category, CategoryVisual, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
+import type { Article, Block, Category, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
 import { db, setContent, setContentError, useDbVersion } from './contentStore'
 import { clearProtectedImages } from './protectedImages'
@@ -97,9 +97,11 @@ function articlePayload(input: ArticleInput) {
     ...input,
     // Le parcours historique est inclus dans les blocs transmis par l’éditeur.
     trail: null,
-    blocks: input.blocks.map(({ type, text, url, mediaId, alt, decorative, items, slides, pdf, trail, visibility, mapSettings, location, viewPdf, downloadPdf }: Block) => ({
+    blocks: input.blocks.map(({ type, text, url, mediaId, alt, decorative, items, slides, pdf, document, trail, visibility, mapSettings, location, viewPdf, downloadPdf }: Block) => ({
       type, text, url, mediaId, alt: decorative ? '' : alt, decorative, items: items?.filter(item => item.trim() !== ''),
       slides: slides?.map(slide => slide.decorative ? { ...slide, alt: '' } : slide), pdf, trail, visibility, mapSettings, location, viewPdf, downloadPdf,
+      document: document && { title: document.title, description: document.description,
+        items: document.items.map(({ mediaId, title, description }) => ({ mediaId, title, description })) },
     })),
   }
 }
@@ -157,6 +159,13 @@ export function uploadPdf(file: File, nom: string, folderId?: string) {
   form.set('file', typedFile, file.name)
   form.set('nom', nom)
   return protectedRequest<LibraryPdf>(`/admin/content/media/pdf${folderId ? `?folderId=${folderId}` : ''}`, 'POST', form, false, pdfTransferTimeoutMs)
+}
+
+export function uploadDocument(file: File, nom: string, folderId?: string) {
+  const form = new FormData()
+  form.set('file', file)
+  form.set('nom', nom)
+  return protectedRequest<LibraryDocument>(`/admin/content/media/document${folderId ? `?folderId=${folderId}` : ''}`, 'POST', form, false, 60_000)
 }
 
 export function replaceMedia(id: string, image: File) {

@@ -34,6 +34,7 @@ import { LocationEditor } from './LocationEditor'
 import { BlockCarouselEditor } from './BlockCarouselEditor'
 import { ImageAlternativeField } from './ImageAlternativeField'
 import { PdfBlockEditor } from './PdfBlockEditor'
+import { DocumentBlockEditor } from './DocumentBlockEditor'
 import { VisualPdfFields } from './VisualPdfFields'
 import { imageAlternative } from '../../lib/imageAlternative'
 
@@ -44,6 +45,7 @@ const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: strin
   image: { nom: 'Image', icone: ImageIcon, hint: 'Image de la médiathèque avec texte alternatif' },
   carrousel: { nom: 'Carrousel', icone: Images, hint: 'Plusieurs images dans l’ordre de votre choix' },
   pdf: { nom: 'Document PDF', icone: FileText, hint: 'Consultation et téléchargement selon vos réglages' },
+  document: { nom: 'Document / Fichier', icone: Paperclip, hint: 'Documents de la médiathèque réservés aux membres' },
   video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube (§19)' },
   liste: { nom: 'Liste', icone: ListOrdered, hint: 'Liste à puces, un élément par ligne' },
   lien: { nom: 'Lien', icone: LinkIcon, hint: 'Lien interne (commence par /) ou externe' },
@@ -79,6 +81,7 @@ export function BlockEditor({
     if (type === 'paragraphe' || type === 'image') base.text = ''
     if (type === 'carrousel') base.slides = []
     if (type === 'pdf') base.pdf = { display: true, download: true, presentation: 'integrated' }
+    if (type === 'document') base.document = { items: [] }
     if (type === 'randonnee') { base.trail = emptyTrail; base.visibility = defaultTrailVisibility }
     if (type === 'localisation') base.location = emptyLocation
     onChange([...blocks, base])
@@ -178,7 +181,7 @@ export function BlockEditor({
         {menuOuvert ? (
           <div className="mt-2 grid w-full max-w-2xl grid-cols-1 gap-2 rounded-2xl border border-line bg-white p-3 @md:grid-cols-2 @2xl:grid-cols-3">
             {(Object.keys(LIBELLES) as BlockType[]).filter(type =>
-              article || !['randonnee', 'localisation', 'carrousel', 'pdf'].includes(type)
+              article || !['randonnee', 'localisation', 'carrousel', 'pdf', 'document'].includes(type)
             ).map((type) => {
               const { nom, icone: Icone } = LIBELLES[type]
               return (
@@ -240,6 +243,10 @@ export function BlockEditor({
         return <BlockCarouselEditor block={b} onChange={slides => majBloc(index, { slides })} errors={errors} />
       case 'pdf':
         return <PdfBlockEditor block={b} onChange={patch => majBloc(index, patch)} errors={errors} />
+      case 'document':
+        return <DocumentBlockEditor block={b}
+          onChange={document => onChange(current => current.map(block => block.id === b.id ? { ...block, document } : block))}
+          error={errors?.[`blk-${b.id}-documents`]} />
       case 'randonnee':
         return <TrailEditor block={b}
           onChange={patch => onChange(current => current.map(block => block.id === b.id ? { ...block, ...patch } : block))}

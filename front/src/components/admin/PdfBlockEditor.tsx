@@ -47,7 +47,7 @@ export function PdfBlockEditor({ block, onChange, errors }: {
     <Checkbox id={`${id}-download`} label="Autoriser le téléchargement" checked={pdf.download}
       aria-describedby={accessError ? `${id}-err` : undefined} onChange={event => update({ download: event.target.checked })} />
     {(!pdf.display && !pdf.download) && <p id={`${id}-err`} role="alert" className="text-brique">Activez au moins un accès au document.</p>}
-    <MediaPicker open={open} type="PDF" titre="Choisir un document PDF" selectionActive={block.mediaId} onClose={() => setOpen(false)}
+    <MediaPicker open={open} type="PDF" titre="Choisir un PDF" selectionActive={block.mediaId} onClose={() => setOpen(false)}
       onChoose={media => {
         if (media.type === 'PDF') onChange({ mediaId: media.id, text: block.text?.trim() ? block.text : documentTitle(media.nom) })
       }} />

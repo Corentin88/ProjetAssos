@@ -1,5 +1,8 @@
 name: projetassos
 
+include:
+  - compose.documents.yaml
+
 services:
   db:
     image: postgres:18
@@ -81,6 +84,7 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
       API_ORIGIN: ${API_ORIGIN:-http://localhost:3000}
       PDF_MAX_MIB: ${PDF_MAX_MIB:-20}
+      DOCUMENT_WORKER_SOCKET: /run/document-worker/convert.sock
       FRONT_ORIGIN: ${FRONT_ORIGIN:-http://localhost:5173}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
@@ -100,6 +104,7 @@ services:
         read_only: true
         volume:
           nocopy: true
+      - document_worker_socket:/run/document-worker:ro
     group_add: ["10001"]
 
 volumes:

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
 import { TrailDetails } from './TrailDetails'
+import { DocumentBlock } from './DocumentBlock'
 import { LocationDetails } from './LocationMap'
 import { BlockCarousel } from './BlockCarousel'
 import { PdfActions } from './PdfActions'
@@ -60,6 +61,8 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
   const SousTitre = sousPage ? 'h3' : 'h4'
   const pdfPath = articleId ? `${adminPreview ? '/admin/content' : ''}/articles/${articleId}/blocks/${block.id}/pdf` : undefined
   switch (block.type) {
+    case 'document':
+      return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} /> : null
     case 'randonnee':
       return block.trail ? <TrailDetails trail={block.trail} mapPreview={block.mapPreview} visibility={block.visibility}
         mapSettings={block.mapSettings} mediaId={block.mediaId} gpxAvailable={block.gpxAvailable}

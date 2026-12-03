@@ -24,6 +24,8 @@ build/
 coverage/
 .next/
 *.tsbuildinfo
+__pycache__/
+*.pyc
 
 # Logs
 *.log

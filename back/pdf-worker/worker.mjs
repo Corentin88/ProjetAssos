@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import {
   PdfFrameReader, frame, frameSize, maxPage, maxPdfBytes, maxPngBytes,
-  operation, parseFrame, requestTimeoutMs, socketPath, status,
+  operation, parseFrame, renderDimension, requestTimeoutMs, socketPath, status,
 } from './pdf-wire.ts';
 
 const exec = promisify(execFile);
@@ -41,7 +41,7 @@ async function convert(code, page, path, directory, signal) {
   }
   if (page > count) return [status.missingPage];
   const number = String(page);
-  const dimension = code === operation.preview ? '1440' : '1800';
+  const dimension = String(renderDimension[code]);
   const png = await poppler('/usr/bin/pdftocairo',
     ['-png', '-singlefile', '-f', number, '-l', number, '-scale-to', dimension, path, '-'],
     maxPngBytes, directory, signal);
@@ -68,7 +68,7 @@ async function handle(socket, controller) {
     const reader = new PdfFrameReader(socket);
     const { code, page, length } = parseFrame(await reader.bytes(frameSize));
     const validPage = (code === operation.info && page === 0) ||
-      (code === operation.page && page >= 1 && page <= maxPage) ||
+      ((code === operation.page || code === operation.hd) && page >= 1 && page <= maxPage) ||
       (code === operation.preview && page === 1);
     if (!validPage || length < 1 || length > maxPdfBytes) return await respond(socket, status.invalid);
 

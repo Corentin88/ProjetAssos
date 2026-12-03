@@ -16,6 +16,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from './config/runtime.module.js';
 import { ContentInputError } from './content/content-input.error.js';
 import { ImageRejectedError } from './image-input.js';
+import { DocumentRejectedError } from './content/document-input.js';
 import { RetryLaterError } from './retry-later.error.js';
 import { GoogleAccountAlreadyLinkedError } from './auth/google-account-already-linked.error.js';
 import {
@@ -118,6 +119,7 @@ class ApiErrors implements ExceptionFilter {
         error instanceof ContentInputError ||
         error instanceof PasswordValidationError ||
         error instanceof ImageRejectedError ||
+        error instanceof DocumentRejectedError ||
         error instanceof RetryLaterError
           ? error.message
           : (labels[status] ?? 'Erreur interne.'),

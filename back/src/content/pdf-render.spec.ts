@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
-import { frame, frameSize, maxPngBytes, parseFrame, PdfFrameReader, status } from './pdf-wire.js';
+import { frame, frameSize, maxPngBytes, operation, parseFrame, PdfFrameReader, status } from './pdf-wire.js';
 
 describe('Client du convertisseur PDF', () => {
   let directory: string;
@@ -56,16 +56,38 @@ describe('Client du convertisseur PDF', () => {
     const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'white' } }).png().toBuffer();
     const truncated = png.subarray(0, 33);
     await reply(Buffer.concat([frame(status.ok, 0, truncated.length), truncated]));
-    await expect(renderPdfPage(input, 1, true)).rejects.toMatchObject({ status: 503 });
+    await expect(renderPdfPage(input, 1, 'preview')).rejects.toMatchObject({ status: 503 });
   });
 
   it('décodage et réencodage du PNG sans octets annexes', async () => {
     const png = await sharp({ create: { width: 2, height: 3, channels: 3, background: 'white' } }).png().toBuffer();
     const data = Buffer.concat([png, Buffer.from('Annexe de recette')]);
     await reply(Buffer.concat([frame(status.ok, 0, data.length), data]));
-    const result = await renderPdfPage(input, 1, true);
+    const result = await renderPdfPage(input, 1, 'preview');
     expect(result.includes(Buffer.from('Annexe de recette'))).toBe(false);
     expect(await sharp(result).metadata()).toMatchObject({ width: 2, height: 3, format: 'png' });
+  });
+
+  it('demande la haute définition du zoom et borne sa dimension à 3000 pixels (arrondi compris)', async () => {
+    const codes: number[] = [];
+    const respond = (width: number) => async () => {
+      const png = await sharp({ create: { width, height: 2, channels: 3, background: 'white' } }).png().toBuffer();
+      if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+      server = createServer(async socket => {
+        const reader = new PdfFrameReader(socket);
+        const { code, length } = parseFrame(await reader.bytes(frameSize));
+        codes.push(code);
+        await reader.bytes(length);
+        socket.end(Buffer.concat([frame(status.ok, 0, png.length), png]));
+      });
+      await new Promise<void>(resolve => server!.listen(process.env.PDF_WORKER_SOCKET!, resolve));
+    };
+    await respond(3001)();
+    expect(await sharp(await renderPdfPage(input, 3, 'hd')).metadata()).toMatchObject({ width: 3001 });
+    await expect(renderPdfPage(input, 3, 'page')).rejects.toMatchObject({ status: 503 });
+    await respond(3002)();
+    await expect(renderPdfPage(input, 3, 'hd')).rejects.toMatchObject({ status: 503 });
+    expect(codes).toEqual([operation.hd, operation.page, operation.hd]);
   });
 
   it('valide les paramètres avant ouverture et distingue une page absente', async () => {

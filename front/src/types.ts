@@ -72,6 +72,7 @@ export type BlockType =
   | 'image'
   | 'carrousel'
   | 'pdf'
+  | 'document'
   | 'video'
   | 'liste'
   | 'lien'
@@ -81,6 +82,16 @@ export type BlockType =
 
 export type VisualPdfOptions = { viewPdf?: boolean; downloadPdf?: boolean }
 export type BlockImage = VisualPdfOptions & { mediaId: string; alt: string; caption?: string; decorative?: boolean }
+export type ArticleDocument = {
+  mediaId: string
+  title?: string
+  description?: string
+  name: string
+  extension: string
+  sizeBytes: number
+  blocked?: boolean
+}
+export type DocumentBlockConfig = { title?: string; description?: string; items: ArticleDocument[] }
 
 export interface Block extends VisualPdfOptions {
   id: string
@@ -95,6 +106,7 @@ export interface Block extends VisualPdfOptions {
   decorative?: boolean
   slides?: BlockImage[]
   pdf?: { display: boolean; download: boolean; description?: string; presentation?: 'integrated' | 'link' }
+  document?: DocumentBlockConfig
   items?: string[]
   trail?: TrailBlockFields
   visibility?: TrailVisibility
@@ -290,7 +302,12 @@ interface LibraryItemFields {
 
 export type LibraryImage = Media & LibraryItemFields & { type: 'IMAGE'; thumbnail: string }
 export type LibraryPdf = LibraryItemFields & { type: 'PDF'; originalName: string }
-export type LibraryItem = LibraryImage | LibraryPdf | (LibraryItemFields & { type: 'GPX' })
+export type LibraryGpx = LibraryItemFields & { type: 'GPX'; preview?: GpxPreview }
+export type DocumentPreviewStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED'
+export type LibraryDocument = LibraryItemFields & {
+  type: 'DOCUMENT'; originalName: string; extension: string; sizeBytes: number; previewStatus: DocumentPreviewStatus; blocked: boolean
+}
+export type LibraryItem = LibraryImage | LibraryPdf | LibraryGpx | LibraryDocument
 export type LibraryDetails = LibraryItem & {
   categorieIds: string[]
   tagIds: string[]
