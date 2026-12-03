@@ -35,6 +35,7 @@ import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
+import { animatedImagePaths } from '../content/animated-image.js';
 
 class HomeBannerDto {
   @IsString() @MaxLength(120) title: string;
@@ -81,7 +82,7 @@ export function homeBannerHref(value: string) {
   return href;
 }
 
-const mediaSelect = { id: true, name: true, updatedAt: true };
+const mediaSelect = { id: true, name: true, updatedAt: true, type: true, format: true, path: true };
 const include = {
   buttonArticle: { select: { slug: true, status: true } },
   defaultArticleCover: { select: mediaSelect },
@@ -91,19 +92,25 @@ const include = {
   },
 } satisfies Prisma.HomeBannerInclude;
 
-function presentImage(media: { id: string; name: string; updatedAt: Date }) {
+function presentImage(media: { id: string; name: string; updatedAt: Date; path: string }, animated: Set<string>) {
   return {
     id: media.id,
     nom: media.name,
+    ...(animated.has(media.path) ? { animated: true } : {}),
     file: `/media/${media.id}?v=${media.updatedAt.getTime()}`,
   };
 }
 
-function present(
+async function present(
   banner: Prisma.HomeBannerGetPayload<{ include: typeof include }> | null,
   admin: boolean,
 ) {
   if (!banner) return null;
+  // Lecture des en-têtes de fichiers : les WebP animés sont signalés pour être figés si besoin.
+  const animated = await animatedImagePaths([
+    ...banner.images.map(({ media }) => media),
+    ...(banner.defaultArticleCover ? [banner.defaultArticleCover] : []),
+  ]);
   const {
     title,
     description,
@@ -124,13 +131,13 @@ function present(
           ? `/actualites/${buttonArticle.slug}`
           : ''
         : buttonHref,
-    images: banner.images.map(({ media }) => presentImage(media)),
+    images: banner.images.map(({ media }) => presentImage(media, animated)),
     photoSeconds,
     ...(admin
       ? {
           buttonArticleId,
           defaultArticleCover: defaultArticleCover
-            ? presentImage(defaultArticleCover)
+            ? presentImage(defaultArticleCover, animated)
             : null,
         }
       : {}),

@@ -29,6 +29,7 @@ import { CategoryChip, TagChip } from '../../components/ui/misc'
 import { buttonClasses } from '../../components/ui/form'
 import { PageIntrouvable } from './ErrorPages'
 import { usePublicPageView } from '../../lib/traffic'
+import { PausableContentImage } from '../../components/content/ContentImage'
 
 /** Détail d'un article publié (§17) + commentaires (§28) */
 export function ArticleDetail() {
@@ -140,11 +141,14 @@ export function ArticleDetail() {
       </header>
 
       {cover ? (
-        <img
-          src={mediaUrl(cover.file)}
-          alt={cover.alt}
-          className={`mt-5 aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
-        />
+        <div className="mt-5 flex flex-col">
+          <PausableContentImage
+            src={mediaUrl(cover.file)}
+            alt={cover.alt}
+            animated={cover.animated}
+            className={`aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
+          />
+        </div>
       ) : <NeutralArticleVisual className="mt-5 h-24 w-full rounded-2xl border border-line sm:h-32" />}
 
       <div className="mt-5 rounded-2xl border border-line bg-white p-4 sm:p-7 md:p-9">

@@ -284,6 +284,8 @@ export interface Media {
   nom: string
   tailleKo: number
   format: 'JPG' | 'PNG' | 'WebP'
+  /** WebP animé (GIF ou WebP animé importé). */
+  animated?: boolean
   alt: string
   decorative?: boolean
   largeur: number

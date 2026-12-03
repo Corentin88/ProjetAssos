@@ -38,6 +38,7 @@ export function Accueil() {
   const { data } = useResource<HomeBannerResponse>('/home-banner')
   const banner = data?.banner ?? defaultBanner
   const sources = data?.banner?.images.map(image => mediaUrl(image.file)) ?? []
+  const animatedSources = new Set(data?.banner?.images.filter(image => image.animated).map(image => mediaUrl(image.file)))
   const photoSeconds = banner.photoSeconds ?? defaultBanner.photoSeconds
   const internalLink = banner.buttonHref.startsWith('/')
   const buttonContent = <><Newspaper aria-hidden="true" className="h-5 w-5 shrink-0" />{banner.buttonLabel}</>
@@ -81,7 +82,7 @@ export function Accueil() {
             )}
           </div>
           {sources.length > 0 && (
-            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} />
+            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources} />
           )}
         </section>
       </div>

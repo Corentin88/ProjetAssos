@@ -1,4 +1,4 @@
-import { ContentImage } from './ContentImage'
+import { PausableContentImage } from './ContentImage'
 import type { Block } from '../../types'
 import { Link } from 'react-router-dom'
 import { getMedia } from '../../lib/selectors'
@@ -95,8 +95,9 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
       // Les anciens blocs affichaient leur texte alternatif comme légende.
       const alt = block.decorative ? '' : (block.alt || media.alt)
       const caption = block.text ?? alt
-      const image = <ContentImage
+      const image = <PausableContentImage
             src={mediaUrl(media.file)}
+            animated={media.animated}
             alt={alt}
             width={media.largeur || undefined}
             height={media.hauteur || undefined}
@@ -106,7 +107,7 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
       const viewPath = pdfPath && media.fromPdf && block.viewPdf ? `${pdfPath}/view` : undefined
       const downloadPath = pdfPath && media.fromPdf && block.downloadPdf ? `${pdfPath}/download` : undefined
       return (
-        <figure className="overflow-hidden rounded-2xl border border-line">
+        <figure className="flex flex-col overflow-hidden rounded-2xl border border-line">
           {viewPath ? <PdfActions title={media.nom} viewPath={viewPath} downloadPath={downloadPath} secure={adminPreview}
             preview={image} /> : image}
           {!viewPath && downloadPath && <PdfActions title={media.nom} downloadPath={downloadPath} secure={adminPreview} />}

@@ -5,6 +5,7 @@ import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
 import { db, setContent, setContentError, useDbVersion } from './contentStore'
 import { clearProtectedImages } from './protectedImages'
 import type { ContentSnapshot } from './contentStore'
+import { imageTransferTimeoutMs } from './imageFiles'
 
 type Scope = 'public' | 'admin'
 const requests = { public: 0, admin: 0 }
@@ -85,8 +86,8 @@ export function clearAdminContent() {
   setContent('admin')
 }
 
-async function mutate<T>(path: string, method: string, body?: object) {
-  const result = await protectedRequest<T>(`/admin/content${path}`, method, body)
+async function mutate<T>(path: string, method: string, body?: object, timeoutMs?: number) {
+  const result = await protectedRequest<T>(`/admin/content${path}`, method, body, false, timeoutMs)
   await Promise.all([loadContent('public'), loadContent('admin')])
   return result
 }
@@ -148,7 +149,7 @@ export function uploadMedia(image: File, nom: string, alt: string, folderId?: st
   form.set('nom', nom)
   form.set('alt', decorative ? '' : alt)
   if (decorative) form.set('decorative', 'true')
-  return protectedRequest<LibraryImage>(`/admin/content/media${folderId ? `?folderId=${folderId}` : ''}`, 'POST', form)
+  return protectedRequest<LibraryImage>(`/admin/content/media${folderId ? `?folderId=${folderId}` : ''}`, 'POST', form, false, imageTransferTimeoutMs)
 }
 
 export const pdfTransferTimeoutMs = 5 * 60_000
@@ -171,7 +172,7 @@ export function uploadDocument(file: File, nom: string, folderId?: string) {
 export function replaceMedia(id: string, image: File) {
   const form = new FormData()
   form.set('image', image)
-  return mutate(`/media/${id}/replace`, 'POST', form)
+  return mutate(`/media/${id}/replace`, 'POST', form, imageTransferTimeoutMs)
 }
 
 export function saveMediaMetadata(id: string, nom: string, alt: string, decorative?: boolean) {

@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import type { ApiAvatar, Avatar, PublicNameFormat, User } from '../types'
 import { memoriserRetourGoogle } from './auth-return'
+import { imageTransferTimeoutMs } from './imageFiles'
 
 const api = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '')
 const sessionLock = `projetassos-auth:${api}`
@@ -268,11 +269,11 @@ export async function updateAvatar(avatar: Avatar) {
 export function uploadAvatar(file: File) {
   const form = new FormData()
   form.set('image', file)
-  return saveAvatar('POST', form)
+  return saveAvatar('POST', form, imageTransferTimeoutMs)
 }
 
-async function saveAvatar(method: 'PATCH' | 'POST', body: object) {
-  const profile = mapProfile(await protectedRequest<ApiProfile>('/profiles/me/avatar', method, body))
+async function saveAvatar(method: 'PATCH' | 'POST', body: object, timeoutMs?: number) {
+  const profile = mapProfile(await protectedRequest<ApiProfile>('/profiles/me/avatar', method, body, false, timeoutMs))
   if (snapshot.user?.id === profile.id) publish({ status: 'ready', user: profile })
 }
 

@@ -58,6 +58,7 @@ import { pdfMaxBytes } from '../config/runtime.module.js';
 import { pdfMime } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
 import { gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
+import { ImageUploadLimit, imageLimits } from '../image-input.js';
 import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
 import { InvalidatePublicContent, PublicContentCache } from './public-content-cache.js';
@@ -236,9 +237,10 @@ class PublicContentController {
   }
 }
 
+// Limite propre aux images : les autres envois multipart gardent leurs propres limites.
 const uploadOptions = {
   limits: {
-    fileSize: 8 * 1024 * 1024,
+    fileSize: imageLimits.library.uploadBytes,
     files: 1,
     fields: 3,
     fieldSize: 4096,
@@ -444,7 +446,7 @@ class AdminContentController {
   }
 
   @Post('media')
-  @UseInterceptors(FileInterceptor('image', uploadOptions))
+  @UseInterceptors(ImageUploadLimit, FileInterceptor('image', uploadOptions))
   upload(
     @CurrentUser() actor: Principal,
     @UploadedFile() file: { buffer: Buffer },
@@ -506,6 +508,7 @@ class AdminContentController {
   @Post('media/:id/replace')
   @HttpCode(204)
   @UseInterceptors(
+    ImageUploadLimit,
     FileInterceptor('image', {
       limits: { ...uploadOptions.limits, fields: 0, parts: 2 },
     }),

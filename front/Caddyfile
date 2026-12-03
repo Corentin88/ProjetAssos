@@ -15,11 +15,26 @@
 		method POST
 		path /api/v1/admin/content/media/document
 	}
+	# Images : 20 Mio pour la médiathèque (import et remplacement), 10 Mio pour un avatar, plus l'enveloppe multipart.
+	@imageUpload {
+		method POST
+		path /api/v1/admin/content/media /api/v1/admin/content/media/*/replace
+	}
+	@avatarUpload {
+		method POST
+		path /api/v1/profiles/me/avatar
+	}
 	@otherApiRequests not {
 		method POST
-		path /api/v1/admin/content/media/pdf /api/v1/admin/content/media/document
+		path /api/v1/admin/content/media/pdf /api/v1/admin/content/media/document /api/v1/admin/content/media /api/v1/admin/content/media/*/replace /api/v1/profiles/me/avatar
 	}
 	handle @api {
+		request_body @imageUpload {
+			max_size 21MiB
+		}
+		request_body @avatarUpload {
+			max_size 11MiB
+		}
 		request_body @pdfUpload {
 			max_size 51MiB
 		}
