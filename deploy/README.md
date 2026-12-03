@@ -19,10 +19,10 @@ Depuis le répertoire du projet, définir la commande dédiée à la production.
 ```sh
 dc() { docker compose -p projetassos-production --env-file .env.production -f compose.production.yaml "$@"; }
 dc --profile operations config --quiet
-dc --profile operations build back front migrate pdf-worker
+dc --profile operations build back front migrate pdf-worker document-worker
 dc up -d --wait db
 dc run --rm --no-deps migrate
-dc up -d --wait pdf-worker back front
+dc up -d --wait pdf-worker document-worker back front
 ```
 
 Le volume PostgreSQL 18 est monté sur `/var/lib/postgresql`. Son initialisation ([postgres-init.sh](postgres-init.sh)) sépare trois comptes :
@@ -62,6 +62,10 @@ Une installation créée avant la séparation des comptes (ancien `projetassos_a
 
 Vérifier l’état `healthy` du worker avec `dc ps pdf-worker`, puis les paquets avec `dc exec -T pdf-worker dpkg-query -W poppler-utils libpoppler134`. Si le worker est arrêté, les nouvelles conversions répondent 503. Le téléchargement, la consultation native autorisée et les aperçus déjà générés restent disponibles. `dc restart pdf-worker` relance le rendu sans redémarrer l’API. Après une mise à jour du paquet ou du protocole, reconstruire les deux services et vérifier une conversion bénigne avant l’ouverture au public.
 
+Le convertisseur LibreOffice `document-worker`, défini dans [compose.documents.yaml](../compose.documents.yaml), est sans réseau et joignable par le socket Unix privé du volume `document_worker_socket`. Il ne monte ni le volume des médias ni les secrets de l’API et n’accède pas à PostgreSQL. Vérifier `dc ps document-worker` et ses journaux. Le volume du socket n’est pas inclus dans les sauvegardes.
+
+Aucune analyse antivirus n’est effectuée sur les documents. Seuls les administrateurs importent des fichiers, et un document accepté a un format et une structure validés sans être garanti exempt de logiciel malveillant. Une installation qui exécutait les anciens services `document-clamav` et `document-signatures` les retire avec `dc up -d --remove-orphans`. Les volumes `projetassos-production_document_clamav_socket` et `projetassos-production_document_signatures` peuvent ensuite être supprimés par l’exploitant avec `docker volume rm`. Ils ne contiennent aucune donnée métier.
+
 Si aucun administrateur n’existe, utiliser l’invitation existante.
 
 ```sh
@@ -84,11 +88,11 @@ Le script refuse un répertoire relatif, situé dans le dépôt ou qui n’est p
 Pour une mise à jour, exécuter dans cet ordre. Poursuivre seulement après le succès de chaque commande.
 
 ```sh
-dc --profile operations build back front migrate pdf-worker
+dc --profile operations build back front migrate pdf-worker document-worker
 dc stop back
 BACKUP_DIR=/srv/projetassos-backups bash deploy/backup.sh
 dc run --rm --no-deps migrate
-dc up -d --wait pdf-worker back front
+dc up -d --wait pdf-worker document-worker back front
 ```
 
 Si une migration échoue, garder l’API arrêtée le temps du diagnostic. Préparer une restauration sur une destination vide en cas de retour arrière.
@@ -118,7 +122,7 @@ dc run --rm --no-deps -T --entrypoint sh back -ceu \
   'test -z "$(find /app/storage ! -type f ! -type d)"; test -z "$(find /app/storage ! -user node)"'
 dc run --rm --no-deps migrate
 dc exec -T db psql -X -U postgres -d projetassos < deploy/restore-neutralize.sql
-dc up -d --wait pdf-worker back front
+dc up -d --wait pdf-worker document-worker back front
 ```
 
 [restore-neutralize.sql](restore-neutralize.sql) s’exécute en une transaction, avant le démarrage de l’API :
@@ -133,6 +137,8 @@ L’API refuse de démarrer si un répertoire de stockage restauré est un lien 
 Réconciliation des suppressions. Avant de rouvrir le service, recenser les suppressions intervenues depuis la date de la sauvegarde : demandes d’effacement traitées (registre de l’association), entrées « Compte supprimé » et suppressions de contenus du journal d’administration si l’instance d’origine est encore lisible, demandes reçues par courriel. Rejouer chaque suppression depuis l’administration et la noter dans le registre. Sans ces sources, la restauration peut faire réapparaître des données personnelles effacées entre-temps : l’indiquer dans le registre et prévenir le responsable des données.
 
 Contrôler la santé de l’API, un article avec image et un téléchargement GPX réservé à un compte actif avant de basculer le trafic. Si une étape échoue, garder la destination hors service jusqu’à la reprise complète.
+
+L’archive du volume média contient `storage/documents` avec les originaux et aperçus validés. Restaurer l’archive et le dump PostgreSQL correspondants ensemble. Vérifier la concordance des médias et ouvrir un original et un aperçu depuis un article de recette avec un compte actif. Les profils et fichiers de conversion restent dans le `tmpfs` et sont recréés à chaque traitement.
 
 ## Mesure d’audience
 

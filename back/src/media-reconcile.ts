@@ -11,7 +11,13 @@ try {
   prisma = client;
   const report = await reconcileMedia(
     defaultStorageRoots(config.avatarDirectory),
-    () => client.media.findMany({ select: { id: true, path: true } }),
+    async () => {
+      const [originals, documents] = await client.$transaction([
+        client.media.findMany({ select: { id: true, path: true } }),
+        client.documentMedia.findMany({ where: { previewPath: { not: null } }, select: { mediaId: true, previewPath: true } }),
+      ]);
+      return [...originals, ...documents.flatMap(item => item.previewPath ? [{ id: item.mediaId, path: item.previewPath }] : [])];
+    },
   );
   console.log(process.argv.includes('--json') ? JSON.stringify(report, null, 2) : formatReconcileReport(report));
   // 2 : anomalies à examiner. Rien n'est corrigé automatiquement.

@@ -11,12 +11,20 @@
 		method POST
 		path /api/v1/admin/content/media/pdf
 	}
+	@documentUpload {
+		method POST
+		path /api/v1/admin/content/media/document
+	}
 	@otherApiRequests not {
 		method POST
-		path /api/v1/admin/content/media/pdf
+		path /api/v1/admin/content/media/pdf /api/v1/admin/content/media/document
 	}
 	handle @api {
 		request_body @pdfUpload {
+			max_size 51MiB
+		}
+		# 50 Mio pour une présentation, 20 Mio pour les autres documents : le serveur applique la limite par format.
+		request_body @documentUpload {
 			max_size 51MiB
 		}
 		request_body @otherApiRequests {

@@ -74,6 +74,7 @@ jobs:
       - run: npm run build
         env:
           VITE_API_URL: /api/v1
+      - run: npm test
       - name: Audit npm (production et développement)
         run: npm audit --audit-level=high
 
@@ -299,7 +300,7 @@ jobs:
         timeout-minutes: 17
         run: |
           docker compose --env-file /dev/null -f compose.production.yaml --profile operations config --quiet
-          docker compose --env-file /dev/null -f compose.production.yaml --profile operations build front back migrate pdf-worker
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations build front back migrate pdf-worker document-worker
       - name: Démarrer la pile isolée et vérifier les sondes
         timeout-minutes: 5
         run: |
@@ -315,7 +316,8 @@ jobs:
           compose up -d --wait --wait-timeout 90 --no-build db
           compose run --rm --no-deps migrate 2>&1 \
             | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
-          compose up -d --wait --wait-timeout 120 --no-build pdf-worker back front
+          compose up -d --wait --wait-timeout 120 --no-build pdf-worker document-worker back front
+          compose exec -T document-worker python3 - < back/document-worker/smoke.py
           compose ps
       - name: Recueillir le diagnostic Compose
         if: failure() && steps.credentials.outcome == 'success'

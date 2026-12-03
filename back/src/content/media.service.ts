@@ -30,6 +30,8 @@ import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
 import { gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
+import { documentListItem, documentMediaLibrary, resolveDocumentPath } from './documents.service.js';
+import type { DocumentMedia } from '../../generated/prisma/client.js';
 
 const library = {
   type: 'IMAGE',
@@ -63,14 +65,14 @@ const adminUsed = {
   ],
 } satisfies Prisma.MediaWhereInput;
 const pdfLibrary = { type: 'PDF', path: { startsWith: 'content/' } } satisfies Prisma.MediaWhereInput;
-const libraryByType = { IMAGE: { ...library, previewOfId: null }, GPX: gpxLibrary, PDF: pdfLibrary };
+const libraryByType = { IMAGE: { ...library, previewOfId: null }, GPX: gpxLibrary, PDF: pdfLibrary, DOCUMENT: documentMediaLibrary };
 export const libraryTypes = Object.values(libraryByType);
 const articleUsage = {
   articleCovers: { select: { articleId: true, title: true } },
   articleBlocks: { select: { version: { select: { articleId: true, title: true } } } },
   articleBlockImages: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } },
 } satisfies Prisma.MediaInclude;
-type LibraryMedia = Omit<Media, 'gpxElevations'>;
+type LibraryMedia = Omit<Media, 'gpxElevations'> & { document?: Pick<DocumentMedia, 'extension' | 'previewStatus' | 'blockedAt'> | null };
 const pageSize = 24;
 // Limites de sécurité inchangées : 24 millions de pixels décodés, 10 Mio après réencodage.
 const maxLibraryImagePixels = 24_000_000;
@@ -133,6 +135,7 @@ export class MediaService {
         const total = await tx.media.count({ where });
         const items = await tx.media.findMany({
           omit: { gpxElevations: true },
+          include: { document: { select: { extension: true, previewStatus: true, blockedAt: true } } },
           where,
           orderBy: [sortOrder[query.sort ?? 'date'], { id: 'asc' }],
           skip: (page - 1) * pageSize,
@@ -154,6 +157,8 @@ export class MediaService {
       where: { id, OR: libraryTypes },
       omit: { gpxElevations: true },
       include: {
+        document: { select: { extension: true, previewStatus: true, blockedAt: true,
+          blocks: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } } } },
         categories: { select: { id: true } },
         tags: { select: { id: true } },
         _count: {
@@ -169,7 +174,7 @@ export class MediaService {
     const versions = references.flatMap(source => [
       ...source.articleCovers, ...source.articleBlocks.map(block => block.version),
       ...source.articleBlockImages.map(({ block }) => block.version),
-    ]);
+    ]).concat(item.document?.blocks.map(({ block }) => block.version) ?? []);
     const metadata =
       item.type === 'IMAGE'
         ? await sharp(this.resolve(item.path))
@@ -360,7 +365,7 @@ export class MediaService {
     const source = await this.prisma.media.findFirst({ where: { id, ...pdfLibrary }, include: { preview: true } });
     if (!source) throw new NotFoundException();
     if (source.preview) return this.present(source.preview, true);
-    const data = await renderPdfPage(this.resolve(source.path), 1, true);
+    const data = await renderPdfPage(this.resolve(source.path), 1, 'preview');
     try {
       const preview = await this.storeContent(actor, { data, extension: 'png', format: 'PNG' }, {
         type: 'IMAGE', name: source.name, altText: source.name, previewOfId: id,
@@ -380,10 +385,10 @@ export class MediaService {
     return this.openPdf(await this.articlePdfSource(articleId, blockId, download, admin, slide), download);
   }
 
-  async articlePdfRaster(articleId: string, blockId: string, admin: boolean, page?: number, slide?: number) {
+  async articlePdfRaster(articleId: string, blockId: string, admin: boolean, page?: number, slide?: number, hd = false) {
     const media = await this.articlePdfSource(articleId, blockId, false, admin, slide);
     const path = this.resolve(media.path);
-    return page === undefined ? { pages: await pdfPageCount(path) } : renderPdfPage(path, page);
+    return page === undefined ? { pages: await pdfPageCount(path) } : renderPdfPage(path, page, hd ? 'hd' : 'page');
   }
 
   private async articlePdfSource(articleId: string, blockId: string, download: boolean, admin: boolean, slide?: number) {
@@ -530,6 +535,7 @@ export class MediaService {
       const usage = await tx.media.findUniqueOrThrow({
         where: { id },
         select: {
+          document: { select: { previewPath: true, _count: { select: { blocks: true } } } },
           preview: {
             select: {
               path: true,
@@ -555,7 +561,7 @@ export class MediaService {
       // est visible ici. Les clés étrangères RESTRICT couvrent les références SQL ; le GPX référencé dans le
       // JSON des blocs est vérifié par gpxBlockUsage, protégé par le FOR KEY SHARE de TrailsService.blockPreview.
       // L’aperçu d’un PDF est supprimé avec lui : ses usages bloquent donc aussi la suppression du PDF.
-      const counts = [usage._count, ...(usage.preview ? [usage.preview._count] : [])];
+      const counts = [usage._count, ...(usage.preview ? [usage.preview._count] : []), ...(usage.document ? [usage.document._count] : [])];
       if (counts.some(count => Object.values(count).some(value => value > 0)))
         throw new ConflictException(
           'Ce média est utilisé et ne peut pas être supprimé.',
@@ -573,7 +579,7 @@ export class MediaService {
         'DELETE',
         item.type === 'IMAGE' ? 'Image supprimée.' : `Fichier ${item.type} supprimé.`,
       );
-      return [item.path, ...(usage.preview ? [usage.preview.path] : [])];
+      return [item.path, ...(usage.preview ? [usage.preview.path] : []), ...(usage.document?.previewPath ? [usage.document.previewPath] : [])];
     });
     // Fichiers supprimés après le commit : une panne ici laisse un fichier orphelin (détecté par
     // media-reconcile), jamais une ligne pointant vers un fichier absent.
@@ -612,7 +618,7 @@ export class MediaService {
   private async remove(path: string) {
     try {
       await unlink(
-        path.startsWith('trails/') ? gpxPath(path) : this.resolve(path),
+        path.startsWith('trails/') ? gpxPath(path) : path.startsWith('documents/') ? resolveDocumentPath(path) : this.resolve(path),
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -639,6 +645,7 @@ export class MediaService {
     };
     if (item.type === 'GPX') return { ...common, type: 'GPX' as const };
     if (item.type === 'PDF') return { ...common, type: 'PDF' as const, originalName: item.originalName ?? item.name };
+    if (item.type === 'DOCUMENT' && item.document) return documentListItem(item, item.document);
     return {
       ...this.present(item, true),
       ...common,

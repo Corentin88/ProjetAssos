@@ -6,7 +6,9 @@ export const frameSize = 12;
 export const maxPdfBytes = 50 * 1024 * 1024;
 export const maxPngBytes = 8 * 1024 * 1024;
 export const maxPage = 200;
-export const operation = { info: 1, page: 2, preview: 3 } as const;
+export const operation = { info: 1, page: 2, preview: 3, hd: 4 } as const;
+// Plus grand côté des images produites : la haute définition sert uniquement au zoom du lecteur agrandi.
+export const renderDimension = { [operation.page]: 1800, [operation.preview]: 1440, [operation.hd]: 3000 } as const;
 export const status = { ok: 0, invalid: 1, unreadable: 2, tooManyPages: 3, missingPage: 4, unavailable: 5 } as const;
 const magic = Buffer.from('PA01');
 

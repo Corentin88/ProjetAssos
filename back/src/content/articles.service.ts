@@ -22,6 +22,7 @@ import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
 import { initialHomeBanner } from './home-settings.js';
 import { ContentInputError } from './content-input.error.js';
 import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';
+import { documentLibrary } from './documents.service.js';
 import { TrailsService } from './trails.js';
 import type { TrailDto } from './trails.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
@@ -32,7 +33,12 @@ const articleInclude = {
   },
   versions: {
     include: {
-      blocks: { orderBy: { position: 'asc' }, include: { slides: { orderBy: { position: 'asc' } } } },
+      blocks: { orderBy: { position: 'asc' }, include: {
+        slides: { orderBy: { position: 'asc' } },
+        documents: { orderBy: { position: 'asc' }, include: { document: { select: {
+          extension: true, blockedAt: true, media: { select: { name: true, sizeBytes: true } },
+        } } } },
+      } },
       categories: {
         orderBy: [{ category: { name: 'asc' } }, { categoryId: 'asc' }],
       },
@@ -57,7 +63,7 @@ const frontendType = Object.fromEntries(
 );
 
 type PresentedBlock = Pick<Version['blocks'][number], 'id' | 'type' | 'data' | 'mediaId'> &
-  Partial<Pick<Version['blocks'][number], 'slides'>>;
+  Partial<Pick<Version['blocks'][number], 'slides' | 'documents'>>;
 
 export function presentBlocks(version: { blocks: PresentedBlock[] }, admin = false) {
   return version.blocks.map((block) => {
@@ -67,6 +73,16 @@ export function presentBlocks(version: { blocks: PresentedBlock[] }, admin = fal
       ...(block.data as { text: string; pdf: { display: boolean; download: boolean; description?: string; presentation?: 'integrated' | 'link' } }),
       id: block.id, type: 'pdf' as const, ...(admin ? { mediaId: block.mediaId ?? undefined } : {}),
     };
+    if (block.type === 'DOCUMENT') {
+      const { title, description } = block.data as { title?: string; description?: string };
+      return { id: block.id, type: 'document' as const, document: { title, description,
+        items: block.documents?.map(({ mediaId, title, description, document }) => ({
+          mediaId, title: title ?? undefined, description: description ?? undefined, name: document.media.name,
+          extension: document.extension, sizeBytes: Number(document.media.sizeBytes),
+          ...(admin ? { blocked: Boolean(document.blockedAt) } : {}),
+        })) ?? [],
+      } };
+    }
     if (block.type === 'CAROUSEL') return {
       id: block.id,
       type: frontendType[block.type],
@@ -163,7 +179,7 @@ function youtubeLink(value: string) {
 }
 
 export function blockInput(block: BlockDto, position: number) {
-  if (block.type === 'randonnee' || block.type === 'localisation' || block.type === 'carrousel' || block.type === 'pdf')
+  if (block.type === 'randonnee' || block.type === 'localisation' || block.type === 'carrousel' || block.type === 'pdf' || block.type === 'document')
     throw new ContentInputError('Ce bloc est disponible dans les articles.');
   const type = blockTypes[block.type];
   const { text, items, alt, mediaId } = block;
@@ -555,6 +571,14 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       if (block.type === 'localisation' || block.type === 'randonnee')
         return mapBlockInput(block, position, previews.get(block.mediaId ?? '') ?? null);
       if (block.type === 'carrousel') return carouselBlockInput(block, position);
+      if (block.type === 'document' && block.document) {
+        const { title, description, items } = block.document;
+        return { type: 'DOCUMENT' as const, position, data: { title: title?.trim() ?? '', description: description?.trim() ?? '' },
+          documents: { create: items.map((item, index) => ({
+            document: { connect: { mediaId: item.mediaId } }, position: index,
+            title: item.title?.trim() || null, description: item.description?.trim() || null,
+          })) } };
+      }
       if (block.type === 'pdf') {
         const text = block.text?.trim();
         const display = block.pdf?.display ?? true;
@@ -586,7 +610,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       ...new Set(
         [dto.coverMediaId, ...dto.blocks.flatMap(block => {
           if (block.type === 'carrousel') return (block.slides ?? []).map(slide => slide.mediaId);
-          return block.type === 'randonnee' || block.type === 'pdf' ? [] : [block.mediaId];
+          return block.type === 'randonnee' || block.type === 'pdf' || block.type === 'document' ? [] : [block.mediaId];
         })].filter(
           (id): id is string => Boolean(id),
         ),
@@ -608,6 +632,15 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     if (pdfIds.length && pdfIds.length !== await tx.media.count({
       where: { id: { in: pdfIds }, type: 'PDF', format: 'PDF', path: { startsWith: 'content/' } },
     })) throw new ContentInputError('Un document PDF sélectionné est indisponible. Remplacez-le ou retirez son bloc.');
+    const documentIds = [...new Set(dto.blocks.flatMap(block =>
+      block.type === 'document' ? block.document?.items.map(item => item.mediaId) ?? [] : [],
+    ))].sort();
+    if (documentIds.length) {
+      // Même ordre de verrouillage que les suppressions et déplacements, puis vérification du média accepté.
+      await tx.$queryRaw`SELECT id FROM media WHERE id IN (${Prisma.join(documentIds.map(id => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR KEY SHARE`;
+      if (documentIds.length !== await tx.media.count({ where: { ...documentLibrary, id: { in: documentIds } } }))
+        throw new ContentInputError('Un document sélectionné est indisponible. Remplacez-le ou retirez-le.');
+    }
   }
 
   private validateVersion(version?: Version) {
@@ -622,6 +655,8 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       const data = block.data as { url?: string };
       if (block.type === 'CAROUSEL' && block.slides.length < 2)
         throw new ContentInputError(`Bloc ${block.position + 1} : ajoutez au moins deux images au carrousel.`);
+      if (block.type === 'DOCUMENT' && (!block.documents.length || block.documents.some(item => item.document.blockedAt)))
+        throw new ContentInputError(`Bloc ${block.position + 1} : sélectionnez au moins un document autorisé et retirez les documents bloqués.`);
       if (block.type === 'YOUTUBE' && !data.url?.trim())
         throw new ContentInputError(`Bloc ${block.position + 1} : renseignez l’adresse de la vidéo YouTube.`);
       if (block.type === 'LINK' && !data.url?.trim())

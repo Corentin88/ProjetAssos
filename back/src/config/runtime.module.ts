@@ -10,6 +10,7 @@ const pdfMaxMib = Number(process.env.PDF_MAX_MIB ?? 20);
 if (!Number.isInteger(pdfMaxMib) || pdfMaxMib < 1 || pdfMaxMib > 50)
   throw new Error('PDF_MAX_MIB doit être un entier compris entre 1 et 50.');
 export const pdfMaxBytes = pdfMaxMib * 1024 * 1024;
+export const documentWorkerSocket = process.env.DOCUMENT_WORKER_SOCKET?.trim();
 
 @Injectable()
 export class RuntimeConfig {

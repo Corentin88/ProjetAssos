@@ -125,6 +125,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
         else if (block.pdf?.display === false && block.pdf.download === false)
           errors[`blk-${block.id}-pdf-access`] = 'Activez la consultation ou le téléchargement.'
       }
+      if (block.type === 'document' && publication && !block.document?.items.length)
+        errors[`blk-${block.id}-documents`] = 'Ajoutez au moins un document.'
       if (block.type === 'video' && (url ? !youtubeId(url) : publication))
         errors[`blk-${block.id}`] = url ? 'Saisissez une adresse YouTube valide.' : 'Renseignez l’adresse de la vidéo YouTube.'
       if (block.type === 'lien' && (url ? !estLienAutorise(url) : publication))

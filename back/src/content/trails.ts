@@ -271,9 +271,9 @@ export class TrailsService {
     const path = `trails/${randomUUID()}.gpx`;
     await mkdir(trailsStorageDirectory, { recursive: true, mode: 0o700 });
     await writeStoredFileDurably(gpxPath(path), data);
-    let id: string;
+    let media: { id: string; name: string; folderId: string | null; createdAt: Date };
     try {
-      id = await this.prisma.$transaction(async (tx) => {
+      media = await this.prisma.$transaction(async (tx) => {
         await lockAdmin(tx, this.sessions, actor);
         await lockMediaFolder(tx, folderId);
         const name =
@@ -299,7 +299,7 @@ export class TrailsService {
           'CREATE',
           'Fichier GPX importé.',
         );
-        return media.id;
+        return media;
       });
     } catch (error) {
       const stored = await this.prisma.media
@@ -308,8 +308,12 @@ export class TrailsService {
       if (stored === null) await unlink(gpxPath(path)).catch(() => {});
       throw error;
     }
-    const preview = original.enrichment === 'pending' ? await this.enrich(actor, id) : original;
-    return { id, preview };
+    const preview = original.enrichment === 'pending' ? await this.enrich(actor, media.id) : original;
+    return {
+      id: media.id, preview,
+      media: { id: media.id, nom: media.name, folderId: media.folderId, createdAt: media.createdAt,
+        type: 'GPX' as const, tailleKo: Math.max(1, Math.round(data.length / 1024)) },
+    };
   }
 
   async preview(id: string) {

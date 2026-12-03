@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { ContentInputError } from './content-input.error.js';
 import {
   PdfFrameReader, frame, frameSize, maxPage, maxPdfBytes, maxPngBytes,
-  operation, parseFrame, requestTimeoutMs, socketPath, status,
+  operation, parseFrame, renderDimension, requestTimeoutMs, socketPath, status,
 } from './pdf-wire.js';
 
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -82,11 +82,15 @@ export async function pdfPageCount(path: string) {
   throw new ServiceUnavailableException();
 }
 
-export async function renderPdfPage(path: string, page: number, preview = false) {
-  if (!Number.isInteger(page) || page < 1 || page > maxPage || (preview && page !== 1))
+export type PdfRendering = 'page' | 'hd' | 'preview';
+
+export async function renderPdfPage(path: string, page: number, rendering: PdfRendering = 'page') {
+  if (!Number.isInteger(page) || page < 1 || page > maxPage || (rendering === 'preview' && page !== 1))
     throw new NotFoundException();
-  const dimension = preview ? 1440 : 1800;
-  const png = await request(path, preview ? operation.preview : operation.page, page);
+  const code = operation[rendering];
+  // pdftocairo peut arrondir le grand côté au pixel supérieur (3 001 px pour 3 000 demandés).
+  const dimension = renderDimension[code] + 1;
+  const png = await request(path, code, page);
   try {
     if (png.length < 33 || !png.subarray(0, signature.length).equals(signature) ||
         png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR' ||

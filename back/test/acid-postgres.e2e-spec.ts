@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -16,6 +16,7 @@ import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { ArticlesService } from '../src/content/articles.service.js';
 import { defaultStorageRoots, reconcileMedia } from '../src/content/media-reconcile.js';
 import { configureHttp } from '../src/http.js';
+import { writeStoredFileDurably } from '../src/stored-file.js';
 import { advisoryLocks } from '../src/prisma/advisory-locks.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { testRuntimeConfig } from './support/runtime-config.js';
@@ -343,6 +344,76 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
   });
 
   describe('Médias et fichiers', () => {
+    async function acceptedText() {
+      const path = `documents/${randomUUID()}.txt`;
+      const data = Buffer.from('Texte privé réservé aux membres.');
+      await mkdir('storage/documents', { recursive: true, mode: 0o700 });
+      await writeStoredFileDurably(`storage/${path}`, data);
+      return prisma.media.create({ data: {
+        type: 'DOCUMENT', format: 'DOCUMENT', name: 'Fichier de recette', originalName: 'recette.txt',
+        path, sizeBytes: BigInt(data.length),
+        document: { create: { previewStatus: 'READY', extension: 'txt', mimeType: 'text/plain' } },
+      } });
+    }
+
+    it('protège les documents avec leur référence de version et interdit la suppression d’un média référencé', async () => {
+      const [media, other] = await Promise.all([acceptedText(), acceptedText()]);
+      const articleId = await draftArticle('Dossier documentaire');
+      const draft = { titre: 'Dossier documentaire', categorieIds: [], tagIds: [], coverMediaId: null,
+        blocks: [{ type: 'document', document: { title: 'Ressources', items: [{ mediaId: media.id }] } }],
+      };
+      const saved = await as(api().patch(`${admin}/content/articles/${articleId}`), adminA).send(draft).expect(200);
+      const blockId = saved.body.blocks[0].id as string;
+      const path = (mediaId: string) => `/api/v1/articles/${articleId}/blocks/${blockId}/documents/${mediaId}`;
+      await api().get(`${path(media.id)}/file`).expect(401);
+      await as(api().get(`${path(media.id)}/text`), member).expect(404);
+      await as(api().get(`${admin}/content/documents/${media.id}/file`), member).expect(403);
+      const preview = await as(api().get(`${admin}/content/documents/${media.id}/text`), adminA).expect(200);
+      expect(preview.body.text).toBe('Texte privé réservé aux membres.');
+      await as(api().delete(`${admin}/content/media/${media.id}`), adminB).expect(409);
+      await as(api().post(`${admin}/content/articles/${articleId}/actions`), adminA)
+        .send({ action: 'schedule', at: new Date(Date.now() + 3_600_000).toISOString() }).expect(200);
+      await as(api().get(`${path(media.id)}/file`), member).expect(404);
+      await as(api().post(`${admin}/content/articles/${articleId}/actions`), adminA).send({ action: 'publish' }).expect(200);
+      const downloaded = await as(api().get(`${path(media.id)}/file`).set('Range', 'bytes=0-9'), member).expect(200);
+      expect(downloaded.headers['cache-control']).toBe('private, no-store');
+      expect(downloaded.headers['content-disposition']).toMatch(/^attachment;/);
+      const publicContent = await api().get('/api/v1/content').expect(200);
+      const document = publicContent.body.articles.find((item: { id: string }) => item.id === articleId).blocks[0].document;
+      expect(document.items).toMatchObject([{ mediaId: media.id, name: media.name, extension: 'txt' }]);
+      expect(JSON.stringify(document)).not.toContain('Texte privé');
+      expect(JSON.stringify(document)).not.toContain(media.path);
+      await as(api().get(`${path(other.id)}/text`), member).expect(404);
+      await prisma.documentMedia.update({ where: { mediaId: media.id }, data: { blockedAt: new Date() } });
+      await as(api().get(`${path(media.id)}/file`), member).expect(404);
+      await prisma.documentMedia.update({ where: { mediaId: media.id }, data: { blockedAt: null } });
+      await as(api().post(`${admin}/content/articles/${articleId}/actions`), adminA).send({ action: 'trash' }).expect(200);
+      await as(api().get(`${path(media.id)}/text`), member).expect(404);
+      await as(api().delete(`${admin}/content/media/${media.id}`), adminB).expect(409);
+    });
+
+    it.each(['enregistrement d’abord', 'suppression d’abord'])('arbitre l’association et la suppression du document (%s)', async order => {
+      const media = await acceptedText();
+      const articleId = await draftArticle('Référence concurrente');
+      const save = () => start(as(api().patch(`${admin}/content/articles/${articleId}`), adminA).send({
+        titre: 'Référence concurrente', blocks: [{ type: 'document', document: { items: [{ mediaId: media.id }] } }],
+        categorieIds: [], tagIds: [], coverMediaId: null,
+      }));
+      const remove = () => start(as(api().delete(`${admin}/content/media/${media.id}`), adminB));
+      const lock = await hold(`SELECT id FROM media WHERE id = ${quoted(media.id)} FOR UPDATE`);
+      const keep = order === 'enregistrement d’abord';
+      const operations = keep ? [save, remove] : [remove, save];
+      const first = operations[0]();
+      await waiters(1);
+      const second = operations[1]();
+      await waiters(2);
+      await lock.release();
+      expect([(await first).status, (await second).status]).toEqual(keep ? [200, 409] : [204, 400]);
+      expect(await prisma.articleBlockDocument.count({ where: { mediaId: media.id } })).toBe(keep ? 1 : 0);
+      expect(await storedFiles('storage/documents')).toEqual(keep
+        ? expect.arrayContaining([media.path.split('/')[1]]) : expect.not.arrayContaining([media.path.split('/')[1]]));
+    });
+
     async function uploadGpx() {
       const result = await as(api().post(`${admin}/content/gpx`), adminB).attach('file', gpx, 'parcours.gpx').expect(201);
       return result.body.id as string;

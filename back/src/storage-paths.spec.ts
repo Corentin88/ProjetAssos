@@ -13,6 +13,7 @@ describe('Chemins de stockage partagés', () => {
     expect(storedFilePath('content', `content/${id}.png`)).toBe(join('storage', 'content-images', `${id}.png`));
     expect(storedFilePath('content', `content/${id.toUpperCase()}.PDF`)).toBe(join('storage', 'content-images', `${id.toUpperCase()}.PDF`));
     expect(storedFilePath('trails', `trails/${id}.gpx`)).toBe(join('storage', 'trails', `${id}.gpx`));
+    expect(storedFilePath('documents', `documents/${id}.csv`)).toBe(join('storage', 'documents', `${id}.csv`));
   });
 
   it.each([
@@ -32,7 +33,7 @@ describe('Chemins de stockage partagés', () => {
 
   it('contrôle au démarrage la racine et chaque zone, sans doublon', () => {
     const directories = storageDirectories('/volume/avatars');
-    expect(directories).toEqual(['storage', join('storage', 'content-images'), join('storage', 'trails'), '/volume/avatars']);
-    expect(new Set(storageZones('x').map(zone => zone.prefix)).size).toBe(3);
+    expect(directories).toEqual(['storage', join('storage', 'content-images'), join('storage', 'trails'), '/volume/avatars', join('storage', 'documents')]);
+    expect(new Set(storageZones('x').map(zone => zone.prefix)).size).toBe(4);
   });
 });

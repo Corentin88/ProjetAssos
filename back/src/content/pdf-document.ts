@@ -13,7 +13,7 @@ export type PdfUpload = {
   mimetype: string;
 };
 
-function decodeFilename(filename: string) {
+export function decodeFilename(filename: string) {
   if (/[^\u0000-\u00ff]/.test(filename)) return filename;
   // Les navigateurs transmettent souvent le nom en UTF-8, lu comme Latin-1 par le multipart.
   try {

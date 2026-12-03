@@ -11,7 +11,7 @@ import { join } from 'node:path';
  * de concordance `media-reconcile` lisent la même liste. Les motifs reprennent exactement ceux des
  * fichiers déjà stockés : les modifier peut rendre des médias existants illisibles.
  */
-export type StorageArea = 'content' | 'trails' | 'avatars';
+export type StorageArea = 'content' | 'trails' | 'documents' | 'avatars';
 
 export type StorageZone = { prefix: StorageArea; directory: string; filename: RegExp };
 
@@ -25,6 +25,8 @@ const trailsDirectory = join(storageRoot, 'trails');
 const contentFilename = /^[a-f0-9-]{36}\.(?:jpeg|png|webp|pdf)$/i;
 /** Fichiers GPX déposés, toujours servis ou relus tels quels. */
 const trailsFilename = /^[a-f0-9-]{36}\.gpx$/i;
+const documents = { prefix: 'documents', directory: join(storageRoot, 'documents'),
+  filename: /^[a-f0-9-]{36}\.(?:docx|xlsx|pptx|odt|ods|odp|txt|csv|rtf|pdf)$/i } satisfies StorageZone;
 /** Avatars personnels, toujours réencodés en WebP. */
 const avatarsFilename = /^[a-f0-9-]{36}\.webp$/;
 
@@ -37,6 +39,7 @@ export function storageZones(avatarDirectory: string): StorageZone[] {
     { prefix: 'content', directory: contentDirectory, filename: contentFilename },
     { prefix: 'trails', directory: trailsDirectory, filename: trailsFilename },
     { prefix: 'avatars', directory: avatarDirectory, filename: avatarsFilename },
+    documents,
   ];
 }
 
@@ -60,11 +63,12 @@ export function storedFilename(zone: Pick<StorageZone, 'prefix' | 'filename'>, k
 export function storedFilePath(area: Exclude<StorageArea, 'avatars'>, key: string) {
   const zone = area === 'content'
     ? { prefix: area, directory: contentDirectory, filename: contentFilename }
-    : { prefix: area, directory: trailsDirectory, filename: trailsFilename };
+    : area === 'trails' ? { prefix: area, directory: trailsDirectory, filename: trailsFilename } : documents;
   const filename = storedFilename(zone, key);
   return filename && join(zone.directory, filename);
 }
 
 export const contentStorageDirectory = contentDirectory;
 export const trailsStorageDirectory = trailsDirectory;
+export const documentStorageDirectory = documents.directory;
 export const avatarFilename = avatarsFilename;

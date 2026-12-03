@@ -1,5 +1,8 @@
 name: projetassos-production
 
+include:
+  - compose.documents.yaml
+
 x-back-build: &back-build
   context: ./back
   dockerfile: Dockerfile.production
@@ -95,6 +98,7 @@ services:
       FRONT_ORIGIN: https://${PUBLIC_DOMAIN:?Définissez PUBLIC_DOMAIN}
       TRUST_PROXY_IP: ${EDGE_IP:-172.30.72.2}
       PDF_MAX_MIB: ${PDF_MAX_MIB:-20}
+      DOCUMENT_WORKER_SOCKET: /run/document-worker/convert.sock
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -110,6 +114,7 @@ services:
         read_only: true
         volume:
           nocopy: true
+      - document_worker_socket:/run/document-worker:ro
     group_add: ["10001"]
     networks: [edge, database]
     read_only: true
