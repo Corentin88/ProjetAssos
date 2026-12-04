@@ -193,6 +193,8 @@ export function MediaImport({ library, type = 'IMAGE', maxFiles, embedded = fals
           if (entry.type === 'GPX') {
             const form = new FormData()
             form.set('file', entry.file)
+            // Nom affiché modifiable comme pour les autres types ; il sert aussi au nom du GPX téléchargé.
+            form.set('nom', entry.name.trim() || entry.file.name)
             const { media, preview } = await protectedRequest<{ media: LibraryGpx; preview: GpxPreview }>(
               `/admin/content/gpx${destination ? `?folderId=${destination}` : ''}`, 'POST', form, false, 60_000,
             )
@@ -302,12 +304,13 @@ export function MediaImport({ library, type = 'IMAGE', maxFiles, embedded = fals
             </p>
           </div>
           <p className="text-sm text-mist">{typeLabels[entry.type]} · {formatTaille(Math.max(1, Math.round(entry.file.size / 1024)))}</p>
-          {!entry.done && entry.type !== 'GPX' && !entry.validationError && <>
+          {!entry.done && !entry.validationError && <>
             {entry.type === 'IMAGE' && <ImportPreview file={entry.file} />}
             {entry.type === 'IMAGE' && <ImageAlternativeField id={`${id}-alt-${index}`} alt={entry.alt} decorative={entry.decorative} multiline
               onAltChange={alt => updateEntry(entry.key, { alt })} onDecorativeChange={decorative => updateEntry(entry.key, { decorative })} />}
-            {/* Champ facultatif replié : le nom du fichier est utilisé par défaut. */}
-            <details>
+            {/* Champ facultatif replié : le nom du fichier est utilisé par défaut. Ouvert après un refus,
+                par exemple un nom déjà utilisé dans le dossier, pour le corriger avant de relancer l'import. */}
+            <details open={entry.error ? true : undefined}>
               <summary className="cursor-pointer text-sm font-bold text-forest">Modifier le nom affiché</summary>
               <Field label="Nom affiché" htmlFor={`${id}-name-${index}`} className="mt-2">
                 <Input id={`${id}-name-${index}`} maxLength={255} value={entry.name} onChange={event => updateEntry(entry.key, { name: event.target.value })} />

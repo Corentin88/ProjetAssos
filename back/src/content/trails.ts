@@ -10,6 +10,7 @@ import {
   IsInt,
   IsNumber,
   isISO8601,
+  IsOptional,
   IsString,
   IsUUID,
   Max,
@@ -30,6 +31,8 @@ import type { GpxPoint } from './gpx-details.js';
 import { defaultMapSettings, storedMapBlock, trailVisibility } from './map-blocks.js';
 import { lookupElevations, mergeElevations } from './ign-altimetry.js';
 import type { ElevationAnchor } from './ign-altimetry.js';
+import { assertMediaNameFree, mediaNameConflict, mediaNameIndex, violatesIndex } from './media-names.js';
+import { decodeFilename } from './pdf-document.js';
 
 export class TrailDto {
   @IsString() @MaxLength(255) name: string;
@@ -42,7 +45,30 @@ export class TrailDto {
   @IsUUID() gpxMediaId: string;
 }
 
+/** Nom affiché facultatif d'un GPX importé ; à défaut, le nom du fichier est repris. */
+export class GpxUploadDto {
+  @IsOptional() @IsString() @MaxLength(255) nom?: string;
+}
+
 export const gpxSizeLimit = 5 * 1024 * 1024;
+
+/**
+ * Nom de téléchargement d'un GPX, tiré du nom actuel du média (renommage compris). Le résultat est un nom de
+ * fichier valide sous Windows : sans caractère de contrôle, séparateur de chemin ni caractère réservé, sans point
+ * ni espace final, hors noms réservés (CON, NUL…), avec une seule extension .gpx. Accents et espaces sont conservés ;
+ * l'en-tête Content-Disposition est ensuite encodé par pdfDisposition (repli ASCII et filename* UTF-8).
+ */
+export function gpxDownloadName(name: string) {
+  // Découpage par point de code : la limite ne coupe jamais un caractère accentué en deux.
+  const base = Array.from(name
+    .replace(/\p{Cc}/gu, '')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .trim())
+    .slice(0, 200).join('')
+    .replace(/(?:\.gpx)+$/i, '')
+    .replace(/[. ]+$/, '');
+  return `${!base || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/i.test(base) ? 'parcours' : base}.gpx`;
+}
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const pointPaths = ['gpx/trk/trkseg/trkpt', 'gpx/rte/rtept'];
 const namePaths = ['gpx/trk/name', 'gpx/rte/name', 'gpx/metadata/name', 'gpx/name'];
@@ -265,9 +291,16 @@ export class TrailsService {
     }));
   }
 
-  async upload(actor: Principal, file?: Buffer, originalName?: string, folderId?: string) {
+  async upload(actor: Principal, file?: Buffer, originalName?: string, folderId?: string, displayName?: string) {
     const data = file ?? Buffer.alloc(0);
     const original = parseGpxUpload(data);
+    // Nom saisi dans l'import, sinon nom du fichier (décodé comme pour les PDF : UTF-8 transmis en Latin-1).
+    const name = Array.from((displayName?.trim() || decodeFilename(originalName ?? '').split(/[/\\]/).at(-1) || '')
+      .replace(/\p{Cc}/gu, '')
+      .trim())
+      .slice(0, 255).join('') || 'Parcours GPX';
+    // Nom déjà pris : refus avant l'écriture du fichier et l'enrichissement IGN.
+    await assertMediaNameFree(this.prisma, name, folderId);
     const path = `trails/${randomUUID()}.gpx`;
     await mkdir(trailsStorageDirectory, { recursive: true, mode: 0o700 });
     await writeStoredFileDurably(gpxPath(path), data);
@@ -276,11 +309,7 @@ export class TrailsService {
       media = await this.prisma.$transaction(async (tx) => {
         await lockAdmin(tx, this.sessions, actor);
         await lockMediaFolder(tx, folderId);
-        const name =
-          originalName
-            ?.replace(/[\x00-\x1f\x7f]/g, '')
-            .trim()
-            .slice(0, 255) || 'Parcours GPX';
+        await assertMediaNameFree(tx, name, folderId);
         const media = await tx.media.create({
           data: {
             name,
@@ -306,6 +335,7 @@ export class TrailsService {
         .findUnique({ where: { path } })
         .catch(() => undefined);
       if (stored === null) await unlink(gpxPath(path)).catch(() => {});
+      if (violatesIndex(error, mediaNameIndex)) throw await mediaNameConflict(this.prisma, name, folderId);
       throw error;
     }
     const preview = original.enrichment === 'pending' ? await this.enrich(actor, media.id) : original;
@@ -415,9 +445,10 @@ export class TrailsService {
   }
 
   async download(articleId: string, blockId?: string) {
-    const { path, elevations } = await this.publishedTrail(articleId, blockId, 'download');
+    const { path, elevations, name } = await this.publishedTrail(articleId, blockId, 'download');
     const enriched = await this.enrichedDownload(path, elevations);
-    return enriched ? { stream: Readable.from([enriched]), size: enriched.length } : this.openDownload(path);
+    const file = enriched ? { stream: Readable.from([enriched]), size: enriched.length } : await this.openDownload(path);
+    return { ...file, filename: gpxDownloadName(name) };
   }
 
   private async enrichedDownload(path: string, elevations: Prisma.JsonValue) {
@@ -492,11 +523,12 @@ export class TrailsService {
       if (mapBlock?.kind !== 'randonnee' || !mapBlock.trail.gpxMediaId) throw new NotFoundException();
       const media = await this.prisma.media.findFirst({
         where: { id: mapBlock.trail.gpxMediaId, ...gpxLibrary },
-        select: { path: true, gpxElevations: true },
+        select: { path: true, gpxElevations: true, name: true },
       });
       if (!media) throw new NotFoundException();
       return {
         path: media.path,
+        name: media.name,
         trail: mapBlock.trail,
         elevations: access === 'download' || mapBlock.trail.mapPreview?.enrichedAvailable ? media.gpxElevations : null,
       };
@@ -506,10 +538,10 @@ export class TrailsService {
         version,
         gpxMedia: gpxLibrary,
       },
-      include: { gpxMedia: { select: { path: true, gpxElevations: true } } },
+      include: { gpxMedia: { select: { path: true, gpxElevations: true, name: true } } },
     });
     if (!trail) throw new NotFoundException();
-    return { path: trail.gpxMedia.path, elevations: trail.gpxMedia.gpxElevations };
+    return { path: trail.gpxMedia.path, name: trail.gpxMedia.name, elevations: trail.gpxMedia.gpxElevations };
   }
 
   private async openDownload(path: string | undefined) {

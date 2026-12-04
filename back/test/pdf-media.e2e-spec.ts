@@ -15,6 +15,9 @@ import { PrismaService } from '../src/prisma/prisma.module.js';
 import { openStoredFile, writeStoredFileDurably } from '../src/stored-file.js';
 import { testRuntimeConfig } from './support/runtime-config.js';
 
+// Contrôles d'unicité des noms (lot 4) : aucun homonyme dans ces scénarios simulés.
+const nameCheck = (query?: TemplateStringsArray) => Boolean(query?.join('').includes('lower(btrim('));
+
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   mkdir: vi.fn(),
@@ -90,7 +93,7 @@ function fixtures() {
     },
   ];
   const tx = {
-    $queryRaw: vi.fn().mockResolvedValue([{ id: folderId }]),
+    $queryRaw: vi.fn((query?: TemplateStringsArray) => Promise.resolve(nameCheck(query) ? [] : [{ id: folderId }])),
     media: {
       create: vi.fn(({ data }) => ({ ...media, ...data })),
       count: vi.fn(({ where }) =>

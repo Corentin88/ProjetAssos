@@ -107,7 +107,7 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
     const overview = async () => (await api().get(`${apiPrefix}/admin/overview`)
       .auth(adminToken, { type: 'bearer' }).expect(200)).body.media;
     const makeMedia = (type: 'IMAGE' | 'PDF' | 'GPX', format: 'PNG' | 'PDF' | 'GPX', folder: string, previewOfId?: string) =>
-      prisma.media.create({ data: { type, format, name: type, path: `${folder}/${randomUUID()}.${format.toLowerCase()}`,
+      prisma.media.create({ data: { type, format, name: `${type} ${randomUUID()}`, path: `${folder}/${randomUUID()}.${format.toLowerCase()}`,
         sizeBytes: 100, previewOfId, ...(type === 'PDF' ? { originalName: 'document.pdf' } : {}) } });
     const count = await overview();
     await makeMedia('IMAGE', 'PNG', 'content');

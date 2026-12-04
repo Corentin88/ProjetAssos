@@ -350,7 +350,7 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       await mkdir('storage/documents', { recursive: true, mode: 0o700 });
       await writeStoredFileDurably(`storage/${path}`, data);
       return prisma.media.create({ data: {
-        type: 'DOCUMENT', format: 'DOCUMENT', name: 'Fichier de recette', originalName: 'recette.txt',
+        type: 'DOCUMENT', format: 'DOCUMENT', name: `Fichier de recette ${randomUUID()}`, originalName: 'recette.txt',
         path, sizeBytes: BigInt(data.length),
         document: { create: { previewStatus: 'READY', extension: 'txt', mimeType: 'text/plain' } },
       } });
@@ -415,7 +415,7 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     });
 
     async function uploadGpx() {
-      const result = await as(api().post(`${admin}/content/gpx`), adminB).attach('file', gpx, 'parcours.gpx').expect(201);
+      const result = await as(api().post(`${admin}/content/gpx`), adminB).field('nom', `parcours-${randomUUID()}.gpx`).attach('file', gpx, 'parcours.gpx').expect(201);
       return result.body.id as string;
     }
     const trailBlock = (mediaId: string) => ({

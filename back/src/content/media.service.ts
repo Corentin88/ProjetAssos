@@ -33,6 +33,8 @@ import { pdfPageCount, renderPdfPage } from './pdf-render.js';
 import { animatedImagePaths, forgetAnimatedImage } from './animated-image.js';
 import { gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
 import { documentListItem, documentMediaLibrary, resolveDocumentPath } from './documents.service.js';
+import { assertFolderNameFree, assertMediaNameFree, folderDeletionConflict, folderDeletionConflicts, folderNameConflict,
+  folderNameIndex, mediaNameConflict, mediaNameIndex, moveConflict, moveConflicts, violatesIndex } from './media-names.js';
 import type { DocumentMedia } from '../../generated/prisma/client.js';
 
 const library = {
@@ -254,17 +256,27 @@ export class MediaService {
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       await lockMediaFolder(tx, dto.parentId);
+      await assertFolderNameFree(tx, name, dto.parentId);
       return tx.mediaFolder.create({ data: { name, parentId: dto.parentId } });
+    }).catch(async (error: unknown) => {
+      // Création concurrente du même nom : l'index unique tranche après le contrôle préalable.
+      throw violatesIndex(error, folderNameIndex) ? await folderNameConflict(this.prisma, name, dto.parentId) : error;
     });
   }
 
   renameFolder(actor: Principal, id: string, dto: NamedDto) {
     const name = dto.nom.trim();
     if (!name) throw new BadRequestException('Saisissez un nom de dossier.');
+    let parentId: string | null = null;
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       await lockMediaFolder(tx, id);
+      parentId = (await tx.mediaFolder.findUniqueOrThrow({ where: { id }, select: { parentId: true } })).parentId;
+      // Le dossier lui-même est exclu : un simple changement de casse reste possible.
+      await assertFolderNameFree(tx, name, parentId, id);
       await tx.mediaFolder.update({ where: { id }, data: { name } });
+    }).catch(async (error: unknown) => {
+      throw violatesIndex(error, folderNameIndex) ? await folderNameConflict(this.prisma, name, parentId) : error;
     });
   }
 
@@ -273,10 +285,19 @@ export class MediaService {
       throw new BadRequestException('Confirmez la suppression du dossier.');
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
-      // Les deux clés étrangères replacent les éléments directs à la racine.
-      const deleted = await tx.mediaFolder.deleteMany({ where: { id } });
-      if (!deleted.count)
+      // Verrou exclusif : attend les imports et déplacements en cours vers ce dossier (FOR KEY SHARE des clés
+      // étrangères) et bloque les suivants, pour que le contrôle ci-dessous porte sur son contenu définitif.
+      const folder = await tx.$queryRaw<unknown[]>`SELECT id FROM media_folders WHERE id = ${id}::uuid FOR UPDATE`;
+      if (!folder.length)
         throw new NotFoundException('Ce dossier n’existe plus.');
+      // Les deux clés étrangères replacent les éléments directs à la racine : refus complet si un nom y est déjà pris.
+      const conflicts = await folderDeletionConflicts(tx, id);
+      if (conflicts.media.length || conflicts.folders.length) throw folderDeletionConflict(conflicts);
+      await tx.mediaFolder.delete({ where: { id } });
+    }).catch(async (error: unknown) => {
+      // Nom pris à la racine entre le contrôle et la suppression : la transaction est annulée en entier.
+      if (!violatesIndex(error, mediaNameIndex) && !violatesIndex(error, folderNameIndex)) throw error;
+      throw folderDeletionConflict(await folderDeletionConflicts(this.prisma, id));
     });
   }
 
@@ -292,6 +313,9 @@ export class MediaService {
         throw new NotFoundException(
           'Un des médias sélectionnés n’est plus disponible.',
         );
+      // Opération unique : un seul conflit de nom refuse tout le déplacement.
+      const conflicts = await moveConflicts(tx, dto.ids, dto.folderId);
+      if (conflicts.length) throw await moveConflict(tx, conflicts, dto.folderId);
       // Le classement ne modifie pas la version du fichier utilisée dans les URL.
       const ids = Prisma.join(items.map(({ id }) => Prisma.sql`${id}::uuid`));
       const updated = await tx.$executeRaw`
@@ -301,6 +325,10 @@ export class MediaService {
         throw new NotFoundException(
           'Un des médias sélectionnés n’est plus disponible.',
         );
+    }).catch(async (error: unknown) => {
+      // Violation levée par le SQL brut (P2010) : nom pris entre le contrôle et la mise à jour.
+      if (!violatesIndex(error, mediaNameIndex)) throw error;
+      throw await moveConflict(this.prisma, await moveConflicts(this.prisma, dto.ids, dto.folderId), dto.folderId);
     });
   }
 
@@ -358,16 +386,20 @@ export class MediaService {
   ) {
     if (!id && (!dto?.nom.trim() || (!dto.decorative && !dto.alt.trim())))
       throw new BadRequestException();
+    // Nom déjà pris : refus avant le réencodage, le traitement le plus coûteux.
+    if (!id && dto) await assertMediaNameFree(this.prisma, dto.nom.trim(), folderId);
     const image = await this.decode(buffer);
     return this.storeContent(actor, image, dto && {
       type: 'IMAGE', name: dto.nom.trim(), altText: dto.decorative ? '' : dto.alt.trim(), folderId,
     }, id);
   }
 
-  uploadPdf(actor: Principal, file: PdfUpload | undefined, dto: NamedDto, folderId?: string) {
+  async uploadPdf(actor: Principal, file: PdfUpload | undefined, dto: NamedDto, folderId?: string) {
     const { originalName, data } = validatePdfUpload(file);
+    const name = dto.nom.trim() || originalName;
+    await assertMediaNameFree(this.prisma, name, folderId);
     return this.storeContent(actor, { data, extension: 'pdf', format: 'PDF' }, {
-      type: 'PDF', name: dto.nom.trim() || originalName, originalName, folderId,
+      type: 'PDF', name, originalName, folderId,
     });
   }
 
@@ -478,6 +510,8 @@ export class MediaService {
         if (!id) {
           if (!creation) throw new BadRequestException();
           await lockMediaFolder(tx, creation.folderId);
+          // Second contrôle dans la transaction ; les aperçus de PDF portent le nom de leur source et sont exclus.
+          if (!creation.previewOfId) await assertMediaNameFree(tx, creation.name, creation.folderId);
           const item = await tx.media.create({
             data: {
               ...data,
@@ -512,6 +546,8 @@ export class MediaService {
         .findUnique({ where: { path } })
         .catch(() => undefined);
       if (stored === null) await this.remove(path);
+      if (creation && violatesIndex(error, mediaNameIndex))
+        throw await mediaNameConflict(this.prisma, creation.name, creation.folderId);
       throw error;
     }
     if (result.previous) {
@@ -522,16 +558,23 @@ export class MediaService {
   }
 
   update(actor: Principal, id: string, dto: MediaDto) {
-    if (!dto.nom.trim()) throw new BadRequestException();
+    const name = dto.nom.trim();
+    if (!name) throw new BadRequestException();
+    let folderId: string | null = null;
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       const item = await this.lock(tx, id, true);
       if (item.type === 'IMAGE' && !dto.decorative && !dto.alt.trim())
         throw new BadRequestException('Le texte alternatif est obligatoire.');
+      folderId = item.folderId;
+      // Contrôle seulement si le nom normalisé change : conserver son nom ou en changer la casse reste possible,
+      // et le texte alternatif d'une copie homonyme antérieure au lot 4 reste modifiable avant son traitement.
+      if (name.toLowerCase() !== item.name.trim().toLowerCase())
+        await assertMediaNameFree(tx, name, item.folderId, id);
       await tx.media.update({
         where: { id },
         data: {
-          name: dto.nom.trim(),
+          name,
           altText: item.type === 'IMAGE' ? (dto.decorative ? '' : dto.alt.trim()) : null,
         },
       });
@@ -543,6 +586,8 @@ export class MediaService {
         'UPDATE',
         'Métadonnées du média modifiées.',
       );
+    }).catch(async (error: unknown) => {
+      throw violatesIndex(error, mediaNameIndex) ? await mediaNameConflict(this.prisma, name, folderId) : error;
     });
   }
 

@@ -55,9 +55,9 @@ import {
 } from './content.dto.js';
 import { MediaService } from './media.service.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
-import { pdfMime } from './pdf-document.js';
+import { pdfDisposition, pdfMime } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
-import { gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
+import { GpxUploadDto, gpxSizeLimit, parseGpxUpload, TrailsService } from './trails.js';
 import { ImageUploadLimit, imageLimits } from '../image-input.js';
 import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
@@ -228,11 +228,12 @@ class PublicContentController {
   }
 
   private async gpxFile(id: string, blockId?: string) {
-    const { stream, size } = await this.trails.download(id, blockId);
+    const { stream, size, filename } = await this.trails.download(id, blockId);
     return new StreamableFile(stream, {
       length: size,
       type: 'application/gpx+xml',
-      disposition: 'attachment; filename="parcours.gpx"',
+      // Nom actuel du média, nettoyé par gpxDownloadName puis encodé (repli ASCII et filename* UTF-8).
+      disposition: pdfDisposition(filename, true),
     });
   }
 }
@@ -247,8 +248,9 @@ const uploadOptions = {
     parts: 5,
   },
 };
+// Un champ texte facultatif : le nom affiché du GPX.
 const gpxUploadOptions = {
-  limits: { fileSize: gpxSizeLimit, files: 1, fields: 0, parts: 2 },
+  limits: { fileSize: gpxSizeLimit, files: 1, fields: 1, fieldSize: 4096, parts: 3 },
 };
 
 @Injectable()
@@ -489,10 +491,11 @@ class AdminContentController {
   @UseInterceptors(FileInterceptor('file', gpxUploadOptions))
   uploadGpx(
     @CurrentUser() actor: Principal,
-    @UploadedFile() file?: { buffer: Buffer; originalname: string },
+    @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined,
+    @Body() dto: GpxUploadDto,
     @Query('folderId', new ParseUUIDPipe({ optional: true })) folderId?: string,
   ) {
-    return this.trails.upload(actor, file?.buffer, file?.originalname, folderId);
+    return this.trails.upload(actor, file?.buffer, file?.originalname, folderId, dto.nom);
   }
 
   @Patch('media/:id')
