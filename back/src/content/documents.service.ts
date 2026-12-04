@@ -16,6 +16,7 @@ import type { DocumentUpload } from './document-input.js';
 import { inspectDocument } from './document-worker.js';
 import { pdfDisposition, pdfMime, validatePdfUpload } from './pdf-document.js';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
+import { assertMediaNameFree, mediaNameConflict, mediaNameIndex, violatesIndex } from './media-names.js';
 
 export const documentLibrary = { type: 'DOCUMENT', format: 'DOCUMENT', path: { startsWith: 'documents/' },
   document: { is: { blockedAt: null } } } satisfies Prisma.MediaWhereInput;
@@ -65,15 +66,20 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
     await this.processing;
   }
 
-  async upload(actor: Principal, file: DocumentUpload | undefined, name: string, folderId?: string) {
+  async upload(actor: Principal, file: DocumentUpload | undefined, displayName: string, folderId?: string) {
     let input: ReturnType<typeof validatedDocument>;
+    let name: string;
     try {
       input = validatedDocument(file);
+      name = displayName.trim() || input.originalName;
+      // Nom déjà pris : refus avant le contrôle structurel par le worker, le traitement le plus coûteux.
+      await assertMediaNameFree(this.prisma, name, folderId);
       if (isTextDocument(input.extension)) textPreview(input.data, input.extension);
       else await inspectDocument(input.data, input.extension);
     } catch (error) {
       // Refus par défaut : un contrôle structurel indisponible refuse l'import au lieu de l'accepter sans contrôle.
-      this.logger.warn({
+      // Un conflit de nom n'est pas un refus de format : il n'est pas journalisé comme tel.
+      if (!(error instanceof ConflictException)) this.logger.warn({
         event: error instanceof ServiceUnavailableException ? 'controle_document_indisponible' : 'document_refuse',
       });
       throw error;
@@ -86,12 +92,13 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
       return await this.prisma.$transaction(async tx => {
         await lockAdmin(tx, this.sessions, actor);
         await lockMediaFolder(tx, folderId);
+        await assertMediaNameFree(tx, name, folderId);
         const document = await tx.documentMedia.create({
           data: {
             extension: input.extension, mimeType: input.mimeType,
             uploadedBy: { connect: { id: actor.userId } },
             previewStatus: isTextDocument(input.extension) ? 'READY' : 'PENDING',
-            media: { create: { type: 'DOCUMENT', format: 'DOCUMENT', name: name.trim() || input.originalName,
+            media: { create: { type: 'DOCUMENT', format: 'DOCUMENT', name,
               originalName: input.originalName, path, sizeBytes: BigInt(input.data.length), folderId } },
           },
           include: { media: true },
@@ -103,6 +110,7 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
       // Une réponse PostgreSQL perdue après le commit ne doit pas faire supprimer l'original.
       const saved = await this.prisma.media.findUnique({ where: { path }, select: { id: true } }).catch(() => undefined);
       if (saved === null) await unlink(resolveDocumentPath(path)).catch(() => {});
+      if (violatesIndex(error, mediaNameIndex)) throw await mediaNameConflict(this.prisma, name, folderId);
       throw error;
     }
   }

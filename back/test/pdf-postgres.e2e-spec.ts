@@ -78,7 +78,7 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
     userId = user.id;
     const media = await prisma.media.create({
       data: {
-        name: 'Programme',
+        name: `Programme ${randomUUID()}`,
         originalName: 'programme.pdf',
         type: 'PDF',
         format: 'PDF',
@@ -190,7 +190,7 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
     const versionId = article.versions[0].id;
     const image = await prisma.media.create({
       data: {
-        name: 'Image de test',
+        name: `Image de test ${randomUUID()}`,
         type: 'IMAGE',
         format: 'PNG',
         path: `content/${randomUUID()}.png`,
@@ -223,7 +223,8 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
   it('conserve le PDF source des visuels et contrôle les accès de chaque bloc publié', async () => {
     const makeMedia = (type: 'IMAGE' | 'PDF', previewOfId?: string) => prisma.media.create({
       data: {
-        name: 'Visuel de recette', type, format: type === 'PDF' ? 'PDF' : 'PNG',
+        // Noms distincts : la source et l'image libre sont soumises à l'unicité des noms (lot 4).
+        name: `Visuel de recette ${randomUUID()}`, type, format: type === 'PDF' ? 'PDF' : 'PNG',
         path: `content/${randomUUID()}.${type === 'PDF' ? 'pdf' : 'png'}`,
         sizeBytes: 1, previewOfId,
       },

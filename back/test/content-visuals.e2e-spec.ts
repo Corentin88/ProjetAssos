@@ -11,6 +11,9 @@ import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 
+// Contrôles d'unicité des noms (lot 4) : aucun homonyme dans ces scénarios simulés.
+const nameCheck = (query?: TemplateStringsArray) => Boolean(query?.join('').includes('lower(btrim('));
+
 const adminUrl = '/api/v1/admin/content';
 const mediaOne = '00000000-0000-4000-a000-000000000001';
 const mediaTwo = '00000000-0000-4000-a000-000000000002';
@@ -75,7 +78,7 @@ function storage() {
     }));
   };
   const tx = {
-    $queryRaw: vi.fn(),
+    $queryRaw: vi.fn((query?: TemplateStringsArray): Promise<unknown> => Promise.resolve(nameCheck(query) ? [] : undefined)),
     homeBanner: { findUnique: vi.fn().mockResolvedValue(null) },
     category: {
       count: vi.fn().mockResolvedValue(0),
@@ -92,7 +95,7 @@ function storage() {
       ),
       findFirst: vi.fn(({ where }) =>
         [mediaOne, mediaTwo].includes(where.id)
-          ? { id: where.id, type: 'IMAGE' }
+          ? { id: where.id, type: 'IMAGE', name: 'Ancienne image' }
           : null,
       ),
       findMany: vi.fn().mockResolvedValue([]),
@@ -190,7 +193,7 @@ describe('Visuels de catégories et blocs article (e2e)', () => {
         .expect(201);
       expect(response.body.visual).toEqual({ icon });
     }
-    db.tx.$queryRaw.mockResolvedValue([{ id: mediaOne }]);
+    db.tx.$queryRaw.mockImplementation((query?: TemplateStringsArray) => Promise.resolve(nameCheck(query) ? [] : [{ id: mediaOne }]));
     const folder = await api()
       .post(`${adminUrl}/media-folders`)
       .set('Authorization', authorization)

@@ -68,11 +68,12 @@ describe('AppController (e2e)', () => {
     const path = `/api/v1/articles/${id}/blocks/${id}/gpx`;
     const token = (await app.get(SessionService).access(id, id)).accessToken;
     const download = vi.spyOn(app.get(TrailsService), 'download')
-      .mockResolvedValueOnce({ stream: Readable.from(['<gpx/>']), size: 6 });
+      .mockResolvedValueOnce({ stream: Readable.from(['<gpx/>']), size: 6, filename: 'Lac été.gpx' });
     findSession.mockResolvedValueOnce({ user: { role: 'USER' } }).mockResolvedValueOnce(null);
+    // Nom du média : repli ASCII et forme UTF-8 (RFC 5987), sans en-tête injectable.
     await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' })
       .expect(200)
-      .expect('Content-Disposition', 'attachment; filename="parcours.gpx"')
+      .expect('Content-Disposition', "attachment; filename=\"Lac _t_.gpx\"; filename*=UTF-8''Lac%20%C3%A9t%C3%A9.gpx")
       .expect('Content-Type', /application\/gpx\+xml/);
     await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' }).expect(401);
     expect(download).toHaveBeenCalledExactlyOnceWith(id, id);

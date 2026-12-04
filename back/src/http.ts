@@ -17,6 +17,7 @@ import { RuntimeConfig } from './config/runtime.module.js';
 import { ContentInputError } from './content/content-input.error.js';
 import { ImageRejectedError } from './image-input.js';
 import { DocumentRejectedError } from './content/document-input.js';
+import { NameConflictError } from './content/media-names.js';
 import { RetryLaterError } from './retry-later.error.js';
 import { GoogleAccountAlreadyLinkedError } from './auth/google-account-already-linked.error.js';
 import {
@@ -120,6 +121,7 @@ class ApiErrors implements ExceptionFilter {
         error instanceof PasswordValidationError ||
         error instanceof ImageRejectedError ||
         error instanceof DocumentRejectedError ||
+        error instanceof NameConflictError ||
         error instanceof RetryLaterError
           ? error.message
           : (labels[status] ?? 'Erreur interne.'),
@@ -142,7 +144,8 @@ export function configureHttp(app: INestApplication) {
   app.enableCors({
     origin: config.frontOrigin,
     credentials: true,
-    exposedHeaders: ['Retry-After'],
+    // Content-Disposition : nom des fichiers téléchargés (GPX notamment), lu par le front sur une autre origine en développement.
+    exposedHeaders: ['Retry-After', 'Content-Disposition'],
     allowedHeaders: ['Authorization', 'Content-Type'],
     // Les requêtes authentifiées déclenchent une requête préalable OPTIONS. Sans durée explicite, Chrome
     // ne la conserve que 5 s : chaque vignette de la médiathèque en provoquait une. 10 minutes pour la

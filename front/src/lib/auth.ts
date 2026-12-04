@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import type { ApiAvatar, Avatar, PublicNameFormat, User } from '../types'
 import { memoriserRetourGoogle } from './auth-return'
+import { attachmentName } from './downloadName'
 import { imageTransferTimeoutMs } from './imageFiles'
 
 const api = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '')
@@ -132,7 +133,12 @@ export async function request<T>(path: string, method = 'GET', data?: object, to
     throw new ApiError(response.status, message, Math.max(0, Number(response.headers.get('Retry-After')) || 0))
   }
   if (response.status === 204 || response.status === 202) return undefined as T
-  if (binary) return await response.blob() as T
+  if (binary) {
+    // Nom proposé par le serveur (Content-Disposition) : le fichier reçu est alors un File nommé.
+    const blob = await response.blob()
+    const name = attachmentName(response.headers.get('Content-Disposition'))
+    return (name ? new File([blob], name, { type: blob.type }) : blob) as T
+  }
   return (await response.json()) as T
 }
 

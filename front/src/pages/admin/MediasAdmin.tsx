@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileText, FolderPlus, Import, Route } from 'lucide-react'
+import { FileText, FolderPlus, Import, Route, Trash2 } from 'lucide-react'
 import type { FormEvent } from 'react'
 import type { LibraryDetails, LibraryItem } from '../../types'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
@@ -16,13 +16,14 @@ import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Modal } from '../../components/ui/overlay'
 import { ApiError, authErrorMessage, protectedRequest } from '../../lib/auth'
 import { useResource } from '../../lib/community'
-import { createMediaFolder, removeMedia, replaceMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
+import { createMediaFolder, loadContent, removeMedia, replaceMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
+import { deleteSequentially, deletionSummary } from '../../lib/mediaDeletion'
 import { useDb } from '../../lib/contentStore'
 import { formatDate, formatTaille } from '../../lib/format'
 import { useToast } from '../../hooks/useToast'
 import { imageAlternative } from '../../lib/imageAlternative'
 
-type Action = 'import' | 'create-folder' | 'rename-folder' | 'delete-folder' | 'move' | 'edit' | 'replace' | 'delete' | 'classify'
+type Action = 'import' | 'create-folder' | 'rename-folder' | 'delete-folder' | 'move' | 'edit' | 'replace' | 'delete' | 'delete-selection' | 'classify'
 const titles: Record<Action, string> = {
   import: 'Importer des médias',
   'create-folder': 'Créer un dossier',
@@ -32,6 +33,7 @@ const titles: Record<Action, string> = {
   edit: 'Modifier les métadonnées',
   replace: 'Remplacer le fichier image',
   delete: 'Supprimer le média',
+  'delete-selection': 'Supprimer la sélection',
   classify: 'Catégories et tags du média',
 }
 
@@ -48,6 +50,8 @@ export function MediasAdmin() {
   const [operation, setOperation] = useState<{ action: Action; ids?: string[] }>()
   const details = useResource<LibraryDetails>(activeId ? `${libraryUrl}/media/${activeId}` : undefined, true)
   const heading = useRef<HTMLHeadingElement>(null)
+  // Noms des médias cochés, mémorisés au moment du choix : la sélection peut couvrir plusieurs pages.
+  const selectedNames = useRef(new Map<string, string>())
 
   function openItem(item: LibraryItem) {
     setActiveId(item.id)
@@ -58,6 +62,8 @@ export function MediasAdmin() {
   }, [activeId])
 
   function toggle(id: string) {
+    const name = results.data?.items.find(entry => entry.id === id)?.nom
+    if (name) selectedNames.current.set(id, name)
     setSelected(previous => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
@@ -66,20 +72,24 @@ export function MediasAdmin() {
     })
   }
 
-  async function afterWrite(action: Action, ids: string[] = []) {
+  /** keepOpen : bilan partiel d'une suppression multiple, affiché dans la fenêtre au lieu d'une notification. */
+  async function afterWrite(action: Action, ids: string[] = [], message?: string, keepOpen = false) {
     if (action === 'delete') {
       setActiveId(undefined)
       setSelected(previous => new Set([...previous].filter(id => id !== activeId)))
     }
-    if (action === 'move') setSelected(previous => new Set([...previous].filter(id => !ids.includes(id))))
+    // Seuls les médias supprimés (ou déjà absents) quittent la sélection ; les médias conservés y restent.
+    if (action === 'move' || action === 'delete-selection') setSelected(previous => new Set([...previous].filter(id => !ids.includes(id))))
+    if (action === 'delete-selection' && activeId && ids.includes(activeId)) setActiveId(undefined)
     if (action === 'delete-folder') library.setFolder(current?.parentId ?? 'unfiled')
     await Promise.all([
       results.refresh(),
       action.endsWith('folder') ? folders.refresh() : undefined,
-      action !== 'delete' ? details.refresh() : undefined,
+      action !== 'delete' && !(activeId && ids.includes(activeId)) ? details.refresh() : undefined,
     ])
+    if (keepOpen) return
     setOperation(undefined)
-    toast({
+    toast(message ?? {
       import: 'Import terminé.',
       'create-folder': 'Dossier créé.',
       'rename-folder': 'Dossier renommé.',
@@ -88,6 +98,7 @@ export function MediasAdmin() {
       edit: 'Métadonnées enregistrées.',
       replace: 'Image remplacée.',
       delete: 'Média supprimé.',
+      'delete-selection': 'Médias supprimés.',
       classify: 'Catégories et tags enregistrés.',
     }[action])
   }
@@ -115,6 +126,9 @@ export function MediasAdmin() {
         <p role="status">{selected.size} média{selected.size > 1 ? 's sélectionnés' : ' sélectionné'}</p>
         {selected.size === 1000 && <p>Limite de 1 000 médias par déplacement atteinte.</p>}
         <Button variant="secondaire" onClick={() => setOperation({ action: 'move', ids: [...selected] })}>Déplacer la sélection</Button>
+        <Button variant="danger" onClick={() => setOperation({ action: 'delete-selection', ids: [...selected] })}>
+          <Trash2 aria-hidden="true" className="h-5 w-5" /> Supprimer la sélection
+        </Button>
         <Button variant="blanc" onClick={() => setSelected(new Set())}>Annuler la sélection</Button>
       </div>}
       {activeId && <section aria-labelledby="media-details" className="min-w-0 rounded-2xl border border-line bg-white p-4 sm:p-6">
@@ -180,17 +194,18 @@ export function MediasAdmin() {
     </div>
     {operation?.action === 'import' ? <MediaImport library={library} type="ALL"
       onClose={() => setOperation(undefined)} onFinished={complete => complete ? afterWrite('import') : results.refresh()} />
-      : operation && <MediaAction operation={operation} library={library} item={item}
+      : operation && <MediaAction operation={operation} library={library} item={item} names={selectedNames.current}
         onDone={afterWrite} onClose={() => setOperation(undefined)} />}
   </>
 }
 
-function MediaAction({ operation, library, item, onClose, onDone }: {
+function MediaAction({ operation, library, item, names, onClose, onDone }: {
   operation: { action: Action; ids?: string[] }
   library: ReturnType<typeof useMediaLibrary>
   item?: LibraryDetails
+  names: ReadonlyMap<string, string>
   onClose: () => void
-  onDone: (action: Action, ids?: string[]) => Promise<void>
+  onDone: (action: Action, ids?: string[], message?: string, keepOpen?: boolean) => Promise<void>
 }) {
   const { action, ids } = operation
   const { categories, tags } = useDb()
@@ -204,7 +219,10 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
   const [file, setFile] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const destructive = action === 'delete' || action === 'delete-folder'
+  const [progress, setProgress] = useState('')
+  const [report, setReport] = useState('')
+  const destructive = action === 'delete' || action === 'delete-folder' || action === 'delete-selection'
+  const selection = (ids ?? []).map(id => ({ id, nom: names.get(id) ?? 'Média sans nom chargé' }))
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -243,6 +261,21 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
         case 'delete':
           if (item) await removeMedia(item.id)
           break
+        case 'delete-selection': {
+          // Endpoint individuel, requêtes successives : chaque suppression conserve ses contrôles serveur.
+          const result = await deleteSequentially(selection,
+            id => protectedRequest(`${libraryUrl}/media/${id}`, 'DELETE'),
+            done => setProgress(`Suppression ${done + 1} sur ${selection.length}…`))
+          // Une seule actualisation des contenus pour tout le lot, comme après une suppression individuelle.
+          if (result.deleted.length) await Promise.all([loadContent('public'), loadContent('admin')])
+          const removed = [...result.deleted, ...result.refused.filter(media => media.gone)].map(media => media.id)
+          const summary = deletionSummary(result)
+          if (result.refused.length) {
+            await onDone(action, removed, summary, true)
+            setReport(summary)
+          } else await onDone(action, removed, summary)
+          return
+        }
       }
       await onDone(action, ids)
     } catch (reason) {
@@ -251,8 +284,15 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
         : authErrorMessage(reason))
     } finally {
       setBusy(false)
+      setProgress('')
     }
   }
+
+  if (report) return <Modal open onClose={onClose} title="Bilan de la suppression">
+    <Alert kind="attention" title="Suppression partielle">{report}</Alert>
+    <p className="mt-3">Les médias conservés restent sélectionnés. Retirez leurs références avant de réessayer.</p>
+    <div className="mt-4 flex justify-end"><Button onClick={onClose}>Fermer</Button></div>
+  </Modal>
 
   return <Modal open onClose={() => { if (!busy) onClose() }} title={titles[action]} preventClose={busy}>
     <form onSubmit={submit}>
@@ -292,11 +332,18 @@ function MediaAction({ operation, library, item, onClose, onDone }: {
         </>}
         {action === 'delete-folder' && <p className="break-words">Les médias de « {folder?.name} » passeront dans « Non classés ». Ses sous-dossiers remonteront à la racine avec leur contenu.</p>}
         {action === 'delete' && <p className="break-words">Le fichier « {item?.nom} » sera effacé définitivement.</p>}
+        {action === 'delete-selection' && <>
+          <p>{selection.length > 1 ? `Ces ${selection.length} médias seront effacés définitivement` : 'Ce média sera effacé définitivement'}, avec leurs aperçus. Cette action est irréversible. Les médias utilisés dans un contenu seront conservés.</p>
+          <ul className="max-h-48 list-disc overflow-auto pl-5 text-sm [overflow-wrap:anywhere]">
+            {selection.map(media => <li key={media.id}>{media.nom}</li>)}
+          </ul>
+          {progress && <p role="status" className="font-bold">{progress}</p>}
+        </>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="blanc" onClick={onClose}>Annuler</Button>
           <Button type="submit" variant={destructive ? 'danger' : 'primaire'}
             disabled={busy || (action === 'replace' && !file)}>
-            {busy ? 'Enregistrement…' : destructive ? 'Confirmer la suppression'
+            {busy ? (action === 'delete-selection' ? 'Suppression…' : 'Enregistrement…') : destructive ? 'Confirmer la suppression'
               : action === 'move' ? 'Déplacer' : 'Enregistrer'}
           </Button>
         </div>

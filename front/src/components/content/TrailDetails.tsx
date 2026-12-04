@@ -62,7 +62,8 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
       const url = URL.createObjectURL(file)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'parcours.gpx'
+      // Nom du média fourni par le serveur ; « parcours.gpx » seulement si l'en-tête est absent.
+      link.download = file instanceof File && file.name ? file.name : 'parcours.gpx'
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (error) { setError(authErrorMessage(error)) }

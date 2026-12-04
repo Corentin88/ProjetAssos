@@ -5,7 +5,8 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import type { SessionService } from '../auth/session.service.js';
 import type { PrismaService } from '../prisma/prisma.module.js';
 import { openStoredFile, readStoredFile } from '../stored-file.js';
-import { TrailsService } from './trails.js';
+import { gpxDownloadName, TrailsService } from './trails.js';
+import { pdfDisposition } from './pdf-document.js';
 
 // Lecture simulée au niveau de stored-file : le test ne dépend pas des appels système sous-jacents.
 vi.mock('../stored-file.js', async (importOriginal) => ({
@@ -24,7 +25,7 @@ function original(withAltitudes = false) {
     '</trkseg></trk></gpx>');
 }
 
-function fixture(bytes: Buffer<ArrayBuffer>, elevations: Prisma.JsonValue, allowed = true) {
+function fixture(bytes: Buffer<ArrayBuffer>, elevations: Prisma.JsonValue, allowed = true, name = 'Lac vert.gpx') {
   streamOriginal.mockImplementation(() => Readable.from([bytes]));
   vi.mocked(readStoredFile).mockResolvedValue(bytes);
   vi.mocked(openStoredFile).mockResolvedValue({
@@ -36,7 +37,7 @@ function fixture(bytes: Buffer<ArrayBuffer>, elevations: Prisma.JsonValue, allow
     : null);
   const prisma = {
     articleBlock: { findFirst },
-    media: { findFirst: vi.fn().mockResolvedValue({ path: `trails/${id}.gpx`, gpxElevations: elevations }) },
+    media: { findFirst: vi.fn().mockResolvedValue({ path: `trails/${id}.gpx`, gpxElevations: elevations, name }) },
   } as unknown as PrismaService;
   const service = new TrailsService(prisma, {} as SessionService);
   return { service, findFirst };
@@ -95,6 +96,41 @@ describe('Téléchargement automatique du GPX publié', () => {
     }));
     expect(readStoredFile).not.toHaveBeenCalled();
     expect(openStoredFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('Nom du GPX téléchargé', () => {
+  it('reprend le nom actuel du média, pour l’original comme pour la variante enrichie', async () => {
+    const { service } = fixture(original(true), null, true, '2026-11-03 9 Km Pres Francais.gpx');
+    expect((await service.download(id, id)).filename).toBe('2026-11-03 9 Km Pres Francais.gpx');
+    const enriched = fixture(original(), [[0, 0, 348.83], [0, 1, 432.93]], true, 'Mon parcours renommé');
+    expect((await enriched.service.download(id, id)).filename).toBe('Mon parcours renommé.gpx');
+  });
+
+  it.each([
+    ['lac_vert.gpx', 'lac_vert.gpx'],
+    ['Mon_parcours.gpx', 'Mon_parcours.gpx'],
+    ['Randonnée du Hohneck', 'Randonnée du Hohneck.gpx'],
+    ['SORTIE.GPX', 'SORTIE.gpx'],
+    ['double.gpx.GPX', 'double.gpx'],
+    ['  espaces  .gpx  ', 'espaces.gpx'],
+    ['../../etc/passwd', '.._.._etc_passwd.gpx'],
+    ['a<b>c:d"e|f?g*h\\i', 'a_b_c_d_e_f_g_h_i.gpx'],
+    ['ligne\r\nContent-Type: text/html', 'ligneContent-Type_ text_html.gpx'],
+    ['fin.', 'fin.gpx'],
+    ['CON', 'parcours.gpx'],
+    ['nul.gpx', 'parcours.gpx'],
+    ['.gpx', 'parcours.gpx'],
+    ['\u0007', 'parcours.gpx'],
+  ])('nettoie %j en %j', (name, expected) => {
+    expect(gpxDownloadName(name)).toBe(expected);
+  });
+
+  it('borne la longueur et produit un en-tête sans retour à la ligne, en UTF-8', () => {
+    expect(gpxDownloadName('é'.repeat(300))).toBe(`${'é'.repeat(200)}.gpx`);
+    const header = pdfDisposition(gpxDownloadName('Été\r\nSet-Cookie: x=1'), true);
+    expect(header).not.toMatch(/[\r\n]/);
+    expect(header).toBe(`attachment; filename="_t_Set-Cookie_ x_1.gpx"; filename*=UTF-8''%C3%89t%C3%A9Set-Cookie_%20x%3D1.gpx`);
   });
 });
 

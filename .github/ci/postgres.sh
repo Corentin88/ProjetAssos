@@ -68,6 +68,7 @@ done 3<<'BASES'
 account-transitions-postgres 2B3 projetassos_2b3_test
 acid-postgres ACID projetassos_acid_test
 contact-reply-postgres R02 projetassos_r02_diagnostic
+media-names-postgres MEDIA_NAMES projetassos_media_names_test
 password-reset-postgres 2B1 projetassos_2b1_test
 pdf-postgres PDF projetassos_pdf_diagnostic
 public-content-volume-postgres VOLUME projetassos_volume_test
