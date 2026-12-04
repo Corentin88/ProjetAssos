@@ -3,11 +3,12 @@ import type { LatLngBoundsLiteral, LatLngTuple, LeafletMouseEvent } from 'leafle
 import type { TrailMapPreview, TrailMapSettings, TrailSample } from '../../types'
 import { useResource } from '../../lib/community'
 import { formatNombre } from '../../lib/format'
+import { mapPresets } from '../../lib/mapBasemaps'
 import { defaultTrailMapSettings } from '../../lib/mapBlocks'
 import { Button } from '../ui/form'
 import { TrailProfile } from './TrailProfile'
-import { OsmMap } from './OsmMap'
-import type { OsmMapHandle } from './OsmMap'
+import { InteractiveMap } from './InteractiveMap'
+import type { InteractiveMapHandle } from './InteractiveMap'
 const slopeStyles = [
   ['down', '#15803D', 'Descente'],
   ['flat', '#EAB308', 'Plat ou pente faible'],
@@ -85,7 +86,7 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
   showMapLinks: boolean
 }) {
   const geometry = useMemo(() => routeGeometry(segments), [segments])
-  const [handle, setMap] = useState<OsmMapHandle>()
+  const [handle, setMap] = useState<InteractiveMapHandle>()
   const map = handle?.map
   const [mode, setMode] = useState<TrailMapSettings['initialMode']>()
   const [profileOpen, setProfileOpen] = useState(false)
@@ -177,7 +178,8 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
 
   return (
     <figure className="min-w-0 rounded-xl border border-line bg-leaf-pale p-3">
-      <OsmMap label="Carte du tracé de randonnée" className="h-72 sm:h-96" onReady={setMap} onKeyDown={event => {
+      <InteractiveMap label="Carte du tracé de randonnée" className="h-72 sm:h-96" preset={mapPresets.trail}
+        onReady={setMap} onKeyDown={event => {
         if (!event.shiftKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
         event.preventDefault()
         event.stopPropagation()

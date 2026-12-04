@@ -1,15 +1,16 @@
 import type { LocationBlockFields } from '../../types'
 import { MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { OsmMap } from './OsmMap'
-import type { OsmMapHandle } from './OsmMap'
+import { mapPresets } from '../../lib/mapBasemaps'
+import { InteractiveMap } from './InteractiveMap'
+import type { InteractiveMapHandle } from './InteractiveMap'
 
 type MoveMarker = (latitude: number, longitude: number) => void
 
 function LocationBasemap({ latitude, longitude, label, onMove }: {
   latitude: number; longitude: number; label: string; onMove?: MoveMarker
 }) {
-  const [handle, setMap] = useState<OsmMapHandle>()
+  const [handle, setMap] = useState<InteractiveMapHandle>()
   useEffect(() => {
     if (!handle) return
     const { map, leaflet } = handle
@@ -32,7 +33,7 @@ function LocationBasemap({ latitude, longitude, label, onMove }: {
     const zoom = leaflet.control.zoom({ zoomInTitle: 'Zoom avant', zoomOutTitle: 'Zoom arrière' }).addTo(map)
     return () => { marker.remove(); zoom.remove() }
   }, [handle, latitude, longitude, onMove])
-  return <OsmMap label={label} className="h-64" onReady={setMap} />
+  return <InteractiveMap label={label} className="h-64" preset={mapPresets.location} onReady={setMap} />
 }
 
 export function LocationMap({ location, onMove }: { location: LocationBlockFields; onMove?: MoveMarker }) {
