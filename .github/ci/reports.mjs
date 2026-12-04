@@ -37,8 +37,8 @@ for (const [file, label] of postgresOnly ? reports.slice(-1) : reports) {
     const executed = new Set(result.testResults
       .filter((suite) => suite.assertionResults.some((test) => test.status === 'passed'))
       .map((suite) => basename(suite.name)));
-    if (suites.length < 7 || passed < 57 || suites.some((suite) => !executed.has(suite))) {
-      errors.push('Les sept suites PostgreSQL et les 57 tests de référence doivent être exécutés.');
+    if (suites.length < 8 || passed < 71 || suites.some((suite) => !executed.has(suite))) {
+      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 8 suites et 71 tests réussis).');
     }
   }
 }
