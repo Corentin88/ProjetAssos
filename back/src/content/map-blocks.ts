@@ -74,7 +74,9 @@ export function mapBlockInput(block: BlockDto, position: number, mapPreview: Map
       arrivalAt: arrival === null ? null : new Date(arrival).toISOString(),
       elevationGain: elevationGain ?? null, elevationLoss: elevationLoss ?? null,
       elevationMin: elevationMin ?? null, elevationMax: elevationMax ?? null, difficulty: difficulty ?? null,
-      visibility: trailVisibility(block.visibility), mapSettings: { ...mapSettings }, mapPreview, gpxMediaId: block.mediaId ?? null,
+      visibility: trailVisibility(block.visibility),
+      mapSettings: { slopes: mapSettings.slopes, profile: mapSettings.profile, initialMode: mapSettings.initialMode },
+      mapPreview, gpxMediaId: block.mediaId ?? null,
     } } satisfies Prisma.InputJsonObject,
   };
 }

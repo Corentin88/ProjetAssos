@@ -25,6 +25,11 @@ describe('Contrôle d’un document PDF', () => {
     });
   });
 
+  it('conserve le nom Unicode et retire uniquement le chemin et les contrôles ASCII', () => {
+    const originalname = 'dossier\\Programme 🗻\u0000\u007f.pdf';
+    expect(validatePdfUpload({ ...file, originalname }).originalName).toBe('Programme 🗻.pdf');
+  });
+
   it.each([
     { mimetype: 'text/html' },
     { originalname: 'Programme.exe' },

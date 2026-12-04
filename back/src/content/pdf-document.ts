@@ -14,12 +14,11 @@ export type PdfUpload = {
 };
 
 export function decodeFilename(filename: string) {
-  if (/[^\u0000-\u00ff]/.test(filename)) return filename;
+  const latin1 = Buffer.from(filename, 'latin1');
+  if (latin1.toString('latin1') !== filename) return filename;
   // Les navigateurs transmettent souvent le nom en UTF-8, lu comme Latin-1 par le multipart.
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(
-      Buffer.from(filename, 'latin1'),
-    );
+    return new TextDecoder('utf-8', { fatal: true }).decode(latin1);
   } catch {
     return filename;
   }
@@ -28,12 +27,11 @@ export function decodeFilename(filename: string) {
 export function validatePdfUpload(file?: PdfUpload) {
   if (!file?.buffer.length) throw new BadRequestException();
   if (file.buffer.length > pdfMaxBytes) throw new PayloadTooLargeException();
-  const originalName =
-    decodeFilename(file.originalname)
-      .split(/[/\\]/)
-      .at(-1)
-      ?.replace(/[\u0000-\u001f\u007f]/g, '')
-      .trim() ?? '';
+  const basename = decodeFilename(file.originalname).split(/[/\\]/).at(-1) ?? '';
+  const originalName = Array.from(basename).filter(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  }).join('').trim();
   if (
     file.mimetype !== pdfMime ||
     !/\.pdf$/i.test(originalName) ||

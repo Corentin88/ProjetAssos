@@ -113,7 +113,7 @@ function parseTrack(file: Buffer) {
         content = '';
       if (tag.uri !== namespace) return;
       if (path.length === 1)
-        metadata.creator = [...(tag.attributes.creator?.value.trim() ?? '')].slice(0, 80).join('');
+        metadata.creator = Array.from(tag.attributes.creator?.value.trim() ?? '').slice(0, 80).join('');
       if (location === 'gpx/wpt') metadata.waypoints++;
       if (tag.local === 'time') metadata.times = true;
       if (location === 'gpx/metadata/author' || location === 'gpx/author' || location === 'gpx/email') metadata.author = true;
@@ -153,7 +153,7 @@ function parseTrack(file: Buffer) {
     parser.on('closetag', (tag) => {
       const location = path.join('/');
       if (namePaths.includes(location) && content.trim() && !names.has(location))
-        names.set(location, [...content.trim()].slice(0, 255).join(''));
+        names.set(location, Array.from(content.trim()).slice(0, 255).join(''));
       const point = segment?.at(-1);
       if (point && pointPaths.some(path => location === path + '/ele')) {
         const raw = content.trim();
@@ -437,9 +437,14 @@ export class TrailsService {
   async data(tx: Prisma.TransactionClient, trail: TrailDto) {
     if (!trail.name.trim()) throw new ContentInputError('Renseignez le nom du parcours.');
     return {
-      ...trail,
       name: trail.name.trim(),
       description: trail.description.trim(),
+      distance: trail.distance,
+      elevationGain: trail.elevationGain,
+      elevationLoss: trail.elevationLoss,
+      duration: trail.duration,
+      difficulty: trail.difficulty,
+      gpxMediaId: trail.gpxMediaId,
       mapPreview: await this.blockPreview(tx, trail.gpxMediaId),
     };
   }
