@@ -318,6 +318,14 @@ jobs:
             | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
           compose up -d --wait --wait-timeout 120 --no-build pdf-worker document-worker back front
           compose exec -T document-worker python3 - < back/document-worker/smoke.py
+          # Exerce le client du backend avec ses droits réels sur le socket, sans import en base.
+          compose exec -T back node --input-type=module - <<'JS'
+          import { inspectDocument } from './dist/src/content/document-worker.js';
+          const sample = Buffer.from(String.raw`{\rtf1\ansi Validation ProjetAssos\par}`);
+          const pdf = await inspectDocument(sample, 'rtf', true);
+          if (pdf.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Aperçu documentaire invalide.');
+          console.log('Socket documentaire : conversion RTF réussie depuis le backend.');
+          JS
           compose ps
       - name: Recueillir le diagnostic Compose
         if: failure() && steps.credentials.outcome == 'success'
