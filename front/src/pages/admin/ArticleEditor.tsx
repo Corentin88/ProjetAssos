@@ -32,6 +32,7 @@ import { CategoryEditDialog } from '../../components/admin/CategoryEditDialog'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
 import { BlockView, estLienAutorise, youtubeId } from '../../components/content/BlockRenderer'
+import { formattingError } from '../../lib/richText'
 import { Button, Field, Input, Select, buttonClasses } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
@@ -110,6 +111,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
     const publication = mode !== 'draft' || existant?.statut === 'programme'
     if (publication && !titre.trim()) errors['art-titre'] = 'Renseignez le titre de l’article.'
     for (const block of blocks) {
+      const richError = formattingError(block.format)
+      if (richError) errors[`blk-${block.id}`] = richError
       const url = block.url?.trim() ?? ''
       if (block.type === 'image' && (!block.mediaId || (!block.decorative && !block.alt?.trim())))
         errors[`blk-alt-${block.id}`] = 'Choisissez une image et renseignez son texte alternatif.'
@@ -131,7 +134,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
         errors[`blk-${block.id}`] = url ? 'Saisissez une adresse YouTube valide.' : 'Renseignez l’adresse de la vidéo YouTube.'
       if (block.type === 'lien' && (url ? !estLienAutorise(url) : publication))
         errors[`blk-url-${block.id}`] = url ? 'Saisissez une adresse de lien valide.' : 'Renseignez l’adresse du lien.'
-      if (block.type === 'liste') {
+      if (block.type === 'liste' && !block.format?.richItems) {
         const items = block.items?.filter(item => item.trim()) ?? []
         if (items.length > 100 || items.some(item => Array.from(item).length > 4000))
           errors[`blk-${block.id}`] = 'Limitez la liste à 100 éléments de 4 000 caractères chacun.'

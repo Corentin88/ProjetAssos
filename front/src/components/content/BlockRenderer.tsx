@@ -10,14 +10,11 @@ import { BlockCarousel } from './BlockCarousel'
 import { PdfActions } from './PdfActions'
 import { PdfReader } from './PdfReader'
 import { YouTubeVideo } from './YouTubeVideo'
+import { estLienAutorise, estLienInterne, lireAdresse } from '../../lib/contentLinks'
+import { RichText } from './RichText'
+import { defaultRichColor, plainRichText } from '../../lib/richText'
 
-function lireAdresse(url: string): URL | null {
-  try {
-    return new URL(url)
-  } catch {
-    return null
-  }
-}
+export { estLienAutorise } from '../../lib/contentLinks'
 
 /** Extrait l'identifiant YouTube d'une URL (§19 : vérification de l'URL) */
 export function youtubeId(url: string | undefined): string | null {
@@ -32,17 +29,6 @@ export function youtubeId(url: string | undefined): string | null {
       : adresse.pathname.match(/^\/(?:embed|shorts)\/([^/]+)$/)?.[1]
   }
   return id && /^[\w-]{11}$/.test(id) ? id : null
-}
-
-export function estLienInterne(url: string) {
-  return /^\/(?![\/\\])[^\\\r\n\t]*$/.test(url)
-}
-
-export function estLienAutorise(url: string) {
-  if (estLienInterne(url)) return true
-  const adresse = lireAdresse(url)
-  return Boolean(adresse && !adresse.username && !adresse.password
-    && ['http:', 'https:', 'mailto:', 'tel:'].includes(adresse.protocol))
 }
 
 /** Rendu public d'une liste de blocs (§18) */
@@ -60,6 +46,13 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
   const Titre = sousPage ? 'h2' : 'h3'
   const SousTitre = sousPage ? 'h3' : 'h4'
   const pdfPath = articleId ? `${adminPreview ? '/admin/content' : ''}/articles/${articleId}/blocks/${block.id}/pdf` : undefined
+  const format = block.format
+  const textAttributes = {
+    'data-rich-align': format?.alignment,
+    'data-rich-color': articleId || adminPreview ? defaultRichColor : undefined,
+  }
+  const richText = <RichText segments={format?.richText} fallback={block.text} />
+  const retours = format?.richText ? 'whitespace-pre-line' : ''
   switch (block.type) {
     case 'document':
       return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} /> : null
@@ -71,11 +64,11 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
     case 'localisation':
       return block.location ? <LocationDetails location={block.location} /> : null
     case 'titre':
-      return <Titre className="mt-8 text-forest first:mt-0">{block.text}</Titre>
+      return <Titre {...textAttributes} className={`mt-8 text-forest first:mt-0 ${retours}`}>{richText}</Titre>
     case 'sous-titre':
-      return <SousTitre className="text-forest">{block.text}</SousTitre>
+      return <SousTitre {...textAttributes} className={`text-forest ${retours}`}>{richText}</SousTitre>
     case 'paragraphe':
-      return <p className="whitespace-pre-line text-base leading-relaxed sm:text-lg">{block.text}</p>
+      return <p {...textAttributes} className="whitespace-pre-line text-base leading-relaxed sm:text-lg">{richText}</p>
     case 'carrousel':
       return <BlockCarousel slides={block.slides ?? []} pdfPath={pdfPath} secure={adminPreview} />
     case 'pdf': {
@@ -143,14 +136,19 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
         </figure>
       )
     }
-    case 'liste':
+    case 'liste': {
+      const List = format?.ordered ? 'ol' : 'ul'
+      const items = format?.richItems?.map(({ segments }) => ({ segments, text: plainRichText(segments) }))
+        ?? (block.items ?? []).map(text => ({ segments: undefined, text }))
       return (
-        <ul className="text-base leading-relaxed marker:text-forest sm:text-lg">
-          {(block.items ?? []).filter(item => item.trim() !== '').map((item, i) => (
-            <li key={i}>{item}</li>
+        <List {...textAttributes} start={format?.ordered ? format.start : undefined}
+          className={`text-base leading-relaxed marker:text-forest sm:text-lg ${format?.richItems ? 'whitespace-pre-line' : ''} ${format?.ordered ? 'list-decimal ps-7' : ''}`}>
+          {items.filter(item => item.text.trim() !== '').map(({ segments, text }, i) => (
+            <li key={i}><RichText segments={segments} fallback={text} /></li>
           ))}
-        </ul>
+        </List>
       )
+    }
     case 'lien': {
       const url = block.url?.trim() ?? ''
       const libelle = block.text || url
@@ -169,7 +167,7 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
       )
     }
     case 'citation':
-      return <blockquote className="text-base leading-relaxed sm:text-lg">{block.text}</blockquote>
+      return <blockquote {...textAttributes} className={`text-base leading-relaxed sm:text-lg ${retours}`}>{richText}</blockquote>
     default:
       return null
   }

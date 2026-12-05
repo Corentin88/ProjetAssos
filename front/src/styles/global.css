@@ -12,6 +12,40 @@
   --text-color-leaf-pale: var(--affichage-texte-inverse, var(--color-leaf-pale));
 }
 
+[data-rich-color='forest'] { color: var(--color-forest); }
+[data-rich-color='ochre'] { color: var(--color-ocre-dark); }
+[data-rich-color='brick'] { color: var(--color-brique); }
+/* Le nuancier, l’éditeur et le rendu public emploient les mêmes nuances. */
+[data-rich-color='blue'] { color: var(--rich-color-blue); }
+[data-rich-color='navy'] { color: var(--rich-color-navy); }
+[data-rich-color='turquoise'] { color: var(--rich-color-turquoise); }
+[data-rich-color='orange'] { color: var(--rich-color-orange); }
+[data-rich-color='yellow'] { color: var(--rich-color-yellow); }
+[data-rich-color='purple'] { color: var(--rich-color-purple); }
+[data-rich-color='pink'] { color: var(--rich-color-pink); }
+[data-rich-color='brown'] { color: var(--rich-color-brown); }
+[data-rich-color='gray'] { color: var(--rich-color-gray); }
+[data-rich-color='neutral'] { color: var(--rich-color-neutral); }
+[data-rich-color='neutral-muted'] { color: var(--rich-color-neutral-muted); }
+html[data-contraste-renforce] [data-rich-color='ochre'] { color: var(--color-ocre); }
+[data-rich-align='left'] { text-align: left; }
+[data-rich-align='center'] { text-align: center; }
+[data-rich-align='right'] { text-align: right; }
+[data-rich-align='justify'] { text-align: justify; }
+.rich-link { text-decoration: underline; text-underline-offset: .15em; }
+.rich-link:hover { text-decoration-thickness: .14em; }
+.rich-editor .ProseMirror {
+  min-height: 3.125rem;
+  padding: .5rem .75rem;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.rich-editor[data-list-editor] .ProseMirror > p + p {
+  margin-top: .25rem;
+  border-top: 1px solid var(--color-line);
+  padding-top: .25rem;
+}
+
 @theme {
   /* Palette nature revisitée — identité commune du site public et de
      l'administration (verts profonds, accents chauds, fonds apaisés).
@@ -215,6 +249,10 @@
     list-style: disc;
     padding-left: 1.75rem;
   }
+  .block-content ol {
+    list-style: decimal;
+    padding-inline-start: 1.75rem;
+  }
   .block-content li + li {
     margin-top: 0.5rem;
   }
@@ -262,12 +300,34 @@
 
 :root {
   --affichage-surface: #fff;
+  --rich-color-blue: #1551a1;
+  --rich-color-navy: #27376c;
+  --rich-color-turquoise: #00645e;
+  --rich-color-orange: #a1420c;
+  --rich-color-yellow: #735600;
+  --rich-color-purple: #63358b;
+  --rich-color-pink: #9b2861;
+  --rich-color-brown: #694330;
+  --rich-color-gray: #505b68;
+  --rich-color-neutral: #000;
+  --rich-color-neutral-muted: #2d2d2d;
   color-scheme: light;
 }
 
 html[data-theme-affichage='sombre'] {
   color-scheme: dark;
   --affichage-surface: #202b24;
+  --rich-color-blue: #9dcbff;
+  --rich-color-navy: #b2bdf4;
+  --rich-color-turquoise: #71d7cc;
+  --rich-color-orange: #ffad78;
+  --rich-color-yellow: #f0cc5c;
+  --rich-color-purple: #d5aff8;
+  --rich-color-pink: #ffa9d3;
+  --rich-color-brown: #d8af92;
+  --rich-color-gray: #bac5d2;
+  --rich-color-neutral: #fff;
+  --rich-color-neutral-muted: #e5e5e5;
   --affichage-fond-forest: #285d43;
   --affichage-fond-leaf: #326042;
   --affichage-fond-ocre: #80471b;
@@ -300,6 +360,16 @@ html[data-theme-affichage='sombre'] {
 
 html[data-contraste-renforce][data-theme-affichage='clair'] {
   --color-bark: #101710;
+  --rich-color-blue: #123b7c;
+  --rich-color-navy: #1b2854;
+  --rich-color-turquoise: #004e48;
+  --rich-color-orange: #783004;
+  --rich-color-yellow: #543e00;
+  --rich-color-purple: #492468;
+  --rich-color-pink: #752047;
+  --rich-color-brown: #4e2f20;
+  --rich-color-gray: #37414e;
+  --rich-color-neutral-muted: #242424;
   --color-mist: #26352c;
   --color-forest: #123b29;
   --color-leaf: #275535;
@@ -313,6 +383,16 @@ html[data-contraste-renforce][data-theme-affichage='clair'] {
 
 html[data-contraste-renforce][data-theme-affichage='sombre'] {
   --affichage-surface: #101612;
+  --rich-color-blue: #c4e0ff;
+  --rich-color-navy: #d0d8ff;
+  --rich-color-turquoise: #9deddf;
+  --rich-color-orange: #ffcfaa;
+  --rich-color-yellow: #ffe595;
+  --rich-color-purple: #edceff;
+  --rich-color-pink: #ffc8e6;
+  --rich-color-brown: #f0cbb3;
+  --rich-color-gray: #dbe3ec;
+  --rich-color-neutral-muted: #ededed;
   --color-sand: #090d0a;
   --color-admin: #090d0a;
   --color-bark: #fff;

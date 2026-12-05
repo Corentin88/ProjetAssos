@@ -163,6 +163,76 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
   const gpx = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Recette" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>
     <trkpt lat="48.10" lon="7.10"><ele>400</ele></trkpt><trkpt lat="48.11" lon="7.12"><ele>450</ele></trkpt></trkseg></trk></gpx>`);
 
+  it('refuse les liens dangereux, attributs HTML et couleurs libres envoyés directement à l’API', async () => {
+    const root = `${admin}/content/articles`;
+    const titre = 'Payload enrichi refusé';
+    const input = { titre, categorieIds: [], tagIds: [], coverMediaId: null };
+    for (const segment of [
+      { text: 'Lien', href: 'javascript:alert(1)' },
+      { text: 'Lien', onclick: 'alert(1)' },
+      { text: 'Couleur', color: '#ffeb00' },
+    ]) {
+      await as(api().post(root), adminA).send({ ...input,
+        blocks: [{ type: 'paragraphe', format: { richText: [segment] } }],
+      }).expect(400);
+    }
+    expect(await prisma.articleVersion.count({ where: { title: titre } })).toBe(0);
+  });
+
+  it('conserve la mise en forme à travers le brouillon, la publication, la restauration et la programmation', async () => {
+    const root = `${admin}/content/articles`;
+    const format = { richText: [{ text: 'Compte rendu.', marks: ['bold', 'italic'], href: '/actualites' }], alignment: 'center' };
+    const colors = [
+      'forest', 'brick', 'ochre', 'blue', 'navy', 'turquoise', 'orange', 'yellow', 'purple', 'pink', 'brown', 'gray',
+      'neutral', 'neutral-muted',
+    ];
+    const list = { ordered: true, start: 4, richItems: colors.map(color => ({
+      segments: [{ text: color, marks: ['sup'], color }],
+    })) };
+    const input = {
+      titre: 'Récit enrichi', categorieIds: [], tagIds: [], coverMediaId: null,
+      blocks: [{ type: 'paragraphe', format }, { type: 'liste', format: list }],
+    };
+    const getAdmin = async (id: string) => {
+      const { body } = await as(api().get(`${admin}/content`), adminA).expect(200);
+      return body.articles.find((item: { id: string }) => item.id === id);
+    };
+    const created = await as(api().post(root), adminA).send(input).expect(201);
+    const articleId = created.body.id as string;
+    const path = `${root}/${articleId}`;
+    const action = (action: string, extra = {}) => as(api().post(`${path}/actions`), adminA).send({ action, ...extra }).expect(200);
+    expect(created.body.blocks).toMatchObject([{ text: 'Compte rendu.', format }, { items: colors, format: list }]);
+    expect((await prisma.articleBlock.findFirstOrThrow({ where: { position: 0, version: { articleId } } })).data)
+      .toEqual({ format });
+    await action('publish');
+
+    const changed = { ...input, blocks: [{ type: 'paragraphe', format: { richText: [{ text: 'Version de travail', marks: ['strike'] }] } }] };
+    const edited = await as(api().patch(path), adminA).send(changed).expect(200);
+    expect(edited.body.blocks[0].text).toBe('Version de travail');
+    expect(edited.body.publicSnapshot[0].format).toEqual(format);
+    const publicContent = await api().get('/api/v1/content').expect(200);
+    const publicArticle = publicContent.body.articles.find((item: { id: string }) => item.id === articleId);
+    expect(publicArticle.blocks[0].format).toEqual(format);
+    expect(publicArticle.blocks[1].format).toEqual(list);
+
+    await action('discard-work', { confirmed: true });
+    await action('trash');
+    const restored = await action('restore-published');
+    expect(restored.body.blocks[0].format).toEqual(format);
+    expect((await getAdmin(articleId)).blocks[1].format).toEqual(list);
+
+    const legacy = await draftArticle('Ancien brouillon');
+    const legacyPath = `${root}/${legacy}`;
+    expect((await getAdmin(legacy)).blocks[0]).toMatchObject({ text: 'Compte rendu.' });
+    const enriched = await as(api().patch(legacyPath), adminA).send(input).expect(200);
+    expect(enriched.body.blocks[0]).toMatchObject({ text: 'Compte rendu.', format });
+    await as(api().post(`${legacyPath}/actions`), adminA)
+      .send({ action: 'schedule', at: new Date(Date.now() + 60000).toISOString() }).expect(200);
+    await fixture.query("UPDATE articles SET scheduled_at = now() - interval '1 second' WHERE id = $1", [legacy]);
+    await (app.get(ArticlesService) as unknown as { publishDue(): Promise<void> }).publishDue();
+    expect(await getAdmin(legacy)).toMatchObject({ statut: 'publie', blocks: [{ format }, { format: list }] });
+  });
+
   describe('Commentaires', () => {
     async function commentWithHistory(articleId: string) {
       const created = await as(api().post(`/api/v1/articles/${articleId}/comments`), member).send({ contenu: 'Version 1' }).expect(201);
