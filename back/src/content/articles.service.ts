@@ -26,6 +26,8 @@ import { documentLibrary } from './documents.service.js';
 import { TrailsService } from './trails.js';
 import type { TrailDto } from './trails.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
+import { articleFormatting, isContentLink, richTextProjection } from './rich-text.js';
+import type { RichBlockDto } from './rich-text.js';
 
 const articleInclude = {
   user: {
@@ -91,14 +93,17 @@ export function presentBlocks(version: { blocks: PresentedBlock[] }, admin = fal
         ...(viewPdf ? { viewPdf: true } : {}), ...(downloadPdf ? { downloadPdf: true } : {}),
       })) ?? [],
     };
+    const data = block.data as {
+      text?: string;
+      alt?: string;
+      decorative?: boolean;
+      url?: string;
+      items?: string[];
+      format?: RichBlockDto;
+    };
     return {
-      ...(block.data as {
-        text?: string;
-        alt?: string;
-        decorative?: boolean;
-        url?: string;
-        items?: string[];
-      }),
+      ...data,
+      ...(data.format && richTextProjection(data.format)),
       id: block.id,
       type: frontendType[block.type],
       mediaId: block.mediaId ?? undefined,
@@ -197,19 +202,8 @@ export function blockInput(block: BlockDto, position: number) {
   }
   if (type === 'YOUTUBE' && url && !youtubeLink(url))
     throw new ContentInputError(`Bloc ${position + 1} : saisissez une adresse de vidéo YouTube valide.`);
-  if (type === 'LINK' && url) {
-    const relative = /^\/(?![/\\])[^\\\r\n\t]*$/.test(url);
-    const parsed = URL.parse(url);
-    if (
-      !relative &&
-      (!parsed ||
-        !['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol) ||
-        parsed.username ||
-        parsed.password)
-    ) {
-      throw new ContentInputError(`Bloc ${position + 1} : corrigez l’adresse du lien.`);
-    }
-  }
+  if (type === 'LINK' && url && !isContentLink(url))
+    throw new ContentInputError(`Bloc ${position + 1} : corrigez l’adresse du lien.`);
   const data: Prisma.InputJsonObject = {
     ...(text !== undefined ? { text } : {}),
     ...(items !== undefined ? { items } : {}),
@@ -568,6 +562,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     const ids = new Set(dto.blocks.flatMap(block => block.type === 'randonnee' && block.mediaId ? [block.mediaId] : []));
     for (const id of [...ids].sort()) previews.set(id, await this.trails.blockPreview(tx, id));
     const blocks = dto.blocks.map((block, position) => {
+      const format = block.format && articleFormatting(block.format, block.type, position);
       if (block.type === 'localisation' || block.type === 'randonnee')
         return mapBlockInput(block, position, previews.get(block.mediaId ?? '') ?? null);
       if (block.type === 'carrousel') return carouselBlockInput(block, position);
@@ -591,7 +586,17 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
             ...(block.pdf?.presentation ? { presentation: block.pdf.presentation } : {}) } },
         };
       }
-      return blockInput(block, position);
+      const input = blockInput(block, position);
+      if (!format) return input;
+      // Le texte simple utilisé par la recherche et les extraits est dérivé à la lecture.
+      const baseData: Prisma.InputJsonObject = input.data;
+      const { text, items, ...data } = baseData;
+      return { ...input, data: {
+        ...data,
+        ...(format.richText === undefined && text !== undefined && { text }),
+        ...(format.richItems === undefined && items !== undefined && { items }),
+        format,
+      } };
     });
     return {
       title: dto.titre.trim(),

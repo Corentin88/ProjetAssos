@@ -1,5 +1,5 @@
 import { ContentImage } from '../content/ContentImage'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   ArrowDown,
@@ -37,6 +37,7 @@ import { PdfBlockEditor } from './PdfBlockEditor'
 import { DocumentBlockEditor } from './DocumentBlockEditor'
 import { VisualPdfFields } from './VisualPdfFields'
 import { imageAlternative } from '../../lib/imageAlternative'
+const RichBlockEditor = lazy(() => import('./RichBlockEditor').then(module => ({ default: module.RichBlockEditor })))
 
 const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: string }> = {
   titre: { nom: 'Titre', icone: Heading1, hint: 'Titre de section (niveau de titre automatiquement hiérarchisé)' },
@@ -47,7 +48,7 @@ const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: strin
   pdf: { nom: 'Document PDF', icone: FileText, hint: 'Consultation et téléchargement selon vos réglages' },
   document: { nom: 'Document / Fichier', icone: Paperclip, hint: 'Documents de la médiathèque réservés aux membres' },
   video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube (§19)' },
-  liste: { nom: 'Liste', icone: ListOrdered, hint: 'Liste à puces, un élément par ligne' },
+  liste: { nom: 'Liste', icone: ListOrdered, hint: 'Un élément par ligne' },
   lien: { nom: 'Lien', icone: LinkIcon, hint: 'Lien interne (commence par /) ou externe' },
   citation: { nom: 'Citation', icone: Quote, hint: 'Citation mise en valeur' },
   randonnee: { nom: 'Randonnée / GPX', icone: Mountain, hint: 'Parcours, mesures et fichier GPX' },
@@ -89,8 +90,8 @@ export function BlockEditor({
   }
 
   const majBloc = (index: number, patch: Partial<Block>) => {
-    const next = blocks.map((b, i) => (i === index ? { ...b, ...patch } : b))
-    onChange(next)
+    const id = blocks[index]?.id
+    onChange(current => current.map(b => b.id === id ? { ...b, ...patch } : b))
   }
 
   const deplacer = (index: number, dir: -1 | 1) => {
@@ -238,6 +239,11 @@ export function BlockEditor({
   )
 
   function renderChamp(b: Block, index: number) {
+    if (article && ['titre', 'sous-titre', 'paragraphe', 'citation', 'liste'].includes(b.type)) {
+      return <Suspense fallback={<p className="text-sm text-mist">Chargement de l’éditeur…</p>}>
+        <RichBlockEditor block={b} onChange={patch => majBloc(index, patch)} error={errors?.[`blk-${b.id}`]} />
+      </Suspense>
+    }
     switch (b.type) {
       case 'carrousel':
         return <BlockCarouselEditor block={b} onChange={slides => majBloc(index, { slides })} errors={errors} />

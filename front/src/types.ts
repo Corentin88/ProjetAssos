@@ -3,6 +3,8 @@
 // Les conversions depuis les réponses de l’API (champs anglais) se font dans src/lib/.
 // ============================================================
 
+import type { BlockFormatting } from './lib/richText'
+
 /** Rôles définis par le cahier des charges (§11) */
 export type Role = 'utilisateur' | 'administrateur'
 
@@ -96,6 +98,7 @@ export type DocumentBlockConfig = { title?: string; description?: string; items:
 export interface Block extends VisualPdfOptions {
   id: string
   type: BlockType
+  format?: BlockFormatting
   /** texte du bloc (titre, sous-titre, paragraphe, citation, libellé du lien) */
   text?: string
   /** URL YouTube (vidéo), URL du lien, ou média de la médiathèque (image) */

@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import { PublicNameFormat } from '../../generated/prisma/client.js';
 import { TrailDto } from './trails.js';
 import { LocationBlockDto, TrailBlockFieldsDto, TrailMapSettingsDto, TrailVisibilityDto } from './map-blocks.dto.js';
+import { RichBlockDto } from './rich-text.js';
 import {
   ArrayMaxSize,
   ArrayUnique,
@@ -199,6 +200,12 @@ export class BlockDto extends VisualPdfOptionsDto {
   items?: string[];
 }
 
+class ArticleBlockDto extends BlockDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject() @ValidateNested() @Type(() => RichBlockDto)
+  format?: RichBlockDto;
+}
+
 export class ArticleDto {
   @ValidateIf((_dto, value) => value !== undefined)
   @IsEnum(PublicNameFormat)
@@ -217,8 +224,8 @@ export class ArticleDto {
   @ArrayMaxSize(200)
   @IsObject({ each: true })
   @ValidateNested({ each: true })
-  @Type(() => BlockDto)
-  blocks: BlockDto[];
+  @Type(() => ArticleBlockDto)
+  blocks: ArticleBlockDto[];
 
   @IsArray()
   @ArrayMaxSize(100)
