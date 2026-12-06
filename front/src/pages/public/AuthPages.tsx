@@ -14,12 +14,13 @@ const CLASSE_FORMULAIRE = 'carte mt-5 flex flex-col gap-4 p-4 sm:gap-5 sm:p-6'
 
 /** Connexion classique + Google (§4, §5) */
 export function Connexion() {
-  const { user, status } = useAuthSession()
+  const { user, status, expired } = useAuthSession()
   const navigate = useNavigate()
   const location = useLocation()
   const { toast } = useToast()
   const [email, setEmail] = useState('')
   const [motdepasse, setMotdepasse] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [globalErreur, setGlobalErreur] = useState('')
 
@@ -58,7 +59,7 @@ export function Connexion() {
     setErreurs({})
     setEnCours(true)
     try {
-      const compte = await login(email, motdepasse)
+      const compte = await login(email, motdepasse, rememberMe)
       memoriserRetourGoogle(null)
       toast('Vous êtes connecté.')
       navigate(destinationConnexion(retour, compte), { replace: true })
@@ -76,7 +77,7 @@ export function Connexion() {
     setEnCours(true)
     try {
       memoriserRetourGoogle(retour)
-      await startGoogle()
+      await startGoogle(false, rememberMe)
     } catch (error) {
       memoriserRetourGoogle(null)
       setGlobalErreur(authErrorMessage(error))
@@ -92,10 +93,10 @@ export function Connexion() {
         Connectez-vous pour commenter les articles et accéder à votre espace personnel.
       </p>
 
-      {retour?.from ? (
+      {expired || retour?.from ? (
         <div className="mt-4">
-          <Alert kind="info" title="Connexion requise">
-            La page demandée nécessite d'être connecté.
+          <Alert kind="info" title={expired ? 'Session expirée' : 'Connexion requise'}>
+            {expired ? 'Votre session a expiré. Veuillez vous reconnecter.' : 'La page demandée nécessite d’être connecté.'}
           </Alert>
         </div>
       ) : null}
@@ -145,6 +146,12 @@ export function Connexion() {
             }}
             erreur={erreurs.motdepasse}
           />
+
+        <div>
+          <Checkbox id="co-rester-connecte" label="Rester connecté" aria-describedby="co-rester-connecte-aide"
+            checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} />
+          <p id="co-rester-connecte-aide" className="mt-1 text-sm text-mist">À éviter si vous utilisez un ordinateur partagé.</p>
+        </div>
 
         <div>
           <Button type="submit" disabled={delai > 0 || enCours} className="w-full">

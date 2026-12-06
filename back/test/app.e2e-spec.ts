@@ -69,7 +69,10 @@ describe('AppController (e2e)', () => {
     const token = (await app.get(SessionService).access(id, id)).accessToken;
     const download = vi.spyOn(app.get(TrailsService), 'download')
       .mockResolvedValueOnce({ stream: Readable.from(['<gpx/>']), size: 6, filename: 'Lac été.gpx' });
-    findSession.mockResolvedValueOnce({ user: { role: 'USER' } }).mockResolvedValueOnce(null);
+    const now = new Date();
+    findSession.mockResolvedValueOnce({
+      user: { role: 'USER' }, createdAt: now, lastActivityAt: now, expiresAt: new Date(now.getTime() + 60_000), persistent: false,
+    }).mockResolvedValueOnce(null);
     // Nom du média : repli ASCII et forme UTF-8 (RFC 5987), sans en-tête injectable.
     await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' })
       .expect(200)

@@ -29,7 +29,10 @@ type Flow = {
   verifier: string;
   sub?: string;
   sid?: string;
+  rememberMe?: boolean;
 };
+
+export const googleFlowSeconds = 600;
 
 @Injectable()
 export class GoogleService {
@@ -57,14 +60,14 @@ export class GoogleService {
    * - nonce : le jeton d'identité reçu a été émis pour ce parcours précis (protection contre le rejeu).
    * `sub` et `sid` ne sont présents que pour lier Google à un compte déjà connecté.
    */
-  async start(principal?: Principal) {
+  async start(principal?: Principal, rememberMe = false) {
     const client = this.client;
     if (!client) throw new ServiceUnavailableException();
     const flow = {
       state: opaqueToken(),
       nonce: opaqueToken(),
       verifier: opaqueToken(),
-      ...(principal ? { sub: principal.userId, sid: principal.sessionId } : {}),
+      ...(principal ? { sub: principal.userId, sid: principal.sessionId } : { rememberMe }),
     };
     const challenge = createHash('sha256')
       .update(flow.verifier)
@@ -83,7 +86,7 @@ export class GoogleService {
       authorizationUrl: authorize.href,
       cookie: await this.jwt.signAsync(flow, {
         audience: 'projetassos-google',
-        expiresIn: 600,
+        expiresIn: googleFlowSeconds,
       }),
     };
   }
@@ -186,7 +189,7 @@ export class GoogleService {
             loginBlockedUntil: null,
           },
         });
-        return this.sessions.create(tx, user.id);
+        return this.sessions.create(tx, user.id, flow.rememberMe === true);
       }
 
       // L’e-mail sert uniquement à détecter un conflit. La liaison exige une session existante.
@@ -214,7 +217,7 @@ export class GoogleService {
         },
         select: { id: true },
       });
-      return this.sessions.create(tx, user.id);
+      return this.sessions.create(tx, user.id, flow.rememberMe === true);
     });
   }
 

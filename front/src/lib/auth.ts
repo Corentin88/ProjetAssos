@@ -37,7 +37,7 @@ type ApiPublicProfile = {
 }
 
 type Access = { accessToken: string; expiresIn: number }
-type Session = { status: 'loading' | 'ready' | 'unavailable'; user: User | null }
+type Session = { status: 'loading' | 'ready' | 'unavailable'; user: User | null; expired?: boolean }
 type Snapshot = Session & { signingOut: boolean }
 
 export class ApiError extends Error {
@@ -149,9 +149,9 @@ async function accept(tokens: Access) {
   return profile
 }
 
-function clearSession(status: Snapshot['status'] = 'ready') {
+function clearSession(status: Snapshot['status'] = 'ready', expired = false) {
   access = null
-  publish({ status, user: null })
+  publish({ status, user: null, expired })
 }
 
 export function restoreSession() {
@@ -160,7 +160,8 @@ export function restoreSession() {
       try {
         return await accept(await request<Access>('/auth/refresh', 'POST'))
       } catch (error) {
-        clearSession(error instanceof ApiError && error.status === 401 ? 'ready' : 'unavailable')
+        const rejected = error instanceof ApiError && error.status === 401
+        clearSession(rejected ? 'ready' : 'unavailable', rejected && !snapshot.signingOut && Boolean(snapshot.user || snapshot.expired))
         return null
       }
     }).finally(() => { restoring = null })
@@ -175,12 +176,12 @@ function requireSameAccount(expectedId: string | undefined) {
   return access.token
 }
 
-// Le jeton d'accès (10 min) est renouvelé 10 s avant son expiration pour ne pas partir en requête avec un
+// Le jeton d'accès est renouvelé 10 s avant son expiration pour ne pas partir en requête avec un
 // jeton sur le point d'expirer. requireSameAccount refuse le résultat si un autre compte s'est connecté
 // entre-temps dans un autre onglet : une action ne part jamais au nom d'un autre utilisateur.
 async function activeToken() {
   const expectedId = snapshot.user?.id
-  if (!access || access.expiresAt - Date.now() < 10_000) await restoreSession()
+  if (expectedId && (!access || access.expiresAt - Date.now() < 10_000)) await restoreSession()
   return requireSameAccount(expectedId)
 }
 
@@ -197,7 +198,14 @@ export async function protectedRequest<T>(path: string, method = 'GET', data?: o
       throw error
     }
     await restoreSession()
-    return request<T>(path, method, data, requireSameAccount(expectedId), binary, timeoutMs)
+    const renewedToken = requireSameAccount(expectedId)
+    try {
+      return await request<T>(path, method, data, renewedToken, binary, timeoutMs)
+    } catch (retryError) {
+      if (retryError instanceof ApiError && retryError.status === 401 && access?.token === renewedToken)
+        clearSession('ready', !snapshot.signingOut)
+      throw retryError
+    }
   }
 }
 
@@ -213,8 +221,26 @@ export async function revalidateSession() {
   }
 }
 
-export function login(email: string, password: string) {
-  return locked(async () => accept(await request<Access>('/auth/login', 'POST', { email, password })))
+export function login(email: string, password: string, rememberMe = false) {
+  return locked(async () => accept(await request<Access>('/auth/login', 'POST', { email, password, rememberMe })))
+}
+
+const activityInterval = 60_000
+let nextActivityAt = 0
+let activityPending = false
+
+export function trackSessionActivity(event: Event) {
+  if (!event.isTrusted || document.visibilityState !== 'visible' ||
+    (event instanceof KeyboardEvent && event.repeat) || !snapshot.user || snapshot.signingOut ||
+    activityPending || Date.now() < nextActivityAt) return
+
+  // Les vérifications de profil, notifications et renouvellements restent silencieux pour l’inactivité.
+  activityPending = true
+  nextActivityAt = Date.now() + activityInterval
+  void protectedRequest('/auth/activity', 'POST').catch(() => {
+    // Réessayer seulement à la prochaine interaction, après un bref délai si le serveur est indisponible.
+    nextActivityAt = Date.now() + 5_000
+  }).finally(() => { activityPending = false })
 }
 
 export function register(firstName: string, lastName: string, email: string, password: string) {
@@ -313,11 +339,11 @@ export async function deleteOwnAccount() {
   if (snapshot.user?.id === userId) clearSession()
 }
 
-export async function startGoogle(link = false) {
+export async function startGoogle(link = false, rememberMe = false) {
   try {
     const { authorizationUrl } = link
       ? await protectedRequest<{ authorizationUrl: string }>('/auth/google/link', 'POST')
-      : await request<{ authorizationUrl: string }>('/auth/google/start', 'POST')
+      : await request<{ authorizationUrl: string }>('/auth/google/start', 'POST', { rememberMe })
     const url = new URL(authorizationUrl)
     if (url.origin !== 'https://accounts.google.com') throw new Error()
     window.location.assign(url.href)
