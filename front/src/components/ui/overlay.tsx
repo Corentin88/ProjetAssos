@@ -16,9 +16,10 @@ interface ModalProps {
   /** wide : grande fenêtre de hauteur fixe dont seul le contenu défile, le pied restant visible. */
   size?: 'normal' | 'large' | 'wide' | 'fullscreen'
   preventClose?: boolean
+  sessionWarning?: boolean
 }
 
-export function Modal({ open, onClose, title, children, footer, size = 'normal', preventClose = false }: ModalProps) {
+export function Modal({ open, onClose, title, children, footer, size = 'normal', preventClose = false, sessionWarning }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const fullscreen = size === 'fullscreen'
@@ -53,6 +54,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'normal',
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      data-session-warning={sessionWarning || undefined}
       onClose={onClose}
       onCancel={event => { if (preventClose) event.preventDefault() }}
       tabIndex={-1}

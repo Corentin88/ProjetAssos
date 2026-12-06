@@ -150,6 +150,21 @@ describe.skipIf(!database)('Politique de session et intégrité PostgreSQL', () 
     }
   });
 
+  it('publie les deux échéances sans écrire, puis répercute l’activité sur les autres requêtes', async () => {
+    const issued = await login(admin).expect(200);
+    const started = now;
+    const timing = () => auth(api().get(base + '/auth/session'), access(issued));
+    now += 10 * minute;
+    expect((await timing().expect(200).expect('Cache-Control', 'no-store')).body).toMatchObject({
+      now, absoluteExpiresAt: started + 8 * hour, inactivityExpiresAt: started + hour,
+    });
+    expect((await timing().expect(200)).body.inactivityExpiresAt).toBe(started + hour);
+    await activity(access(issued)).expect(204);
+    expect((await timing().expect(200)).body.inactivityExpiresAt).toBe(now + hour);
+    await auth(post('/auth/logout'), access(issued)).expect(204);
+    await timing().expect(401);
+  });
+
   it('conserve la date absolue malgré plusieurs rotations et interactions', async () => {
     const opened = await login(member, true).expect(200);
     const start = now;
@@ -234,6 +249,7 @@ describe.skipIf(!database)('Politique de session et intégrité PostgreSQL', () 
     const state = new URL(start.body.authorizationUrl as string).searchParams.get('state')!;
     const callback = () => api().get(base + '/auth/google/callback').set('Cookie', flow);
     const calls = exchange.mock.calls.length;
+    await callback().query({ error: 'access_denied', state }).expect(303).expect('Location', front + '/#/connexion?google=annule');
     await callback().query({ code: 'fictif', state: 'x'.repeat(43) }).expect(400);
     now += 10 * minute;
     await callback().query({ code: 'fictif', state }).expect(400);

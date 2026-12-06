@@ -209,6 +209,14 @@ class ArticleBlockDto extends BlockDto {
 
 export class ArticleDto {
   @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID('4')
+  draftId?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedRevision?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
   @IsEnum(PublicNameFormat)
   authorNameFormat?: PublicNameFormat;
 
@@ -258,6 +266,10 @@ export const articleActions = [
 ] as const;
 
 export class ArticleActionDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedRevision?: string;
+
   @IsIn(articleActions)
   action: (typeof articleActions)[number];
 

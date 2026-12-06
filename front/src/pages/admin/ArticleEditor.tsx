@@ -1,6 +1,6 @@
 import { ContentImage } from '../../components/content/ContentImage'
 import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -15,9 +15,11 @@ import {
   X,
 } from 'lucide-react'
 import type { Article, Category, PublicNameFormat } from '../../types'
-import { useCurrentUser } from '../../lib/auth'
+import { ApiError, useCurrentUser } from '../../lib/auth'
+import { discardRecovery, pauseRecovery, readRecovery, storeRecovery, usePendingRecovery } from '../../lib/editor-recovery'
+import type { EditorialFields, EditorRecovery } from '../../lib/editor-recovery'
 import { publicNameOptions } from '../../lib/publicName'
-import { db, useDb } from '../../lib/contentStore'
+import { db, rememberMedia, useDb } from '../../lib/contentStore'
 import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
@@ -34,7 +36,7 @@ import { ArticleStatutBadge } from '../../components/content/ArticleCard'
 import { BlockView, estLienAutorise, youtubeId } from '../../components/content/BlockRenderer'
 import { formattingError } from '../../lib/richText'
 import { Button, Field, Input, Select, buttonClasses } from '../../components/ui/form'
-import { ConfirmDialog } from '../../components/ui/overlay'
+import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 
@@ -51,11 +53,18 @@ function useArticleListOrigin() {
  *  paramètres repliable sur mobile. */
 export function ArticleEditor() {
   const { id } = useParams()
+  const user = useCurrentUser()
   const { article: existant, status, error, refresh } = useAdminArticle(id)
+  const articleKey = id ?? 'nouveau'
+  useLayoutEffect(() => {
+    if (user && (status === 'missing' || existant?.statut === 'corbeille'))
+      discardRecovery(user.id, articleKey)
+  }, [articleKey, existant?.statut, status, user])
   if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
   if (status === 'missing') return <ArticleIntrouvable />
   if (status === 'error') return <ArticleLoadError error={error} retry={refresh} />
-  return <ArticleForm key={id ?? 'nouveau'} existant={existant} />
+  if (!user || user.role !== 'administrateur' || user.statut !== 'actif') return null
+  return <RecoverableEditor key={`${user.id}:${articleKey}`} owner={user.id} articleKey={articleKey} existant={existant} />
 }
 
 function ArticleLoadError({ error, retry }: { error?: string; retry: () => Promise<void> }) {
@@ -84,7 +93,51 @@ function ArticleIntrouvable() {
   )
 }
 
-function ArticleForm({ existant }: { existant?: Article }) {
+function RecoverableEditor({ owner, articleKey, existant }: { owner: string; articleKey: string; existant?: Article }) {
+  const pending = usePendingRecovery(owner, articleKey)
+  const [offer, setOffer] = useState(existant?.statut !== 'corbeille' && pending)
+  const [restored, setRestored] = useState<EditorRecovery>()
+  function abandon() {
+    discardRecovery(owner, articleKey)
+    setOffer(false)
+  }
+  if (offer && pending) return <Modal open title="Reprendre votre rédaction" onClose={abandon} preventClose footer={<>
+    <Button variant="blanc" onClick={abandon}>Abandonner les modifications</Button>
+    <Button onClick={() => {
+      const current = readRecovery(owner, articleKey)
+      for (const media of current?.media ?? []) rememberMedia(media)
+      setRestored(current)
+      setOffer(false)
+    }}>Reprendre ma rédaction</Button>
+  </>}>
+    <p>Des modifications non enregistrées ont été conservées temporairement dans cet onglet.</p>
+  </Modal>
+  return <ArticleForm existant={existant} owner={owner} articleKey={articleKey} restored={restored} />
+}
+
+function editorialFields(article?: Article, defaultFormat: PublicNameFormat = 'INITIAL'): EditorialFields {
+  return {
+    titre: article?.titre ?? '',
+    blocks: editableArticleBlocks(article),
+    categorieIds: article?.categorieIds ?? [],
+    tagIds: article?.tagIds ?? [],
+    authorNameFormat: article?.authorNameFormat ?? defaultFormat,
+    coverMediaId: article?.coverMediaId ?? null,
+    dateProgrammation: article?.programmeAt ? toInputDateTime(article.programmeAt) : '',
+  }
+}
+
+function recoveryMedia(fields: EditorialFields) {
+  const ids = new Set([fields.coverMediaId, ...fields.blocks.flatMap(block => [block.mediaId, ...(block.slides ?? []).map(slide => slide.mediaId)])])
+  return [...ids].flatMap(id => {
+    const media = getMedia(id)
+    return media ? [media] : []
+  })
+}
+
+function ArticleForm({ existant, owner, articleKey, restored }: {
+  existant?: Article; owner: string; articleKey: string; restored?: EditorRecovery
+}) {
   const origin = useArticleListOrigin()
   const user = useCurrentUser()
   const navigate = useNavigate()
@@ -92,33 +145,49 @@ function ArticleForm({ existant }: { existant?: Article }) {
   const effectuer = useContentAction()
   const nouveau = !existant
 
-  // État local du formulaire
-  const [titre, setTitre] = useState(existant?.titre ?? '')
-  const [blocks, setBlocks] = useState(() => editableArticleBlocks(existant))
+  const [initial] = useState(() => editorialFields(existant, user?.publicNameFormat))
+  const [draftId] = useState(() => restored?.draftId ?? crypto.randomUUID())
+  const [revision, setRevision] = useState(restored ? restored.revision : existant?.revision)
+  const [baseline, setBaseline] = useState(() => JSON.stringify(initial))
+  const [conflict, setConflict] = useState(false)
+  const values = restored?.fields ?? initial
+  const [titre, setTitre] = useState(values.titre)
+  const [blocks, setBlocks] = useState(values.blocks)
   const [revisionBlocs, setRevisionBlocs] = useState(0)
   const [gpxEnCours, setGpxEnCours] = useState<string[]>([])
   const [champsDureeInvalides, setChampsDureeInvalides] = useState<Record<string, string | undefined>>({})
   const [saving, setSaving] = useState(false)
   const [validation, setValidation] = useState<'draft' | 'publish' | 'schedule' | 'reprogram' | null>(null)
-  const [categorieIds, setCategorieIds] = useState<string[]>(existant?.categorieIds ?? [])
+  const [categorieIds, setCategorieIds] = useState(values.categorieIds)
   const [editingCategory, setEditingCategory] = useState<Category>()
   const categoryTrigger = useRef<HTMLButtonElement>()
-  const [tagIds, setTagIds] = useState<string[]>(existant?.tagIds ?? [])
+  const [tagIds, setTagIds] = useState(values.tagIds)
   const [authorNameFormat, setAuthorNameFormat] = useState<PublicNameFormat>(
-    existant?.authorNameFormat ?? user?.publicNameFormat ?? 'INITIAL',
+    values.authorNameFormat ?? 'INITIAL',
   )
   const authorOptions = existant?.authorNameOptions ?? publicNameOptions(user?.prenom ?? '', user?.nom ?? '')
-  const [coverMediaId, setCoverMediaId] = useState<string | null>(existant?.coverMediaId ?? null)
+  const [coverMediaId, setCoverMediaId] = useState(values.coverMediaId)
   const [pickerCouverture, setPickerCouverture] = useState(false)
-  const [dateProgrammation, setDateProgrammation] = useState(
-    existant?.programmeAt ? toInputDateTime(existant.programmeAt) : '',
-  )
+  const [dateProgrammation, setDateProgrammation] = useState(values.dateProgrammation)
   const [corbeilleConfirme, setCorbeilleConfirme] = useState(false)
   /** Panneau de paramètres : replié par défaut sur mobile, toujours visible sur ordinateur */
   const [parametresOuverts, setParametresOuverts] = useState(false)
 
   const enCorbeille = existant?.statut === 'corbeille'
-  const actionsBloquees = saving || gpxEnCours.length > 0
+  const fields = useMemo<EditorialFields>(() => ({
+    titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, dateProgrammation,
+  }), [titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, dateProgrammation])
+  const serialized = useMemo(() => JSON.stringify(fields), [fields])
+  const latest = useRef(fields)
+  const tooLarge = serialized.length > 8_000_000
+  const versionChanged = conflict || Boolean(existant && revision !== existant.revision)
+  useLayoutEffect(() => {
+    latest.current = fields
+    if (serialized === baseline || enCorbeille) discardRecovery(owner, articleKey)
+    else if (!tooLarge) storeRecovery({ owner, articleKey, draftId, revision, fields, media: recoveryMedia(fields) })
+  }, [owner, articleKey, draftId, revision, fields, serialized, baseline, enCorbeille, tooLarge])
+  useLayoutEffect(() => () => pauseRecovery(owner, articleKey), [owner, articleKey])
+  const actionsBloquees = saving || gpxEnCours.length > 0 || versionChanged
   const dateId = existant?.statut === 'programme' ? 'art-prog-reprog' : 'art-prog'
 
   function verifier(mode: typeof validation) {
@@ -202,11 +271,32 @@ function ArticleForm({ existant }: { existant?: Article }) {
     setSaving(true)
     try {
       await action()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) setConflict(true)
+      throw error
     } finally {
       setSaving(false)
     }
   })
-  const sauver = () => saveArticle({ titre, blocks, categorieIds, tagIds, coverMediaId, authorNameFormat }, existant?.id)
+  const sauver = async () => {
+    const { dateProgrammation: _date, ...payload } = fields
+    const saved = await saveArticle(payload, existant?.id, existant ? { expectedRevision: revision } : { draftId })
+    const after = latest.current
+    if (saved.alreadyCreated || (nouveau && after !== fields)) {
+      storeRecovery({
+        owner, articleKey: saved.id, draftId, revision: saved.alreadyCreated ? undefined : saved.revision,
+        fields: after, media: recoveryMedia(after),
+      })
+      pauseRecovery(owner, saved.id)
+    } else discardRecovery(owner, articleKey)
+    if (saved.alreadyCreated) {
+      navigate(`/admin/articles/${saved.id}`, { replace: true, state: { from: origin } })
+      throw new ApiError(409, 'Ce brouillon existe déjà. Comparez les modifications conservées avec la version enregistrée.')
+    }
+    setRevision(saved.revision)
+    setBaseline(serialized)
+    return saved
+  }
   const enregistrer = () => soumettre('draft', async () => {
     const article = await sauver()
     if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
@@ -221,41 +311,62 @@ function ArticleForm({ existant }: { existant?: Article }) {
   const publier = () => soumettre('publish', async () => {
     const article = await sauver()
     if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
-    await articleAction(article.id, 'publish')
+    const published = await articleAction(article.id, 'publish', { expectedRevision: article.revision })
+    if (published) setRevision(published.revision)
     toast('Article publié.')
   })
   const annuler = () => effectuer(async () => {
     if (!existant) return
     const article = existant.publicSnapshot
-      ? await articleAction(existant.id, 'discard-work', { confirmed: true }) : existant
+      ? await articleAction(existant.id, 'discard-work', { confirmed: true, expectedRevision: revision }) : existant
     if (!article) return
-    setTitre(article.titre)
-    setBlocks(editableArticleBlocks(article))
+    const reset = editorialFields(article, user?.publicNameFormat)
+    discardRecovery(owner, articleKey)
+    setRevision(article.revision)
+    setBaseline(JSON.stringify(reset))
+    setTitre(reset.titre)
+    setBlocks(reset.blocks)
     setRevisionBlocs(revision => revision + 1)
     setChampsDureeInvalides({})
     setCategorieIds(article.categorieIds)
     setTagIds(article.tagIds)
     setAuthorNameFormat(article.authorNameFormat ?? 'FULL')
-    setCoverMediaId(article.coverMediaId)
+    setCoverMediaId(reset.coverMediaId)
+    setDateProgrammation(reset.dateProgrammation)
     setValidation(null)
     toast('Modifications annulées. La version publique reste inchangée.', 'info')
   })
   const programmer = (sauverAvant: boolean) => soumettre(sauverAvant ? 'schedule' : 'reprogram', async () => {
     if (!existant) return
-    if (sauverAvant) await sauver()
-    await articleAction(existant.id, 'schedule', { at: new Date(dateProgrammation).toISOString() })
+    const saved = sauverAvant ? await sauver() : null
+    const scheduled = await articleAction(existant.id, 'schedule', {
+      at: new Date(dateProgrammation).toISOString(), expectedRevision: saved?.revision ?? revision,
+    })
+    if (scheduled) {
+      setRevision(scheduled.revision)
+      if (!sauverAvant) setBaseline(previous => JSON.stringify({ ...JSON.parse(previous) as EditorialFields, dateProgrammation }))
+    }
     toast('Programmation enregistrée.')
   })
 
   const cover = coverMediaId ? getMedia(coverMediaId) : undefined
 
-  const statutBadge = useMemo(() => {
-    if (!existant) return <span className="font-bold">Nouveau brouillon</span>
-    return <ArticleStatutBadge statut={existant.statut} />
-  }, [existant?.statut])
+  const statutBadge = existant ? <ArticleStatutBadge statut={existant.statut} />
+    : <span className="font-bold">Nouveau brouillon</span>
 
   return (
     <>
+      {tooLarge && <Alert kind="attention" title="Rédaction volumineuse">
+        Enregistrez le brouillon. La récupération temporaire ne couvre pas les dernières modifications.
+      </Alert>}
+      {versionChanged && !saving && <Alert kind="attention" title="La version enregistrée a changé">
+        <p>Consultez la dernière version dans un autre onglet. Votre rédaction est conservée ici.</p>
+        <Button size="petit" variant="secondaire" className="mt-2" onClick={() => {
+          if (!existant?.revision) return
+          setRevision(existant.revision)
+          setConflict(false)
+        }}>Autoriser le remplacement par ma rédaction</Button>
+      </Alert>}
       <AdminPageHead
         titre={nouveau ? 'Nouvel article' : `Modifier : ${existant?.titre ?? ''}`}
         description={
@@ -509,7 +620,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
                     variant="secondaire"
                     disabled={actionsBloquees}
                     onClick={() => effectuer(async () => {
-                      await articleAction(existant.id, 'cancel-schedule')
+                      const cancelled = await articleAction(existant.id, 'cancel-schedule', { expectedRevision: revision })
+                      if (cancelled) setRevision(cancelled.revision)
                       toast("Programmation annulée : l'article est de nouveau un brouillon.", 'info')
                     })}
                   >
@@ -686,7 +798,8 @@ function ArticleForm({ existant }: { existant?: Article }) {
         onClose={() => setCorbeilleConfirme(false)}
         onConfirm={() => effectuer(async () => {
           if (existant) {
-            await articleAction(existant.id, 'trash', { confirmed: true })
+            await articleAction(existant.id, 'trash', { confirmed: true, expectedRevision: revision })
+            discardRecovery(owner, articleKey)
             toast('Article placé dans la corbeille : il n\'est plus visible publiquement.', 'info')
             navigate(origin === '/admin/articles' ? '/admin/articles?onglet=corbeille' : origin)
           }

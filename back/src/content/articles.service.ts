@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
@@ -114,6 +115,14 @@ export function presentBlocks(version: { blocks: PresentedBlock[] }, admin = fal
   });
 }
 
+// L’empreinte couvre l’état éditorial et les deux versions, indépendamment de leur ordre de lecture.
+function articleRevision(article: StoredArticle) {
+  const versions = [...article.versions].sort((a, b) => a.kind.localeCompare(b.kind));
+  return createHash('sha256').update(JSON.stringify([
+    article.status, article.publishedAt, article.scheduledAt, versions,
+  ], (_key, value: unknown) => typeof value === 'bigint' ? value.toString() : value)).digest('hex');
+}
+
 function present(article: StoredArticle, admin: boolean) {
   const published = article.versions.find(
     (version) => version.kind === 'PUBLISHED',
@@ -132,6 +141,7 @@ function present(article: StoredArticle, admin: boolean) {
     auteurId: admin || authorNameFormat !== 'ADMIN' ? article.userId ?? '' : '',
     auteurLabel,
     ...(admin ? {
+      revision: articleRevision(article),
       authorNameFormat,
       authorNameOptions: {
         FULL: formatPublicName(profile, 'FULL'),
@@ -393,11 +403,19 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   create(actor: Principal, dto: ArticleDto) {
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
+      if (dto.draftId) {
+        const previous = await tx.article.findUnique({ where: { id: dto.draftId }, include: articleInclude });
+        if (previous) {
+          if (previous.userId !== actor.userId || !previous.versions.length) throw new ConflictException();
+          return { ...present(previous, true), alreadyCreated: true };
+        }
+      }
       await this.verifyMedia(tx, dto);
       const profile = await tx.profile.findUniqueOrThrow({ where: { userId: actor.userId }, select: { publicNameFormat: true } });
       const versionData = await this.versionData(tx, dto, dto.authorNameFormat ?? profile.publicNameFormat);
       const article = await tx.article.create({
         data: {
+          id: dto.draftId,
           slug: contentSlug(dto.titre),
           userId: actor.userId,
           versions: { create: {
@@ -420,7 +438,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   }
 
   update(actor: Principal, id: string, dto: ArticleDto) {
-    return this.change(actor, id, async (tx, article) => {
+    return this.change(actor, id, dto.expectedRevision, async (tx, article) => {
       if (article.status === 'TRASHED') throw new ConflictException();
       await this.verifyMedia(tx, dto);
       const working = article.versions.find(
@@ -532,7 +550,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   }
 
   action(actor: Principal, id: string, dto: ArticleActionDto) {
-    return this.change(actor, id, async (tx, article) => {
+    return this.change(actor, id, dto.expectedRevision, async (tx, article) => {
       const working = article.versions.find(
         (version) => version.kind === 'WORKING',
       );
@@ -643,6 +661,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
   private async change(
     actor: Principal,
     id: string,
+    expectedRevision: string | undefined,
     change: (
       tx: Prisma.TransactionClient,
       article: StoredArticle,
@@ -654,7 +673,9 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       // l'état laissé par la première. L'ordonnanceur, lui, saute une ligne verrouillée (SKIP LOCKED).
       await lockAdmin(tx, this.sessions, actor);
       await tx.$queryRaw`SELECT id FROM articles WHERE id = ${id}::uuid FOR UPDATE`;
-      if (await change(tx, await this.find(tx, id))) return { deleted: true };
+      const article = await this.find(tx, id);
+      if (expectedRevision && expectedRevision !== articleRevision(article)) throw new ConflictException();
+      if (await change(tx, article)) return { deleted: true };
       return present(await this.find(tx, id), true);
     });
   }

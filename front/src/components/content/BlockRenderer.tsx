@@ -36,7 +36,11 @@ export function BlockRenderer({ blocks, articleId }: { blocks: Block[]; articleI
   return (
     <div className="block-content [overflow-wrap:anywhere]">
       {blocks.map((b) => (
-        <BlockView key={b.id} block={b} articleId={articleId} sousPage />
+        articleId && ['randonnee', 'document', 'pdf', 'carrousel'].includes(b.type) ? (
+          <div key={b.id} id={`bloc-${b.id}`} tabIndex={-1} className="scroll-mt-24">
+            <BlockView block={b} articleId={articleId} sousPage />
+          </div>
+        ) : <BlockView key={b.id} block={b} articleId={articleId} sousPage />
       ))}
     </div>
   )

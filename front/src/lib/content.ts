@@ -115,8 +115,12 @@ export function preparePdfVisual(id: string) {
   return protectedRequest<Media>(`/admin/content/media/${id}/pdf-visual`, 'POST')
 }
 
-export function saveArticle(input: ArticleInput, id?: string) {
-  return mutate<Article>(id ? `/articles/${id}` : '/articles', id ? 'PATCH' : 'POST', articlePayload(input))
+export async function saveArticle(input: ArticleInput, id?: string, condition?: { expectedRevision?: string; draftId?: string }) {
+  // La réponse d’écriture est disponible avant l’actualisation, pour solder le brouillon mémoire sans attendre le réseau.
+  const result = await protectedRequest<Article>(id ? `/admin/content/articles/${id}` : '/admin/content/articles',
+    id ? 'PATCH' : 'POST', { ...articlePayload(input), ...condition })
+  void refreshAfterAdminChange()
+  return result
 }
 
 type Action = 'publish' | 'schedule' | 'cancel-schedule' | 'unpublish' | 'discard-work' |
@@ -126,7 +130,7 @@ export function saveCarousel(articleIds: string[], displaySeconds: number) {
   return mutate<void>('/carousel', 'PATCH', { articleIds, displaySeconds })
 }
 
-export function articleAction(id: string, action: Action, options?: { at?: string; confirmed?: boolean }) {
+export function articleAction(id: string, action: Action, options?: { at?: string; confirmed?: boolean; expectedRevision?: string }) {
   return mutate<Article | { deleted: true }>(`/articles/${id}/actions`, 'POST', { action, ...options })
     .then(result => 'deleted' in result ? null : result)
 }

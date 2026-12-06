@@ -124,6 +124,8 @@ export interface Block extends VisualPdfOptions {
 export type ArticleStatus = 'brouillon' | 'programme' | 'publie' | 'corbeille'
 
 export interface Article {
+  revision?: string
+  alreadyCreated?: boolean
   id: string
   slug: string
   titre: string

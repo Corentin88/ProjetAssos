@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -114,6 +115,13 @@ export class AuthController {
   @UseGuards(AccessGuard)
   activity(@CurrentUser() principal: Principal) {
     return this.sessions.recordActivity(principal);
+  }
+
+  @Get('session')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(AccessGuard)
+  timing(@CurrentUser() principal: Principal) {
+    return this.sessions.timing(principal);
   }
 
   @Get('sessions')
@@ -262,11 +270,17 @@ export class AuthController {
     @Res() response: Response,
     @Query('code') code: unknown,
     @Query('state') state: unknown,
+    @Query('error') providerError: unknown,
   ) {
     response.vary('Accept');
     response.clearCookie(googleCookie, this.cookie);
     let session: Awaited<ReturnType<GoogleService['finish']>>;
     try {
+      if (typeof providerError === 'string') {
+        await this.google.verifyFlow(readCookie(request, googleCookie), state);
+        response.redirect(303, `${this.frontOrigin}/#/connexion?google=annule`);
+        return;
+      }
       session = await this.google.finish(
         readCookie(request, googleCookie),
         code,
@@ -274,11 +288,13 @@ export class AuthController {
       );
     } catch (error) {
       // Le callback est ouvert par navigation HTML. En cas d’égalité, privilégier le contrat JSON.
-      if (
-        httpErrorStatus(error) !== 409 ||
-        request.accepts(['json', 'html']) !== 'html'
-      )
-        throw error;
+      const status = httpErrorStatus(error);
+      if (request.accepts(['json', 'html']) !== 'html') throw error;
+      if (status === 401) {
+        response.redirect(303, `${this.frontOrigin}/#/connexion?google=echec`);
+        return;
+      }
+      if (status !== 409) throw error;
       const reason =
         error instanceof GoogleAccountAlreadyLinkedError
           ? `?motif=${GoogleAccountAlreadyLinkedError.code}`

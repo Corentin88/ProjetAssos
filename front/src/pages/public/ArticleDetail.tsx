@@ -41,16 +41,18 @@ export function ArticleDetail() {
   const sessionUser = useCurrentUser()
   const thread = useResource<Comment[]>(article ? `/articles/${article.id}/comments` : undefined, sessionUser?.statut === 'actif')
 
+  const articleId = article?.id
+  const targetComment = location.hash.startsWith('#commentaire-') ? thread.data : undefined
   useEffect(() => {
-    if (!article || !/^#commentaire-[\w-]+$/.test(location.hash)) return
-    // Le routeur conserve l'ancre d'un commentaire dans son propre fragment.
+    if (!articleId || !/^#(?:commentaire-[\w-]+|bloc-[\w-]+|parcours-gpx|commentaires-article)$/.test(location.hash)) return
+    // HashRouter conserve l’ancre dans le fragment de sa propre route.
     const frame = requestAnimationFrame(() => {
-      const commentaire = document.getElementById(location.hash.slice(1))
-      commentaire?.focus({ preventScroll: true })
-      commentaire?.scrollIntoView({ block: 'start', behavior: 'instant' })
+      const target = document.getElementById(location.hash.slice(1))
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'start', behavior: 'instant' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [article, location.hash, thread.data])
+  }, [articleId, location.hash, targetComment])
 
   /** URL de la liste d'origine (critères, tri, pagination) transmise par les
    *  cartes d'articles : « Retour à la liste » ne perd aucun critère (§25) */
@@ -177,7 +179,9 @@ export function ArticleDetail() {
       </div>
 
       {article.trail && <TrailDetails key={article.id} trail={article.trail} articleId={article.id} />}
-      <CommentsSection articleId={article.id} comments={thread.data} error={thread.error} refresh={thread.refresh} />
+      <div id="commentaires-article" tabIndex={-1} className="scroll-mt-24">
+        <CommentsSection articleId={article.id} comments={thread.data} error={thread.error} refresh={thread.refresh} />
+      </div>
 
       <p className="mt-10">
         <Link

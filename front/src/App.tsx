@@ -6,8 +6,10 @@ import { ToastProvider } from './hooks/useToast'
 import { PublicLayout } from './components/layout/PublicLayout'
 import { AdminLayout } from './components/layout/AdminLayout'
 import { RequireAdmin, RequireAuth } from './components/layout/guards'
-import { restoreSession, revalidateSession, trackSessionActivity, useCurrentUser } from './lib/auth'
+import { observeBrowserSession, restoreSession, revalidateSession, trackSessionActivity, useCurrentUser } from './lib/auth'
 import { clearAdminContent, ensureContent } from './lib/content'
+import { SessionWarnings } from './components/auth/SessionWarnings'
+import { memoriserRetourGoogle } from './lib/auth-return'
 import { ContentGate } from './components/content/ContentGate'
 
 // Pages publiques
@@ -50,6 +52,7 @@ export default function App() {
   const user = useCurrentUser()
   const adminOwner = useRef<string>()
   useEffect(() => {
+    const stopObserving = observeBrowserSession()
     void restoreSession()
     const refreshProfile = () => { void revalidateSession() }
     window.addEventListener('focus', refreshProfile)
@@ -57,11 +60,15 @@ export default function App() {
     // Les événements d’édition peuvent être interceptés avant de remonter à la fenêtre.
     for (const event of interactions) window.addEventListener(event, trackSessionActivity, { capture: true, passive: true })
     return () => {
+      stopObserving?.()
       window.removeEventListener('focus', refreshProfile)
       for (const event of interactions) window.removeEventListener(event, trackSessionActivity, true)
     }
   }, [])
   useEffect(() => { void revalidateSession() }, [key])
+  useEffect(() => {
+    if (pathname !== '/connexion') memoriserRetourGoogle(null)
+  }, [pathname])
   const notificationOwner = user?.statut === 'actif' ? user.id : undefined
   useEffect(() => {
     const refresh = () => { void loadNotifications(notificationOwner) }
@@ -86,6 +93,7 @@ export default function App() {
   return (
     <ErreurBoundary>
       <ToastProvider>
+        <SessionWarnings />
         <Routes>
           {/* Site public */}
           <Route element={<PublicLayout />}>

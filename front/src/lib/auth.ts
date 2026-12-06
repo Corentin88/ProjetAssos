@@ -5,6 +5,7 @@ import type { ApiAvatar, Avatar, PublicNameFormat, User } from '../types'
 import { memoriserRetourGoogle } from './auth-return'
 import { attachmentName } from './downloadName'
 import { imageTransferTimeoutMs } from './imageFiles'
+import { confirmEditorLogout, discardRecovery, readRecovery, restrictRecovery } from './editor-recovery'
 
 const api = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '')
 const sessionLock = `projetassos-auth:${api}`
@@ -54,6 +55,26 @@ let snapshot: Snapshot = { status: 'loading', user: null, signingOut: false }
 let access: { token: string; expiresAt: number } | null = null
 let restoring: Promise<User | null> | null = null
 let transition = Promise.resolve()
+let browserAuth: BroadcastChannel | undefined
+
+export function observeBrowserSession() {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(sessionLock)
+  browserAuth = channel
+  channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+    if (data !== 'login' && data !== 'logout') return
+    if (data === 'logout') discardRecovery()
+    void restoreSession()
+  }
+  return () => {
+    if (browserAuth === channel) browserAuth = undefined
+    channel.close()
+  }
+}
+
+export function announceBrowserSession(event: 'login' | 'logout') {
+  browserAuth?.postMessage(event)
+}
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void) {
@@ -70,6 +91,7 @@ export function useCurrentUser() {
 }
 
 function publish(next: Session, signingOut = snapshot.signingOut) {
+  if (next.user) restrictRecovery(next.user.id, next.user.role === 'administrateur' && next.user.statut === 'actif')
   snapshot = { ...next, signingOut }
   listeners.forEach(listener => listener())
 }
@@ -142,10 +164,13 @@ export async function request<T>(path: string, method = 'GET', data?: object, to
   return (await response.json()) as T
 }
 
+export const sessionTimingEvent = 'projetassos-session-timing'
+
 async function accept(tokens: Access) {
   const profile = mapProfile(await request<ApiProfile>('/profiles/me', 'GET', undefined, tokens.accessToken))
   access = { token: tokens.accessToken, expiresAt: Date.now() + tokens.expiresIn * 1000 }
   publish({ status: 'ready', user: profile })
+  window.dispatchEvent(new Event(sessionTimingEvent))
   return profile
 }
 
@@ -222,7 +247,11 @@ export async function revalidateSession() {
 }
 
 export function login(email: string, password: string, rememberMe = false) {
-  return locked(async () => accept(await request<Access>('/auth/login', 'POST', { email, password, rememberMe })))
+  return locked(async () => {
+    const user = await accept(await request<Access>('/auth/login', 'POST', { email, password, rememberMe }))
+    announceBrowserSession('login')
+    return user
+  })
 }
 
 const activityInterval = 60_000
@@ -232,27 +261,42 @@ let activityPending = false
 export function trackSessionActivity(event: Event) {
   if (!event.isTrusted || document.visibilityState !== 'visible' ||
     (event instanceof KeyboardEvent && event.repeat) || !snapshot.user || snapshot.signingOut ||
+    (event.target instanceof Element && event.target.closest('[data-session-warning]')) ||
     activityPending || Date.now() < nextActivityAt) return
 
   // Les vérifications de profil, notifications et renouvellements restent silencieux pour l’inactivité.
   activityPending = true
   nextActivityAt = Date.now() + activityInterval
-  void protectedRequest('/auth/activity', 'POST').catch(() => {
+  void continueSession().catch(() => {
     // Réessayer seulement à la prochaine interaction, après un bref délai si le serveur est indisponible.
     nextActivityAt = Date.now() + 5_000
   }).finally(() => { activityPending = false })
 }
 
+export async function continueSession() {
+  await protectedRequest('/auth/activity', 'POST')
+  window.dispatchEvent(new Event(sessionTimingEvent))
+}
+
 export function register(firstName: string, lastName: string, email: string, password: string) {
-  return locked(async () => accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password })))
+  return locked(async () => {
+    const user = await accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password }))
+    announceBrowserSession('login')
+    return user
+  })
 }
 
 export function useLogout() {
   const navigate = useNavigate()
-  return (allSessions = false) => logout(() => {
-    // Quitter la route protégée avant de réactiver les redirections des guards.
-    flushSync(() => navigate('/', { replace: true }))
-  }, allSessions)
+  return async (allSessions = false) => {
+    const owner = snapshot.user?.id
+    if (readRecovery(owner) && !await confirmEditorLogout()) return
+    if (snapshot.user?.id !== owner) return
+    await logout(() => {
+      // Quitter la route protégée avant de réactiver les redirections des guards.
+      flushSync(() => navigate('/', { replace: true }))
+    }, allSessions)
+  }
 }
 
 async function logout(quitterPage: () => void, allSessions: boolean) {
@@ -275,6 +319,8 @@ async function logout(quitterPage: () => void, allSessions: boolean) {
         if (snapshot.user?.id === expectedId) clearSession()
       })
     }
+    restrictRecovery('', false)
+    announceBrowserSession('logout')
     memoriserRetourGoogle(null)
     quitterPage()
   } finally {
@@ -339,14 +385,15 @@ export async function deleteOwnAccount() {
   if (snapshot.user?.id === userId) clearSession()
 }
 
-export async function startGoogle(link = false, rememberMe = false) {
+export async function startGoogle(link = false, rememberMe = false, popup?: Window) {
   try {
     const { authorizationUrl } = link
       ? await protectedRequest<{ authorizationUrl: string }>('/auth/google/link', 'POST')
       : await request<{ authorizationUrl: string }>('/auth/google/start', 'POST', { rememberMe })
     const url = new URL(authorizationUrl)
     if (url.origin !== 'https://accounts.google.com') throw new Error()
-    window.location.assign(url.href)
+    if (popup) popup.location.replace(url.href)
+    else window.location.assign(url.href)
   } catch (error) {
     if (error instanceof ApiError && error.status === 503) {
       throw new ApiError(503, 'La connexion Google n’est pas encore configurée.')
