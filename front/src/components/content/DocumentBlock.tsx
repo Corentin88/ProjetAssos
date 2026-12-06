@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import type { DocumentBlockConfig } from '../../types'
 import { useCurrentUser } from '../../lib/auth'
+import { retourDepuis } from '../../lib/auth-return'
 import { formatTaille } from '../../lib/format'
 import { DocumentActions, DocumentIcon } from './DocumentActions'
 
@@ -33,7 +34,7 @@ export function DocumentBlock({ document, articleId, blockId, adminPreview }: {
     </ul>
     {!allowed && document.items.length > 0 && <p className="text-sm text-mist">
       Contenu réservé aux membres dont le compte est actif. {!user && <Link className="font-bold text-forest underline"
-        to="/connexion" state={{ from: location.pathname + location.search + location.hash }}>Se connecter</Link>}
+        to="/connexion" state={retourDepuis(location, `bloc-${blockId}`)}>Se connecter</Link>}
     </p>}
   </section>
 }

@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
-import { ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, startGoogle, useAuthSession } from '../../lib/auth'
+import { announceBrowserSession, ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, restoreSession, startGoogle, useAuthSession } from '../../lib/auth'
 import { consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
 import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
 import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { passwordMinimumMessage, useCountdown, validateEmail, validatePassword } from '../../hooks/common'
 import { useToast } from '../../hooks/useToast'
+import { readRecovery } from '../../lib/editor-recovery'
+import { openRecoveryGoogle } from '../../lib/google-recovery'
+import { loadContent } from '../../lib/content'
+import type { User } from '../../types'
+
+function destinationActualisee(retour: RetourConnexion | null, compte: User) {
+  const destination = destinationConnexion(retour, compte)
+  if (destination.startsWith('/actualites/')) void loadContent('public')
+  return destination
+}
 
 const CLASSE_PAGE = 'mx-auto max-w-xl px-4 py-6 sm:py-10'
 const CLASSE_FORMULAIRE = 'carte mt-5 flex flex-col gap-4 p-4 sm:gap-5 sm:p-6'
@@ -22,7 +32,7 @@ export function Connexion() {
   const [motdepasse, setMotdepasse] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
-  const [globalErreur, setGlobalErreur] = useState('')
+  const [globalErreur, setGlobalErreur] = useState<string>()
 
   const [delai, setDelai] = useState(0)
   const [enCours, setEnCours] = useState(false)
@@ -33,19 +43,30 @@ export function Connexion() {
     return () => window.clearTimeout(timer)
   }, [delai])
 
-  const retour = location.state as RetourConnexion | null
-  const retourGoogle = new URLSearchParams(location.search).get('google') === 'ok'
+  const retour = location.state as (RetourConnexion & { erreurGoogle?: string }) | null
+  const messageErreur = globalErreur ?? retour?.erreurGoogle
+  const resultatGoogle = new URLSearchParams(location.search).get('google')
+  const retourGoogle = resultatGoogle === 'ok'
   const retourGoogleTraite = useRef<string>()
+  const popup = useRef<() => void>()
+  const [attenteGoogle, setAttenteGoogle] = useState(false)
+  useEffect(() => () => popup.current?.(), [])
   useEffect(() => {
-    if (!retourGoogle || status === 'loading' || retourGoogleTraite.current === location.key) return
+    if (status === 'loading' || retourGoogleTraite.current === location.key) return
     retourGoogleTraite.current = location.key
     const destination = consommerRetourGoogle()
-    if (user) navigate(destinationConnexion(destination, user), { replace: true })
-  }, [retourGoogle, status, user, location.key, navigate])
+    if (retourGoogle && user) {
+      announceBrowserSession('login')
+      navigate(destinationActualisee(destination, user), { replace: true })
+    } else if (resultatGoogle) {
+      const erreurGoogle = resultatGoogle === 'annule' ? 'Connexion Google annulée.' : 'La session Google est indisponible. Réessayez.'
+      navigate('/connexion', { replace: true, state: { ...(destination ?? retour), erreurGoogle } })
+    }
+  }, [retourGoogle, resultatGoogle, status, user, location.key, navigate, retour])
 
   const soumettre = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (delai || enCours) return
+    if (delai || enCours || attenteGoogle) return
     setGlobalErreur('')
     const errs: Record<string, string> = {}
     const errEmail = validateEmail(email)
@@ -62,7 +83,7 @@ export function Connexion() {
       const compte = await login(email, motdepasse, rememberMe)
       memoriserRetourGoogle(null)
       toast('Vous êtes connecté.')
-      navigate(destinationConnexion(retour, compte), { replace: true })
+      navigate(destinationActualisee(retour, compte), { replace: true })
     } catch (error) {
       setGlobalErreur(authErrorMessage(error))
       if (error instanceof ApiError && error.retryAfter) setDelai(error.retryAfter)
@@ -76,8 +97,25 @@ export function Connexion() {
     setGlobalErreur('')
     setEnCours(true)
     try {
-      memoriserRetourGoogle(retour)
-      await startGoogle(false, rememberMe)
+      if (readRecovery(retour?.accountId)) {
+        popup.current = openRecoveryGoogle(window => startGoogle(false, rememberMe, window), async result => {
+          popup.current = undefined
+          setAttenteGoogle(false)
+          if (result === 'ok') {
+            const compte = await restoreSession()
+            if (compte) {
+              announceBrowserSession('login')
+              navigate(destinationActualisee(retour, compte), { replace: true })
+              return
+            }
+          }
+          setGlobalErreur(result === 'annule' ? 'Connexion Google annulée.' : 'La connexion Google n’a pas abouti. Réessayez.')
+        })
+        setAttenteGoogle(true)
+      } else {
+        memoriserRetourGoogle(retour?.from ? { from: retour.from, accountId: retour.accountId } : null)
+        await startGoogle(false, rememberMe)
+      }
     } catch (error) {
       memoriserRetourGoogle(null)
       setGlobalErreur(authErrorMessage(error))
@@ -107,9 +145,9 @@ export function Connexion() {
         className={CLASSE_FORMULAIRE}
         aria-label="Formulaire de connexion"
       >
-        {globalErreur || retourGoogle && status !== 'loading' && !user ? (
+        {messageErreur || retourGoogle && status !== 'loading' && !user ? (
           <Alert kind="erreur" title="Connexion impossible">
-            {globalErreur || 'La session Google est indisponible. Réessayez.'}
+            {messageErreur || 'La session Google est indisponible. Réessayez.'}
           </Alert>
         ) : null}
 
@@ -154,7 +192,7 @@ export function Connexion() {
         </div>
 
         <div>
-          <Button type="submit" disabled={delai > 0 || enCours} className="w-full">
+          <Button type="submit" disabled={delai > 0 || enCours || attenteGoogle} className="w-full">
             <LogIn aria-hidden="true" className="h-5 w-5" />
             Se connecter
           </Button>
@@ -175,7 +213,7 @@ export function Connexion() {
         <button
           type="button"
           onClick={surGoogle}
-          disabled={enCours}
+          disabled={enCours || attenteGoogle}
           className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl border border-line bg-white px-6 font-bold text-bark hover:bg-sand disabled:opacity-50"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6">
@@ -186,6 +224,14 @@ export function Connexion() {
           </svg>
           Se connecter avec Google
         </button>
+        {attenteGoogle && <div>
+          <p role="status">Terminez la connexion dans la fenêtre Google. Votre rédaction reste dans cet onglet.</p>
+          <Button size="petit" variant="blanc" onClick={() => {
+            popup.current?.()
+            popup.current = undefined
+            setAttenteGoogle(false)
+          }}>Annuler la connexion Google</Button>
+        </div>}
         <p className="text-[0.9375rem] text-mist">
           L'association entre un compte local existant et Google est toujours explicite : elle se
           fait depuis votre espace personnel, jamais automatiquement.

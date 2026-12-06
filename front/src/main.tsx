@@ -8,6 +8,7 @@ import '@fontsource/atkinson-hyperlegible/700-italic.css'
 import './styles/global.css'
 import App from './App'
 import { AffichageProvider } from './components/layout/Affichage'
+import { finishRecoveryGoogle } from './lib/google-recovery'
 
 // Caddy peut servir la SPA sur un chemin direct. HashRouter attend ce chemin dans le fragment.
 const { hash, pathname, search } = window.location
@@ -16,7 +17,7 @@ if (!hash && pathname.startsWith(base) && pathname !== base) {
   window.history.replaceState(window.history.state, '', `${base}#/${pathname.slice(base.length)}${search}`)
 }
 
-createRoot(document.getElementById('root')!).render(
+if (!finishRecoveryGoogle()) createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {/* Le champ de recherche suit l’URL et doit rester synchronisé à chaque frappe. */}
     <HashRouter useTransitions={false}>

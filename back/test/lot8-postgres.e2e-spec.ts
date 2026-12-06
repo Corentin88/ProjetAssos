@@ -268,4 +268,26 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     await as(api().delete(`${admin}/classification/categories/${second.id}`)).send({ confirmed: true }).expect(204);
     expect(await prisma.media.findUnique({ where: { id: shared.id } })).not.toBeNull();
   });
+
+  it('crée un seul brouillon et refuse un enregistrement concurrent sur une révision périmée', async () => {
+    const draftId = randomUUID();
+    const payload = { titre: 'Rédaction temporaire', blocks: [], coverMediaId: null, categorieIds: [], tagIds: [] };
+    const create = () => as(api().post(`${admin}/articles`).send({ ...payload, draftId }));
+    const first = await create().expect(201);
+    expect(first.body).toMatchObject({ id: draftId, statut: 'brouillon' });
+    const retry = await create().expect(201);
+    expect(retry.body).toMatchObject({ id: draftId, revision: first.body.revision, alreadyCreated: true });
+    expect(await prisma.articleVersion.count({ where: { articleId: draftId } })).toBe(1);
+
+    const change = (titre: string, access: string) => as(api().patch(`${admin}/articles/${draftId}`)
+      .send({ ...payload, titre, expectedRevision: first.body.revision }), access);
+    const responses = await Promise.all([change('Titre A', token), change('Titre B', otherAdmin)]);
+    expect(responses.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 409]);
+    const current = await as(api().get(`${admin}/articles/${draftId}`)).expect(200);
+    expect(current.body.titre).toBe(responses.find(response => response.status === 200)!.body.titre);
+    expect(current.body.revision).not.toBe(first.body.revision);
+    await as(api().post(`${admin}/articles/${draftId}/actions`).send({ action: 'publish', expectedRevision: first.body.revision })).expect(409);
+    expect(current.body.statut).toBe('brouillon');
+    expect(await prisma.articleVersion.count({ where: { articleId: draftId } })).toBe(1);
+  });
 });

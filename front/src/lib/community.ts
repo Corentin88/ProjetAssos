@@ -13,19 +13,20 @@ export function useResource<T>(path: string | undefined, secure = false, {
     activeKey.current = key
     return () => { activeKey.current = undefined }
   }, [key])
-  const [result, setResult] = useState<{ key: string; data?: T; error?: string; status?: number }>()
+  const [result, setResult] = useState<{ key: string; data?: T; error?: string; status?: number; updatedAt?: number }>()
   const refresh = useCallback(async () => {
     // Une opération terminée après un changement de filtre peut encore appeler l’ancien refresh.
     if (!key || !path || key !== activeKey.current) return
     const current = ++revision.current
     try {
       const data = await (secure ? protectedRequest<T>(path) : request<T>(path))
-      if (current === revision.current && key === activeKey.current) setResult({ key, data })
+      if (current === revision.current && key === activeKey.current) setResult({ key, data, updatedAt: Date.now() })
     } catch (error) {
       if (current !== revision.current || key !== activeKey.current) return
       const status = error instanceof ApiError ? error.status : undefined
       setResult(previous => ({
         key, status, error: authErrorMessage(error),
+        updatedAt: previous?.key === key ? previous.updatedAt : undefined,
         // Un échec transitoire de relecture ne démonte pas l’éditeur et préserve le brouillon en cours.
         data: keepDataOnError && previous?.key === key && ![401, 403, 404].includes(status ?? 0)
           ? previous.data : undefined,
@@ -38,7 +39,8 @@ export function useResource<T>(path: string | undefined, secure = false, {
   }, [refresh, version])
   return { data: result?.key === key ? result?.data : undefined,
     error: result?.key === key ? result?.error : undefined,
-    status: result?.key === key ? result?.status : undefined, refresh }
+    status: result?.key === key ? result?.status : undefined,
+    updatedAt: result?.key === key ? result?.updatedAt : undefined, refresh }
 }
 
 export const isDeletedComment = (comment: Comment) => comment.deletedByAuthor || Boolean(comment.deletedByAdmin || comment.moderation)

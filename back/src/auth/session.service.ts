@@ -126,6 +126,17 @@ export class SessionService {
     return session;
   }
 
+  async timing({ userId, sessionId }: Principal) {
+    const now = new Date(Date.now());
+    const session = await this.requireLiveSession(this.prisma, userId, sessionId, now);
+    return {
+      sessionId,
+      now: now.getTime(),
+      absoluteExpiresAt: absoluteSessionDeadline(session, session.user.role),
+      inactivityExpiresAt: session.lastActivityAt!.getTime() + sessionPolicy(session.user.role, session.persistent).inactivity,
+    };
+  }
+
   recordActivity({ userId, sessionId }: Principal) {
     return this.prisma.$transaction(async tx => {
       await lockUser(tx, userId);

@@ -5,6 +5,7 @@ import { ArrowDownToLine, ArrowUpToLine, CalendarClock, Clock3, Download, Gauge,
 import type { LucideIcon } from 'lucide-react'
 import type { ElevationSource, Trail, TrailBlockFields, TrailMapSettings, TrailVisibility } from '../../types'
 import { authErrorMessage, protectedRequest, useCurrentUser } from '../../lib/auth'
+import { retourDepuis } from '../../lib/auth-return'
 import { formatDateTime, formatNombre } from '../../lib/format'
 import { defaultTrailMapSettings, defaultTrailVisibility } from '../../lib/mapBlocks'
 import { formatTrailDuration } from '../../lib/trailDuration'
@@ -103,7 +104,8 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
   const showElevationSource = relief.some(measure => measure.value != null) || (showMap && (showMapAltitudes || mapSettings.slopes))
 
   return (
-    <section aria-labelledby={headingId} className="carte @container mt-6 grid min-w-0 gap-4 p-4 sm:p-6">
+    <section id={articleId && !blockId ? 'parcours-gpx' : undefined} tabIndex={articleId && !blockId ? -1 : undefined}
+      aria-labelledby={headingId} className="carte scroll-mt-24 @container mt-6 grid min-w-0 gap-4 p-4 sm:p-6">
       <h2 id={headingId} className="flex min-w-0 items-start gap-2 text-xl text-forest [overflow-wrap:anywhere]">
         <Mountain aria-hidden="true" className="h-6 w-6 shrink-0" />
         {route.name || 'Parcours de randonnée'}
@@ -125,7 +127,7 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
             <Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX
           </Button>
         ) : !user ? (
-          <Link to="/connexion" state={{ from: location.pathname + location.search + location.hash }}
+          <Link to="/connexion" state={retourDepuis(location, blockId ? `bloc-${blockId}` : 'parcours-gpx')}
             className={buttonClasses('secondaire')}>Se connecter pour télécharger le GPX</Link>
         ) : <p>Le téléchargement GPX est réservé aux comptes actifs.</p>}
         {error && <Alert kind="erreur" title="Téléchargement impossible">{error}</Alert>}

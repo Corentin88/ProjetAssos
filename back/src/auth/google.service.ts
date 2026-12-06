@@ -91,17 +91,9 @@ export class GoogleService {
     };
   }
 
-  async finish(cookie: string | undefined, code: unknown, state: unknown) {
+  async verifyFlow(cookie: string | undefined, state: unknown) {
     if (!this.client) throw new ServiceUnavailableException();
-    if (
-      !cookie ||
-      typeof code !== 'string' ||
-      !code ||
-      code.length > 2048 ||
-      typeof state !== 'string' ||
-      !tokenPattern.test(state)
-    )
-      throw new BadRequestException();
+    if (!cookie || typeof state !== 'string' || !tokenPattern.test(state)) throw new BadRequestException();
     let flow: Flow;
     try {
       flow = await this.jwt.verifyAsync(cookie, {
@@ -112,6 +104,12 @@ export class GoogleService {
       throw new BadRequestException();
     }
     if (flow.state !== state) throw new BadRequestException();
+    return flow;
+  }
+
+  async finish(cookie: string | undefined, code: unknown, state: unknown) {
+    if (typeof code !== 'string' || !code || code.length > 2048) throw new BadRequestException();
+    const flow = await this.verifyFlow(cookie, state);
     const identity = await this.identity(code, flow);
 
     if (
