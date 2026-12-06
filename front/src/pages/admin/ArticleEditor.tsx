@@ -1,7 +1,7 @@
 import { ContentImage } from '../../components/content/ContentImage'
 import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CalendarClock,
@@ -38,26 +38,44 @@ import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 
+function useArticleListOrigin() {
+  const { state } = useLocation()
+  const origin: unknown = state?.from
+  return typeof origin === 'string' && (origin === '/admin/articles' || origin.startsWith('/admin/articles?'))
+    ? origin : '/admin/articles'
+}
+
 /** Éditeur d'article basé sur les blocs (§18) + workflow de publication (§20).
  *  Ergonomie (brief V3 §4) : zone centrale dédiée au titre et au contenu,
  *  barre d'actions collante toujours accessible, panneau latéral de
  *  paramètres repliable sur mobile. */
 export function ArticleEditor() {
   const { id } = useParams()
-  const { article: existant, status } = useAdminArticle(id)
+  const { article: existant, status, error, refresh } = useAdminArticle(id)
   if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
   if (status === 'missing') return <ArticleIntrouvable />
+  if (status === 'error') return <ArticleLoadError error={error} retry={refresh} />
   return <ArticleForm key={id ?? 'nouveau'} existant={existant} />
 }
 
+function ArticleLoadError({ error, retry }: { error?: string; retry: () => Promise<void> }) {
+  return <div className="mx-auto max-w-3xl px-4 py-16">
+    <Alert kind="erreur" title="Impossible de charger l’article">
+      <p>{error}</p>
+      <Button variant="secondaire" onClick={() => void retry()}>Réessayer</Button>
+    </Alert>
+  </div>
+}
+
 function ArticleIntrouvable() {
+  const origin = useArticleListOrigin()
   return (
     <div className="mx-auto max-w-3xl px-4 py-16">
       <Alert kind="erreur" title="Article introuvable">
         <p>Cet article n'existe pas ou a été supprimé définitivement.</p>
       </Alert>
       <p className="mt-4">
-        <Link to="/admin/articles" className={buttonClasses('secondaire')}>
+        <Link to={origin} className={buttonClasses('secondaire')}>
           <ArrowLeft aria-hidden="true" className="h-5 w-5" />
           Retour à la liste des articles
         </Link>
@@ -67,6 +85,7 @@ function ArticleIntrouvable() {
 }
 
 function ArticleForm({ existant }: { existant?: Article }) {
+  const origin = useArticleListOrigin()
   const user = useCurrentUser()
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -190,18 +209,18 @@ function ArticleForm({ existant }: { existant?: Article }) {
   const sauver = () => saveArticle({ titre, blocks, categorieIds, tagIds, coverMediaId, authorNameFormat }, existant?.id)
   const enregistrer = () => soumettre('draft', async () => {
     const article = await sauver()
-    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true })
+    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
     toast(existant?.statut === 'publie'
       ? 'Version de travail enregistrée. La version publique reste visible.'
       : 'Article enregistré.')
   })
   const previsualiser = () => soumettre('draft', async () => {
     const article = await sauver()
-    navigate(`/admin/articles/${article.id}/preview`)
+    navigate(`/admin/articles/${article.id}/preview`, { state: { from: origin } })
   })
   const publier = () => soumettre('publish', async () => {
     const article = await sauver()
-    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true })
+    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
     await articleAction(article.id, 'publish')
     toast('Article publié.')
   })
@@ -255,7 +274,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
       {!enCorbeille ? (
         <div className="relative z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:sticky lg:top-0">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:px-8">
-            <Link to="/admin/articles" className={buttonClasses('blanc', 'petit')}>
+            <Link to={origin} className={buttonClasses('blanc', 'petit')}>
               <ArrowLeft aria-hidden="true" className="h-4 w-4" />
               Retour
             </Link>
@@ -387,7 +406,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
               </figure>
             ) : (
               <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
-                La première image du contenu sert de couverture si elle existe. Sinon, le site utilise son image par défaut ou le visuel neutre.
+                La première image du contenu sert de couverture si elle existe. Sinon, les listes utilisent la couverture ou le visuel de la catégorie, puis le visuel par défaut du site.
               </p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -614,7 +633,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
                     ? `Article sélectionné à la une, position ${existant.positionCarrousel}.`
                     : 'La une se règle depuis la liste des articles.'}
                 </p>
-                <Link to="/admin/articles?carrousel=1" className={buttonClasses('secondaire', 'petit')}>
+                <Link to={`${origin}${origin.includes('?') ? '&' : '?'}carrousel=1`} className={buttonClasses('secondaire', 'petit')}>
                   Gérer la une
                 </Link>
               </div>
@@ -669,7 +688,7 @@ function ArticleForm({ existant }: { existant?: Article }) {
           if (existant) {
             await articleAction(existant.id, 'trash', { confirmed: true })
             toast('Article placé dans la corbeille : il n\'est plus visible publiquement.', 'info')
-            navigate('/admin/articles?onglet=corbeille')
+            navigate(origin === '/admin/articles' ? '/admin/articles?onglet=corbeille' : origin)
           }
           setCorbeilleConfirme(false)
         })}
@@ -690,10 +709,11 @@ function ArticleForm({ existant }: { existant?: Article }) {
 export function ArticlePreview() {
   useDb()
   const { id } = useParams()
-  const { article, status } = useAdminArticle(id)
-  const navigate = useNavigate()
+  const { article, status, error, refresh } = useAdminArticle(id)
+  const origin = useArticleListOrigin()
 
   if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
+  if (status === 'error') return <ArticleLoadError error={error} retry={refresh} />
   if (!article) return <ArticleIntrouvable />
 
   const blocks = article.blocks
@@ -714,11 +734,15 @@ export function ArticlePreview() {
             {' '}
             <span className="font-normal">(non visible par le public)</span>
           </p>
-          <div className="flex gap-3">
-            <Button variant="secondaire" size="petit" onClick={() => navigate(`/admin/articles/${article.id}`)}>
+          <div className="flex flex-wrap gap-3">
+            <Link to={origin} className={buttonClasses('blanc', 'petit')}>
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+              Retour à la liste
+            </Link>
+            <Link to={`/admin/articles/${article.id}`} state={{ from: origin }} className={buttonClasses('secondaire', 'petit')}>
               <FileText aria-hidden="true" className="h-4 w-4" />
               Retour à l'éditeur
-            </Button>
+            </Link>
           </div>
         </div>
       </div>

@@ -36,6 +36,7 @@ import { BlockDto } from '../content/content.dto.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
+import { associationName } from './association-identity.js';
 
 class CoordinatesDto {
   @IsString() @MaxLength(300) adresse: string;
@@ -175,7 +176,7 @@ export class AssociationService {
         : await tx.association.create({
             data: {
               ...data,
-              name: 'Foyer rural d’Arches',
+              name: associationName,
               description: '',
               blocks: { create: blocks },
             },

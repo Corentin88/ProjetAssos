@@ -1,28 +1,44 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AssociationPage, Block, Comment, ContactMessage, UserNotification } from '../types'
-import { authErrorMessage, protectedRequest, request, useCurrentUser } from './auth'
+import { ApiError, authErrorMessage, protectedRequest, request, useCurrentUser } from './auth'
 
-export function useResource<T>(path: string | undefined, secure = false) {
+export function useResource<T>(path: string | undefined, secure = false, {
+  version = 0, keepDataOnError = false,
+} = {}) {
   const user = useCurrentUser()
   const key = path && (!secure || user) ? `${secure ? user?.id : 'public'}:${path}` : undefined
   const revision = useRef(0)
-  const [result, setResult] = useState<{ key: string; data?: T; error?: string }>()
+  const activeKey = useRef(key)
+  useLayoutEffect(() => {
+    activeKey.current = key
+    return () => { activeKey.current = undefined }
+  }, [key])
+  const [result, setResult] = useState<{ key: string; data?: T; error?: string; status?: number }>()
   const refresh = useCallback(async () => {
+    // Une opération terminée après un changement de filtre peut encore appeler l’ancien refresh.
+    if (!key || !path || key !== activeKey.current) return
     const current = ++revision.current
-    if (!key || !path) return
     try {
       const data = await (secure ? protectedRequest<T>(path) : request<T>(path))
-      if (current === revision.current) setResult({ key, data })
+      if (current === revision.current && key === activeKey.current) setResult({ key, data })
     } catch (error) {
-      if (current === revision.current) setResult({ key, error: authErrorMessage(error) })
+      if (current !== revision.current || key !== activeKey.current) return
+      const status = error instanceof ApiError ? error.status : undefined
+      setResult(previous => ({
+        key, status, error: authErrorMessage(error),
+        // Un échec transitoire de relecture ne démonte pas l’éditeur et préserve le brouillon en cours.
+        data: keepDataOnError && previous?.key === key && ![401, 403, 404].includes(status ?? 0)
+          ? previous.data : undefined,
+      }))
     }
-  }, [key, path, secure])
+  }, [keepDataOnError, key, path, secure])
   useEffect(() => {
     void refresh()
     return () => { revision.current += 1 }
-  }, [refresh])
+  }, [refresh, version])
   return { data: result?.key === key ? result?.data : undefined,
-    error: result?.key === key ? result?.error : undefined, refresh }
+    error: result?.key === key ? result?.error : undefined,
+    status: result?.key === key ? result?.status : undefined, refresh }
 }
 
 export const isDeletedComment = (comment: Comment) => comment.deletedByAuthor || Boolean(comment.deletedByAdmin || comment.moderation)

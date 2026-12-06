@@ -22,6 +22,7 @@ import { useResource } from '../../lib/community'
 import { db, useDb } from '../../lib/contentStore'
 import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { asset } from '../../lib/assets'
+import { siteName } from '../../lib/siteIdentity'
 import { Avatar } from '../ui/misc'
 import { fullName } from '../../lib/format'
 import { useToast } from '../../hooks/useToast'
@@ -82,7 +83,7 @@ function compteurLien(to: string, messagesNonLus: number): { valeur: number; urg
     return messagesNonLus > 0 ? { valeur: messagesNonLus, urgence: true } : null
   }
   if (to === '/admin/articles') {
-    const n = db.articles.filter((a) => a.statut === 'corbeille').length
+    const n = db.trashCount ?? 0
     return n > 0 ? { valeur: n, urgence: false } : null
   }
   return null
@@ -211,7 +212,7 @@ export function AdminLayout() {
             <Link to="/admin" className="flex items-center gap-3 rounded-xl p-2 hover:bg-white/10">
               <img src={FAVICON} alt="" className="h-11 w-11 rounded-xl" />
               <span className="leading-tight text-white">
-                <span className="block font-bold">Foyer Rural d'Arches</span>
+                <span className="block font-bold">{siteName}</span>
                 <span className="block text-[0.875rem] text-white/70">Espace d'administration</span>
               </span>
             </Link>

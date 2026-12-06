@@ -1,5 +1,7 @@
+import { siteName } from './siteIdentity'
+
 export const defaultBanner = {
-  title: 'Foyer Rural d’Arches',
+  title: siteName,
   description: 'Ateliers, culture et solidarité font vivre le village. Retrouvez les événements et les nouvelles de l’association.',
   buttonLabel: 'Voir les actualités',
   buttonHref: '/actualites',

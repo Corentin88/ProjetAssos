@@ -56,6 +56,7 @@ export interface Category {
   articleCount?: number
   mediaCount?: number
   visual?: CategoryVisual | null
+  defaultCoverMediaId?: string | null
 }
 
 export interface Tag {
@@ -316,7 +317,7 @@ export type LibraryItem = LibraryImage | LibraryPdf | LibraryGpx | LibraryDocume
 export type LibraryDetails = LibraryItem & {
   categorieIds: string[]
   tagIds: string[]
-  usage: { articles: string[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[] }
+  usage: { articles: string[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[]; categoryDefaultCovers?: string[] }
 }
 
 export interface MediaFolder {

@@ -14,7 +14,7 @@ import type { Application, NextFunction, Request, Response } from 'express';
 import { HttpRequestLimit } from './auth/request-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RuntimeConfig } from './config/runtime.module.js';
-import { ContentInputError } from './content/content-input.error.js';
+import { ContentInputError, MediaInUseError } from './content/content-input.error.js';
 import { ImageRejectedError } from './image-input.js';
 import { DocumentRejectedError } from './content/document-input.js';
 import { NameConflictError } from './content/media-names.js';
@@ -118,6 +118,7 @@ class ApiErrors implements ExceptionFilter {
       statusCode: status,
       message:
         error instanceof ContentInputError ||
+        error instanceof MediaInUseError ||
         error instanceof PasswordValidationError ||
         error instanceof ImageRejectedError ||
         error instanceof DocumentRejectedError ||

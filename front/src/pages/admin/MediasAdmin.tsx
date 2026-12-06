@@ -16,7 +16,7 @@ import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Modal } from '../../components/ui/overlay'
 import { ApiError, authErrorMessage, protectedRequest } from '../../lib/auth'
 import { useResource } from '../../lib/community'
-import { createMediaFolder, loadContent, removeMedia, replaceMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
+import { createMediaFolder, refreshAfterAdminChange, removeMedia, replaceMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
 import { deleteSequentially, deletionSummary } from '../../lib/mediaDeletion'
 import { useDb } from '../../lib/contentStore'
 import { formatDate, formatTaille } from '../../lib/format'
@@ -106,7 +106,7 @@ export function MediasAdmin() {
   const item = details.data
   const usage = item?.usage
   const used = Boolean(usage && (usage.articles.length || usage.avatars || usage.association || usage.homeBanner
-    || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length))
+    || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length || usage.categoryDefaultCovers?.length))
 
   return <>
     <AdminPageHead titre="Médiathèque" description="Images, PDF, fichiers GPX et documents réutilisables.">
@@ -164,6 +164,7 @@ export function MediasAdmin() {
               <dt>Utilisation</dt><dd className="break-words">{!used ? 'Aucune référence détectée' : [
                 item.usage.articles.length ? `Articles : ${item.usage.articles.join(', ')}` : '',
                 item.usage.categoryVisuals?.length ? `Visuels de catégorie : ${item.usage.categoryVisuals.join(', ')}` : '',
+                item.usage.categoryDefaultCovers?.length ? `Couvertures de catégorie : ${item.usage.categoryDefaultCovers.join(', ')}` : '',
                 item.usage.association ? 'Page L’association' : '',
                 item.usage.homeBanner ? 'Bannière de la page d’accueil' : '',
                 item.usage.defaultArticleCover ? 'Image par défaut des articles' : '',
@@ -267,7 +268,7 @@ function MediaAction({ operation, library, item, names, onClose, onDone }: {
             id => protectedRequest(`${libraryUrl}/media/${id}`, 'DELETE'),
             done => setProgress(`Suppression ${done + 1} sur ${selection.length}…`))
           // Une seule actualisation des contenus pour tout le lot, comme après une suppression individuelle.
-          if (result.deleted.length) await Promise.all([loadContent('public'), loadContent('admin')])
+          if (result.deleted.length) await refreshAfterAdminChange()
           const removed = [...result.deleted, ...result.refused.filter(media => media.gone)].map(media => media.id)
           const summary = deletionSummary(result)
           if (result.refused.length) {

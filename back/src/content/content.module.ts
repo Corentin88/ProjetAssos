@@ -42,6 +42,7 @@ import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { ArticlesService } from './articles.service.js';
 import {
+  AdminArticlesQuery,
   ArticleActionDto,
   ArticleDto,
   CarouselDto,
@@ -72,6 +73,7 @@ function snapshot(
   articles: ArticlesService,
   media: MediaService,
   admin: boolean,
+  metadataOnly = false,
 ) {
   return prisma.$transaction(
     async (tx) => {
@@ -82,9 +84,12 @@ function snapshot(
         articles: { select: { version: { select: { articleId: true } } } },
         _count: { select: { media: true } },
       } as const;
-      const items = await articles.list(admin, tx);
+      const items = metadataOnly ? [] : await articles.list(admin, tx);
+      const trashCount = metadataOnly ? await tx.article.count({
+        where: { status: 'TRASHED', versions: { some: {} } },
+      }) : undefined;
       const categories = await tx.category.findMany({
-        select: { ...select, icon: true, visualMediaId: true },
+        select: { ...select, icon: true, visualMediaId: true, defaultCoverMediaId: true },
         orderBy: { name: 'asc' },
       });
       const tags = await tx.tag.findMany({ select, orderBy: { name: 'asc' } });
@@ -109,9 +114,11 @@ function snapshot(
       const visibleCategories = new Set(items.flatMap(article => article.categorieIds));
       return {
         articles: items,
+        trashCount,
         categories: categories.map(item => ({
           ...classify(item),
           visual: admin || visibleCategories.has(item.id) ? categoryVisual(item) : null,
+          defaultCoverMediaId: admin || visibleCategories.has(item.id) ? item.defaultCoverMediaId : null,
         })),
         tags: tags.map(classify),
         medias,
@@ -281,8 +288,23 @@ class AdminContentController {
   ) {}
 
   @Get()
-  content() {
-    return snapshot(this.prisma, this.articles, this.media, true);
+  content(@Query('metadata') metadata?: string) {
+    return snapshot(this.prisma, this.articles, this.media, true, metadata === '1');
+  }
+
+  @Get('articles')
+  page(@Query() query: AdminArticlesQuery) {
+    return this.articles.adminPage(query);
+  }
+
+  @Get('articles/options')
+  publishedOptions() {
+    return this.articles.publishedOptions();
+  }
+
+  @Get('articles/:id')
+  article(@Param('id', ParseUUIDPipe) id: string) {
+    return this.articles.adminDetail(id);
   }
 
   @Patch('carousel')

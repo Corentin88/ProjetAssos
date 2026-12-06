@@ -7,6 +7,7 @@ import { Button, Field, Input } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
 import type { CategoryVisual } from '../../types'
+import { CategoryCoverPicker } from '../../components/admin/CategoryCoverPicker'
 import { CategoryVisualPicker } from '../../components/admin/CategoryVisualPicker'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 
@@ -15,6 +16,39 @@ function nbArticlesCategorie(id: string): number {
 }
 function nbArticlesTag(id: string): number {
   return db.tags.find(item => item.id === id)?.articleCount ?? 0
+}
+
+function ClassificationCardContent({ name, visual, articleCount, onEdit, onDelete }: {
+  name: string
+  visual?: CategoryVisual | null
+  articleCount: number
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const pluriel = articleCount > 1 ? 's' : ''
+  return (
+    <div className="grid gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+        <p className="flex items-start gap-2 font-bold">
+          <CategoryVisualMark visual={visual} size="mt-1 h-5 w-5" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+        </p>
+        <p className="max-w-28 text-right text-[0.9375rem] text-mist">
+          {articleCount} article{pluriel} lié{pluriel}
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-start gap-2">
+        <Button size="petit" variant="secondaire" className="gap-1! px-2! sm:gap-2! sm:px-4!" onClick={onEdit}>
+          <Pencil aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Modifier
+        </Button>
+        <Button size="petit" variant="danger" className="gap-1! px-2! sm:gap-2! sm:px-4!" onClick={onDelete}>
+          <Trash2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Supprimer
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 /** Gestion des catégories et des tags (§23) : création, modification,
@@ -26,8 +60,9 @@ export function CategoriesTagsAdmin() {
 
   const [nouvelleCat, setNouvelleCat] = useState('')
   const [nouveauVisuel, setNouveauVisuel] = useState<CategoryVisual | null>(null)
+  const [nouvelleCouverture, setNouvelleCouverture] = useState<string | null>(null)
   const [nouveauTag, setNouveauTag] = useState('')
-  const [editionCat, setEditionCat] = useState<{ id: string; nom: string; visual: CategoryVisual | null } | null>(null)
+  const [editionCat, setEditionCat] = useState<{ id: string; nom: string; visual: CategoryVisual | null; cover: string | null } | null>(null)
   const [editionTag, setEditionTag] = useState<{ id: string; nom: string } | null>(null)
   const [aSupprimerCat, setASupprimerCat] = useState<{ id: string; nom: string } | null>(null)
   const [aSupprimerTag, setASupprimerTag] = useState<{ id: string; nom: string } | null>(null)
@@ -40,7 +75,7 @@ export function CategoriesTagsAdmin() {
       />
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-2">
         {/* Catégories */}
-        <section aria-labelledby="titre-categories" className="rounded-2xl border border-line bg-white p-6">
+        <section aria-labelledby="titre-categories" className="min-w-0 rounded-2xl border border-line bg-white px-4 py-6 sm:px-6">
           <h2 id="titre-categories" className="flex items-center gap-2 text-xl text-forest">
             <TagsIcon aria-hidden="true" className="h-6 w-6" />
             Catégories
@@ -51,10 +86,11 @@ export function CategoriesTagsAdmin() {
               e.preventDefault()
               if (!nouvelleCat.trim()) return
               void effectuer(async () => {
-                await saveClassification('categories', nouvelleCat, undefined, nouveauVisuel)
+                await saveClassification('categories', nouvelleCat, undefined, nouveauVisuel, nouvelleCouverture)
                 toast('Catégorie créée.')
                 setNouvelleCat('')
                 setNouveauVisuel(null)
+                setNouvelleCouverture(null)
               })
             }}
           >
@@ -67,6 +103,7 @@ export function CategoriesTagsAdmin() {
               />
             </Field>
             <CategoryVisualPicker value={nouveauVisuel} onChange={setNouveauVisuel} />
+            <CategoryCoverPicker value={nouvelleCouverture} onChange={setNouvelleCouverture} />
             <Button type="submit" className="justify-self-start">
               <Plus aria-hidden="true" className="h-5 w-5" />
               Créer
@@ -83,7 +120,7 @@ export function CategoriesTagsAdmin() {
                       onSubmit={(e) => {
                         e.preventDefault()
                         void effectuer(async () => {
-                          await saveClassification('categories', editionCat.nom, c.id, editionCat.visual)
+                          await saveClassification('categories', editionCat.nom, c.id, editionCat.visual, editionCat.cover)
                           toast('Catégorie modifiée.')
                           setEditionCat(null)
                         })
@@ -97,28 +134,20 @@ export function CategoriesTagsAdmin() {
                         />
                       </Field>
                       <CategoryVisualPicker value={editionCat.visual} onChange={visual => setEditionCat({ ...editionCat, visual })} />
+                      <CategoryCoverPicker value={editionCat.cover} onChange={cover => setEditionCat({ ...editionCat, cover })} />
                       <div className="flex flex-wrap gap-2">
                         <Button type="submit" size="petit">Enregistrer</Button>
                         <Button type="button" size="petit" variant="blanc" onClick={() => setEditionCat(null)}>Annuler</Button>
                       </div>
                     </form>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="flex min-w-0 items-center gap-2 break-words font-bold"><CategoryVisualMark visual={c.visual} />{c.nom}</p>
-                      <p className="text-[0.9375rem] text-mist">
-                        {n} article{n > 1 ? 's' : ''} lié{n > 1 ? 's' : ''}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button size="petit" variant="secondaire" onClick={() => setEditionCat({ id: c.id, nom: c.nom, visual: c.visual ?? null })}>
-                          <Pencil aria-hidden="true" className="h-4 w-4" />
-                          Modifier
-                        </Button>
-                        <Button size="petit" variant="danger" onClick={() => setASupprimerCat({ id: c.id, nom: c.nom })}>
-                          <Trash2 aria-hidden="true" className="h-4 w-4" />
-                          Supprimer
-                        </Button>
-                      </div>
-                    </div>
+                    <ClassificationCardContent
+                      name={c.nom}
+                      visual={c.visual}
+                      articleCount={n}
+                      onEdit={() => setEditionCat({ id: c.id, nom: c.nom, visual: c.visual ?? null, cover: c.defaultCoverMediaId ?? null })}
+                      onDelete={() => setASupprimerCat({ id: c.id, nom: c.nom })}
+                    />
                   )}
                 </li>
               )
@@ -127,7 +156,7 @@ export function CategoriesTagsAdmin() {
         </section>
 
         {/* Tags */}
-        <section aria-labelledby="titre-tags" className="rounded-2xl border border-line bg-white p-6">
+        <section aria-labelledby="titre-tags" className="min-w-0 rounded-2xl border border-line bg-white px-4 py-6 sm:px-6">
           <h2 id="titre-tags" className="flex items-center gap-2 text-xl text-forest">
             <Tag aria-hidden="true" className="h-6 w-6" />
             Tags
@@ -187,22 +216,12 @@ export function CategoriesTagsAdmin() {
                       </Button>
                     </form>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="font-bold">#{t.nom}</p>
-                      <p className="text-[0.9375rem] text-mist">
-                        {n} article{n > 1 ? 's' : ''} lié{n > 1 ? 's' : ''}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button size="petit" variant="secondaire" onClick={() => setEditionTag({ id: t.id, nom: t.nom })}>
-                          <Pencil aria-hidden="true" className="h-4 w-4" />
-                          Modifier
-                        </Button>
-                        <Button size="petit" variant="danger" onClick={() => setASupprimerTag({ id: t.id, nom: t.nom })}>
-                          <Trash2 aria-hidden="true" className="h-4 w-4" />
-                          Supprimer
-                        </Button>
-                      </div>
-                    </div>
+                    <ClassificationCardContent
+                      name={`#${t.nom}`}
+                      articleCount={n}
+                      onEdit={() => setEditionTag({ id: t.id, nom: t.nom })}
+                      onDelete={() => setASupprimerTag({ id: t.id, nom: t.nom })}
+                    />
                   )}
                 </li>
               )

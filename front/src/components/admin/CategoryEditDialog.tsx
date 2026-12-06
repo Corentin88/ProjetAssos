@@ -5,11 +5,13 @@ import { saveClassification } from '../../lib/content'
 import { Alert } from '../ui/feedback'
 import { Button, Field, Input } from '../ui/form'
 import { Modal } from '../ui/overlay'
+import { CategoryCoverPicker } from './CategoryCoverPicker'
 import { CategoryVisualPicker } from './CategoryVisualPicker'
 
 export function CategoryEditDialog({ category, onClose }: { category: Category; onClose: () => void }) {
   const [name, setName] = useState(category.nom)
   const [visual, setVisual] = useState<CategoryVisual | null>(category.visual ?? null)
+  const [cover, setCover] = useState(category.defaultCoverMediaId ?? null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
@@ -22,7 +24,7 @@ export function CategoryEditDialog({ category, onClose }: { category: Category; 
       setBusy(true)
       setError('')
       try {
-        await saveClassification('categories', name, category.id, visual)
+        await saveClassification('categories', name, category.id, visual, cover)
         onClose()
       } catch (reason) {
         setError(reason instanceof ApiError && reason.status === 409 ? 'Une catégorie porte déjà ce nom ou le visuel est devenu indisponible.' : authErrorMessage(reason))
@@ -37,6 +39,7 @@ export function CategoryEditDialog({ category, onClose }: { category: Category; 
         <Input id="quick-category-name" value={name} maxLength={255} disabled={busy} required onChange={event => setName(event.target.value)} />
       </Field>
       <CategoryVisualPicker value={visual} onChange={setVisual} disabled={busy} />
+      <CategoryCoverPicker value={cover} onChange={setCover} disabled={busy} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="blanc" disabled={busy} onClick={onClose}>Annuler</Button>
         <Button type="submit" disabled={busy || !name.trim()}>{busy ? 'Enregistrement…' : 'Enregistrer'}</Button>

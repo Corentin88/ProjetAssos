@@ -32,7 +32,8 @@ export class ClassificationService {
   save(actor: Principal, kind: Classification, dto: ClassificationDto, id?: string) {
     const name = dto.nom.trim();
     if (!name) throw new BadRequestException();
-    if (dto.visual !== undefined && kind !== 'categories') throw new BadRequestException();
+    if (kind !== 'categories' && (dto.visual !== undefined || dto.defaultCoverMediaId !== undefined))
+      throw new BadRequestException();
     if (dto.visual && Boolean(dto.visual.icon) === Boolean(dto.visual.mediaId))
       throw new ContentInputError('Choisissez une icône ou une image pour la catégorie.');
     return this.prisma.$transaction(async (tx) => {
@@ -52,11 +53,21 @@ export class ClassificationService {
         where: { id: visual.visualMediaId, type: 'IMAGE', path: { startsWith: 'content/' } },
         select: { id: true },
       }))) throw new ContentInputError('L’image sélectionnée est indisponible.');
-      let item: { id: string; name: string; slug: string; visual?: ReturnType<typeof categoryVisual> };
+      if (dto.defaultCoverMediaId) {
+        // Même ligne que le FOR UPDATE de la suppression. Le média reste valide jusqu’à la création du lien.
+        const image = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM media WHERE id = ${dto.defaultCoverMediaId}::uuid
+            AND type = 'IMAGE' AND path LIKE 'content/%' AND preview_of_id IS NULL
+          FOR KEY SHARE
+        `;
+        if (!image.length) throw new ContentInputError('La photographie de couverture est indisponible.');
+      }
+      const cover = dto.defaultCoverMediaId === undefined ? {} : { defaultCoverMediaId: dto.defaultCoverMediaId };
+      let item: { id: string; name: string; slug: string; visual?: ReturnType<typeof categoryVisual>; defaultCoverMediaId?: string | null };
       if (kind === 'categories') {
         const category = id
-          ? await tx.category.update({ where: { id }, data: { name, ...visual } })
-          : await tx.category.create({ data: { name, slug, ...visual } });
+          ? await tx.category.update({ where: { id }, data: { name, ...visual, ...cover } })
+          : await tx.category.create({ data: { name, slug, ...visual, ...cover } });
         item = { ...category, visual: categoryVisual(category) };
       } else {
         item = id
@@ -71,7 +82,7 @@ export class ClassificationService {
         id ? 'UPDATE' : 'CREATE',
         'Classement enregistré.',
       );
-      return { id: item.id, nom: item.name, slug: item.slug, visual: item.visual };
+      return { id: item.id, nom: item.name, slug: item.slug, visual: item.visual, defaultCoverMediaId: item.defaultCoverMediaId };
     });
   }
 

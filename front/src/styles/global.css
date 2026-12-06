@@ -470,6 +470,11 @@ html[data-liens-soulignes] :where(a[href], a[href] > span) {
   text-underline-offset: 0.18em;
 }
 
+/* L’intitulé et l’action des cartes ont leur propre traitement visuel et gardent le focus global. */
+a.article-navigation-link {
+  text-decoration: none;
+}
+
 html[data-mouvements-reduits] {
   scroll-behavior: auto;
 }

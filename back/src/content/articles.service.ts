@@ -13,6 +13,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import {
+  AdminArticlesQuery,
   ArticleActionDto,
   ArticleDto,
   BlockDto,
@@ -60,6 +61,8 @@ const states = {
   PUBLISHED: 'publie',
   TRASHED: 'corbeille',
 } as const;
+const listOrder = [{ publishedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }] satisfies Prisma.ArticleOrderByWithRelationInput[];
+
 const frontendType = Object.fromEntries(
   Object.entries(blockTypes).map(([key, value]) => [value, key]),
 );
@@ -272,11 +275,119 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
               where: { kind: 'PUBLISHED' },
             },
           },
-      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      orderBy: listOrder,
     });
     return items
       .filter((article) => article.versions.length)
       .map((article) => present(article, admin));
+  }
+
+  async adminDetail(id: string) {
+    const article = await this.prisma.article.findUnique({ where: { id }, include: articleInclude });
+    if (!article?.versions.length) throw new NotFoundException();
+    return present(article, true);
+  }
+
+  async publishedOptions() {
+    const articles = await this.prisma.article.findMany({
+      where: { status: 'PUBLISHED', versions: { some: { kind: 'PUBLISHED' } } },
+      select: {
+        id: true,
+        carouselPosition: true,
+        versions: { where: { kind: 'PUBLISHED' }, select: { title: true } },
+      },
+      orderBy: listOrder,
+    });
+    return articles.map(article => ({
+      id: article.id, titre: article.versions[0].title, positionCarrousel: article.carouselPosition,
+    }));
+  }
+
+  adminPage({ status = 'PUBLISHED', page = 1, limit = 20, category, q }: AdminArticlesQuery) {
+    const search = q?.trim();
+    // Une ligne par article : la version de travail est prioritaire pour le titre, le filtre et la miniature.
+    const source = Prisma.sql`
+      FROM articles a
+      JOIN LATERAL (
+        SELECT id, title, author_name_format, updated_at
+        FROM article_versions WHERE article_id = a.id
+        ORDER BY (kind = 'WORKING') DESC LIMIT 1
+      ) v ON true
+      ${search ? Prisma.sql`LEFT JOIN profiles p ON p.user_id = a.user_id` : Prisma.empty}
+      WHERE a.status = ${status}::article_status
+      ${category ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM article_categories c WHERE c.version_id = v.id AND c.category_id = ${category}::uuid
+      )` : Prisma.empty}
+      ${search ? Prisma.sql`AND (
+        strpos(lower(v.title), lower(${search})) > 0 OR
+        strpos(lower(CASE
+          WHEN p.id IS NULL THEN 'Utilisateur supprimé'
+          WHEN v.author_name_format = 'ADMIN' THEN 'Admin'
+          WHEN v.author_name_format = 'INITIAL' THEN
+            p.first_name || CASE WHEN trim(p.last_name) = '' THEN '' ELSE ' ' || left(trim(p.last_name), 1) || '.' END
+          ELSE p.first_name || ' ' || p.last_name
+        END), lower(${search})) > 0
+      )` : Prisma.empty}
+    `;
+    return this.prisma.$transaction(async tx => {
+      const counts = await tx.article.groupBy({
+        by: ['status'], where: { versions: { some: {} } }, _count: { _all: true },
+      });
+      const totals = { publie: 0, programme: 0, brouillon: 0, corbeille: 0 };
+      for (const count of counts) totals[states[count.status]] = count._count._all;
+      const total = search || category
+        ? (await tx.$queryRaw<{ count: number }[]>`SELECT count(*)::int AS count ${source}`)[0].count
+        : totals[states[status]];
+      const pages = Math.ceil(total / limit);
+      const current = Math.min(page, Math.max(1, pages));
+      if (!total) return { articles: [], totals, total, page: current, limit, pages };
+
+      // Le tri historique utilisait la première date disponible, puis l'ordre de l'instantané en cas d'égalité.
+      const ids = await tx.$queryRaw<{ id: string; versionId: string }[]>`
+        SELECT a.id, v.id AS "versionId" ${source}
+        ORDER BY COALESCE(a.published_at, a.scheduled_at, v.updated_at) DESC,
+          a.published_at DESC, a.created_at DESC, a.id ASC
+        LIMIT ${limit} OFFSET ${(current - 1) * limit}
+      `;
+      const rows = await tx.article.findMany({
+        where: { id: { in: ids.map(row => row.id) } },
+        select: {
+          id: true, status: true, publishedAt: true, scheduledAt: true, carouselPosition: true,
+          user: articleInclude.user,
+          versions: {
+            select: {
+              id: true, kind: true, title: true, authorNameFormat: true, updatedAt: true, coverMediaId: true,
+              categories: { ...articleInclude.versions.include.categories, select: { categoryId: true } },
+              blocks: {
+                where: {
+                  versionId: { in: ids.map(row => row.versionId) },
+                  OR: [{ type: 'IMAGE', mediaId: { not: null } }, { type: 'CAROUSEL', slides: { some: {} } }],
+                },
+                orderBy: { position: 'asc' },
+                take: 1,
+                select: { mediaId: true, slides: { orderBy: { position: 'asc' }, take: 1, select: { mediaId: true } } },
+              },
+            },
+          },
+        },
+      });
+      const byId = new Map(rows.map(row => [row.id, row]));
+      const articles = ids.map(({ id, versionId }) => {
+        const article = byId.get(id)!;
+        const version = article.versions.find(item => item.id === versionId)!;
+        const image = version.blocks[0];
+        return {
+          id, statut: states[article.status], titre: version.title,
+          auteurLabel: formatPublicName(article.user?.profile, version.authorNameFormat ?? 'FULL'),
+          updatedAt: version.updatedAt, publishedAt: article.publishedAt, programmeAt: article.scheduledAt,
+          coverMediaId: version.coverMediaId, firstImageMediaId: image?.mediaId ?? image?.slides[0]?.mediaId ?? null,
+          categorieIds: version.categories.map(link => link.categoryId),
+          hasPendingVersion: status === 'PUBLISHED' && article.versions.length > 1,
+          misEnAvant: article.carouselPosition !== null,
+        };
+      });
+      return { articles, totals, total, page: current, limit, pages };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   create(actor: Principal, dto: ArticleDto) {

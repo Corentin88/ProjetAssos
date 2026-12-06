@@ -54,7 +54,7 @@ export function articleExcerpt(blocks: Block[]) {
 }
 
 /** Libellé public de l’auteur, calculé par l’API selon le format choisi (§17). */
-export function articleAuthorLabel(article: Article): string {
+export function articleAuthorLabel(article: Pick<Article, 'auteurLabel'>): string {
   return article.auteurLabel || 'Utilisateur supprimé'
 }
 

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
 import type { Article, Block, Category, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
-import { db, setContent, setContentError, useDbVersion } from './contentStore'
+import { setContent, setContentError, useDbVersion } from './contentStore'
 import { clearProtectedImages } from './protectedImages'
 import type { ContentSnapshot } from './contentStore'
 import { imageTransferTimeoutMs } from './imageFiles'
+import { useResource } from './community'
 
 type Scope = 'public' | 'admin'
 const requests = { public: 0, admin: 0 }
@@ -22,7 +23,7 @@ export function loadContent(scope: Scope) {
   const task = (async () => {
     try {
       const data = scope === 'admin'
-        ? await protectedRequest<ContentSnapshot>('/admin/content')
+        ? await protectedRequest<ContentSnapshot>('/admin/content?metadata=1')
         : await fetch(apiUrl('/content'), { signal: AbortSignal.timeout(20000) }).then(async response => {
           if (!response.ok) throw new Error()
           return await response.json() as ContentSnapshot
@@ -44,52 +45,53 @@ export function loadContent(scope: Scope) {
   return task
 }
 
-/*
- * Un article absent de l'instantané d'administration peut avoir été créé depuis son chargement
- * (cache de 15 s), par exemple par un autre administrateur. Avant de conclure à son absence, on
- * recharge l'instantané une seule fois par identifiant et par instantané : une requête déjà en cours
- * est réutilisée, et un identifiant déjà vérifié sur l'instantané courant n'en déclenche pas d'autre.
- * L'absence est alors définitive (article inexistant ou supprimé), sans boucle ni requêtes répétées.
- */
-const adminChecks = new Map<string, number>()
-
-async function refreshAdminFor(id: string) {
-  if (current.admin) await current.admin
-  if (db.articles.some(article => article.id === id)) return
-  if (adminChecks.get(id) === loadedAt.admin && loadedAt.admin) return
-  await loadContent('admin')
-  adminChecks.set(id, loadedAt.admin)
+export type AdminArticleRow = Pick<Article, 'id' | 'statut' | 'titre' | 'auteurLabel' | 'updatedAt' |
+  'publishedAt' | 'programmeAt' | 'coverMediaId' | 'categorieIds' | 'misEnAvant'> & {
+  firstImageMediaId: string | null
+  hasPendingVersion: boolean
 }
 
+export type AdminArticlePage = {
+  articles: AdminArticleRow[]
+  totals: Record<Article['statut'], number>
+  total: number
+  page: number
+  limit: number
+  pages: number
+}
+
+export type PublishedArticleOption = Pick<Article, 'id' | 'titre' | 'positionCarrousel'>
+export const publishedArticleOptionsPath = '/admin/content/articles/options'
+
 export function useAdminArticle(id?: string) {
-  useDbVersion()
-  const article = id ? db.articles.find(item => item.id === id) : undefined
-  const [checkedId, setCheckedId] = useState<string>()
-  const missing = Boolean(id && !article)
-  useEffect(() => {
-    if (!id || !missing) return
-    let alive = true
-    void refreshAdminFor(id).finally(() => { if (alive) setCheckedId(id) })
-    return () => { alive = false }
-  }, [id, missing])
-  const status: 'found' | 'checking' | 'missing' | 'none' =
-    article ? 'found' : !id ? 'none' : checkedId === id ? 'missing' : 'checking'
-  return { article, status }
+  const version = useDbVersion()
+  const { data: article, status: httpStatus, error, refresh } = useResource<Article>(
+    id ? `/admin/content/articles/${encodeURIComponent(id)}` : undefined, true, { version, keepDataOnError: true },
+  )
+  const status = article ? 'found' : !id ? 'none' : (httpStatus === 400 || httpStatus === 404) ? 'missing' : error ? 'error' : 'checking'
+  return { article, status, error, refresh }
 }
 
 export function clearAdminContent() {
   requests.admin += 1
   current.admin = undefined
   loadedAt.admin = 0
-  adminChecks.clear()
   clearProtectedImages()
   setContent('admin')
 }
 
 async function mutate<T>(path: string, method: string, body?: object, timeoutMs?: number) {
   const result = await protectedRequest<T>(`/admin/content${path}`, method, body, false, timeoutMs)
-  await Promise.all([loadContent('public'), loadContent('admin')])
+  await refreshAfterAdminChange()
   return result
+}
+
+export function refreshAfterAdminChange() {
+  // La prochaine navigation publique recharge l’instantané, sans le transférer à chaque action admin.
+  requests.public += 1
+  current.public = undefined
+  loadedAt.public = 0
+  return loadContent('admin')
 }
 
 type ArticleInput = Pick<Article, 'titre' | 'blocks' | 'categorieIds' | 'tagIds' | 'coverMediaId' | 'authorNameFormat'>
@@ -129,8 +131,9 @@ export function articleAction(id: string, action: Action, options?: { at?: strin
     .then(result => 'deleted' in result ? null : result)
 }
 
-export function saveClassification(kind: 'categories' | 'tags', nom: string, id?: string, visual?: CategoryVisual | null) {
-  return mutate<Category>(`/classification/${kind}${id ? `/${id}` : ''}`, id ? 'PATCH' : 'POST', { nom, visual })
+export function saveClassification(kind: 'categories' | 'tags', nom: string, id?: string,
+  visual?: CategoryVisual | null, defaultCoverMediaId?: string | null) {
+  return mutate<Category>(`/classification/${kind}${id ? `/${id}` : ''}`, id ? 'PATCH' : 'POST', { nom, visual, defaultCoverMediaId })
 }
 
 export function saveMediaClassification(id: string, categorieIds: string[], tagIds: string[]) {

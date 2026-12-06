@@ -9,6 +9,7 @@ import { defaultFeaturedSeconds } from './homeBanner'
 
 export type ContentSnapshot = {
   articles: Article[]
+  trashCount?: number
   categories: Category[]
   tags: Tag[]
   medias: Media[]
@@ -17,7 +18,7 @@ export type ContentSnapshot = {
 }
 
 const emptyContent = (): ContentSnapshot => ({
-  articles: [], categories: [], tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
+  articles: [], trashCount: 0, categories: [], tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
 })
 
 /** Contenu public (instantané anonyme), utilisé par les pages publiques même pour un administrateur. */
@@ -83,7 +84,7 @@ export function setContent(scope: 'public' | 'admin', data?: ContentSnapshot) {
 }
 
 export function setContentError(scope: 'public' | 'admin') {
-  if (contentStatus[scope] === 'ready') return
-  contentStatus[scope] = 'error'
+  if (contentStatus[scope] !== 'ready') contentStatus[scope] = 'error'
+  // La liste paginée se recharge même lorsque l’instantané admin conserve ses dernières métadonnées.
   emit()
 }

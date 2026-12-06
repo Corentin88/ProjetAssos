@@ -1,16 +1,16 @@
 import { Link, useLocation, useMatch } from 'react-router-dom'
-import { CalendarDays, User } from 'lucide-react'
+import { ArrowRight, CalendarDays, User } from 'lucide-react'
 import type { Article, Tag as TagType } from '../../types'
-import { articleAuthorLabel, articleCoverMediaId, articleExcerpt, getCategory, getMedia, getTag, publicBlocks } from '../../lib/selectors'
+import { articleAuthorLabel, articleExcerpt, getTag, publicBlocks } from '../../lib/selectors'
 import { formatDate } from '../../lib/format'
-import { mediaUrl } from '../../lib/assets'
+import { publicContent } from '../../lib/contentStore'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Badge } from '../ui/feedback'
 import type { BadgeVariant } from '../ui/feedback'
 import { articleCategoryLink } from './ArticleCategories'
 import { CategoryVisualMark } from './CategoryVisualMark'
-import { NeutralArticleVisual } from './NeutralArticleVisual'
-import { ContentImage } from './ContentImage'
+import { ArticleListVisual } from './ArticleListVisual'
+import { buttonClasses } from '../ui/form'
 
 /** Nombre de tags affichés directement sur la carte ; au-delà, un « +N »
  *  évite de masquer la photographie (brief §2 : traitement élégant) */
@@ -38,9 +38,7 @@ export function ArticleStatutBadge({ statut }: { statut: Article['statut'] }) {
  *  - les badges sont cliquables et appliquent le filtre correspondant ;
  *  - articles sans image : visuel de remplacement sobre aux couleurs du site. */
 export function ArticleCard({ article }: { article: Article }) {
-  const coverId = articleCoverMediaId(article)
-  const cover = getMedia(coverId)
-  const categorie = article.categorieIds[0] ? getCategory(article.categorieIds[0]) : undefined
+  const categorie = publicContent.categories.find(category => category.id === article.categorieIds[0])
   const tags = article.tagIds
     .map((tid): TagType | undefined => getTag(tid))
     .filter((t): t is TagType => Boolean(t))
@@ -68,19 +66,7 @@ export function ArticleCard({ article }: { article: Article }) {
       <div className="carte carte-article-surface relative isolate flex h-full min-w-0 flex-col overflow-hidden">
         {/* Zone visuelle standardisée : image + badges superposés (§22, §25) */}
         <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-forest-dark">
-          {cover ? (
-            // Aperçu fixe d'une couverture animée : l'animation reste visible dans l'article.
-            <ContentImage
-              src={mediaUrl(cover.file)}
-              alt=""
-              animated={cover.animated}
-              paused
-              className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain' : 'carte-article-image object-cover'}`}
-              loading="lazy"
-            />
-          ) : (
-            <NeutralArticleVisual className="h-full w-full" />
-          )}
+          <ArticleListVisual article={article} className="h-full w-full" photoClassName="carte-article-image object-cover" />
 
           {/* Badge de catégorie, haut à gauche, toujours lisible */}
           {categorie ? (
@@ -89,7 +75,7 @@ export function ArticleCard({ article }: { article: Article }) {
               className="carte-article-badge absolute left-3 top-3 z-10 inline-flex min-h-8 max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full bg-white px-3 text-sm font-bold text-forest shadow-sm hover:bg-leaf-pale hover:underline"
               title={categorie.nom}
             >
-              <CategoryVisualMark visual={categorie.visual} size="h-4 w-4" />
+              <CategoryVisualMark visual={categorie.visual} size="h-4 w-4" publicOnly />
               <span className="truncate">{categorie.nom}</span>
               <span className="sr-only"> — filtrer les actualités par cette catégorie</span>
             </Link>
@@ -147,7 +133,7 @@ export function ArticleCard({ article }: { article: Article }) {
             <Link
               to={lienArticle}
               state={navigationArticle}
-              className="carte-article-lien rounded-md text-bark underline-offset-4 hover:text-forest hover:underline"
+              className="article-navigation-link carte-article-lien rounded-md text-bark hover:text-forest"
             >
               {article.titre}
             </Link>
@@ -156,12 +142,11 @@ export function ArticleCard({ article }: { article: Article }) {
             {articleExcerpt(publicBlocks(article))}
           </p>
           <p className="mt-auto pt-1">
-            <span
-              aria-hidden="true"
-              className="inline-flex min-h-[44px] items-center rounded-lg font-bold text-forest underline decoration-2 underline-offset-4"
-            >
-              Lire l'article
-            </span>
+            <Link to={lienArticle} state={navigationArticle}
+              className={`article-navigation-link relative z-10 ${buttonClasses('secondaire', 'petit')}`}>
+              Lire l’article <span className="sr-only"> : {article.titre}</span>
+              <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+            </Link>
           </p>
         </div>
       </div>

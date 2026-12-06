@@ -4,6 +4,7 @@ import type { RuntimeConfig } from '../config/runtime.module.js';
 import {
   AccountLinksService,
   accountLinkMinutes,
+  invitationMail,
 } from './account-links.service.js';
 
 vi.mock('nodemailer', () => ({ createTransport: vi.fn() }));
@@ -31,6 +32,8 @@ describe('AccountLinksService', () => {
     expect(sendMail).toHaveBeenCalledOnce();
     const [message] = sendMail.mock.calls[0];
     expect(message.text).toContain(link);
+    expect(message.text).toContain("CAPSC d'Arches");
+    expect(message.html).toContain("CAPSC d'Arches");
     expect(message.html).toContain(`href="${link}"`);
     expect(message.text).toContain(
       `${accountLinkMinutes.PASSWORD_RESET} minutes`,
@@ -73,6 +76,15 @@ describe('AccountLinksService', () => {
     }
   });
 
+  it.each([undefined, "Foyer Rural d'Arches", 'FOYER RURAL D’ARCHES'])(
+    'affiche le CAPSC dans les nouvelles invitations pour le nom enregistré %s',
+    association => {
+      const mail = invitationMail('https://association.example.test/', { association });
+      expect(mail.text).toContain("CAPSC d'Arches");
+      expect(mail.html).toContain('CAPSC d&#39;Arches');
+    },
+  );
+
   it('envoie une invitation HTML et texte équivalentes, échappées et sans ressource distante (AN-11)', async () => {
     const sendMail = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createTransport).mockReturnValue({
@@ -89,12 +101,12 @@ describe('AccountLinksService', () => {
 
     await new AccountLinksService(config).send('invite@example.test', 'INVITATION', token, {
       firstName: '<script>alert(1)</script>Zoé',
-      association: 'Foyer rural d’Arches & Cie',
+      association: 'Association & Cie',
     });
 
     expect(sendMail).toHaveBeenCalledOnce();
     const [message] = sendMail.mock.calls[0];
-    expect(message.subject).toBe('Activer votre compte ProjetAssos');
+    expect(message.subject).toBe("Activer votre compte sur le site du CAPSC d'Arches");
     for (const body of [message.text, message.html]) {
       expect(body).toContain('24 heures');
       expect(body).toContain('Activer mon compte');
@@ -102,9 +114,9 @@ describe('AccountLinksService', () => {
       expect(body).toContain('ne vous attendiez pas à cette invitation');
     }
     expect(message.text).toContain(link);
-    expect(message.text).toContain('Foyer rural d’Arches & Cie');
+    expect(message.text).toContain('Association & Cie');
     expect(message.html).toContain(`href="${link}"`);
-    expect(message.html).toContain('Foyer rural d’Arches &amp; Cie');
+    expect(message.html).toContain('Association &amp; Cie');
     expect(message.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;Zoé');
     expect(message.html).not.toMatch(/<script|<img|src=|url\(|@import/i);
     // Seul le lien d’activation figure comme URL dans la version HTML.
