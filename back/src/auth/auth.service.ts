@@ -135,7 +135,7 @@ export class AuthService {
           lastActiveAt: now,
         },
       });
-      return this.sessions.create(tx, user.id);
+      return this.sessions.create(tx, user.id, dto.rememberMe);
     });
     if (!result) throw new UnauthorizedException();
     return result;

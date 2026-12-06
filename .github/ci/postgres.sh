@@ -72,6 +72,7 @@ media-names-postgres MEDIA_NAMES projetassos_media_names_test
 lot8-postgres LOT8 projetassos_lot8_test
 password-reset-postgres 2B1 projetassos_2b1_test
 pdf-postgres PDF projetassos_pdf_diagnostic
+session-policy-postgres SESSION_POLICY projetassos_session_policy_test
 public-content-volume-postgres VOLUME projetassos_volume_test
 v1b-postgres V1B projetassos_v1b_diagnostic
 BASES

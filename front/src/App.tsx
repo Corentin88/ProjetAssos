@@ -6,7 +6,7 @@ import { ToastProvider } from './hooks/useToast'
 import { PublicLayout } from './components/layout/PublicLayout'
 import { AdminLayout } from './components/layout/AdminLayout'
 import { RequireAdmin, RequireAuth } from './components/layout/guards'
-import { restoreSession, revalidateSession, useCurrentUser } from './lib/auth'
+import { restoreSession, revalidateSession, trackSessionActivity, useCurrentUser } from './lib/auth'
 import { clearAdminContent, ensureContent } from './lib/content'
 import { ContentGate } from './components/content/ContentGate'
 
@@ -53,7 +53,13 @@ export default function App() {
     void restoreSession()
     const refreshProfile = () => { void revalidateSession() }
     window.addEventListener('focus', refreshProfile)
-    return () => window.removeEventListener('focus', refreshProfile)
+    const interactions = ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove'] as const
+    // Les événements d’édition peuvent être interceptés avant de remonter à la fenêtre.
+    for (const event of interactions) window.addEventListener(event, trackSessionActivity, { capture: true, passive: true })
+    return () => {
+      window.removeEventListener('focus', refreshProfile)
+      for (const event of interactions) window.removeEventListener(event, trackSessionActivity, true)
+    }
   }, [])
   useEffect(() => { void revalidateSession() }, [key])
   const notificationOwner = user?.statut === 'actif' ? user.id : undefined

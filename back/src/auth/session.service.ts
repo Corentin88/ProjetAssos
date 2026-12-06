@@ -4,9 +4,8 @@ import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { UserRole } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { absoluteSessionDeadline, accessSeconds, activityInterval, liveSession, sessionPolicy } from './session-policy.js';
 
-export const accessSeconds = 600;
-export const sessionMilliseconds = 30 * 24 * 60 * 60 * 1000;
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 export const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,18 +37,23 @@ export class SessionService {
     private readonly jwt: JwtService,
   ) {}
 
-  async create(tx: Prisma.TransactionClient, userId: string) {
+  async create(tx: Prisma.TransactionClient, userId: string, persistent = false) {
+    const { role } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { role: true } });
     const refreshToken = opaqueToken();
-    const expiresAt = new Date(Date.now() + sessionMilliseconds);
+    const now = new Date(Date.now());
+    const expiresAt = new Date(now.getTime() + sessionPolicy(role, persistent).maximum);
     const session = await tx.session.create({
       data: {
         userId,
+        createdAt: now,
+        lastActivityAt: now,
+        persistent,
         expiresAt,
         refreshTokens: {
-          create: { tokenHash: tokenHash(refreshToken), expiresAt },
+          create: { tokenHash: tokenHash(refreshToken), createdAt: now, expiresAt },
         },
       },
-      select: { id: true, expiresAt: true },
+      select: { id: true, expiresAt: true, persistent: true },
     });
     return { userId, session, refreshToken };
   }
@@ -94,7 +98,7 @@ export class SessionService {
   }
 
   /**
-   * Un JWT valide ne suffit pas : il dure 10 minutes. La session, le statut du compte et le rôle sont relus
+   * Un JWT valide ne suffit pas. La session, le statut du compte et le rôle sont relus
    * en base à chaque requête, si bien qu'une révocation, une suspension ou un changement de rôle prend
    * effet immédiatement, sans attendre l'expiration du jeton d'accès.
    */
@@ -103,18 +107,34 @@ export class SessionService {
     userId: string,
     sessionId: string,
   ): Promise<Principal> {
+    const session = await this.requireLiveSession(tx, userId, sessionId, new Date(Date.now()));
+    return { userId, sessionId, role: session.user.role };
+  }
+
+  private async requireLiveSession(tx: Prisma.TransactionClient, userId: string, sessionId: string, now: Date) {
     const session = await tx.session.findFirst({
       where: {
         id: sessionId,
         userId,
         revokedAt: null,
-        expiresAt: { gt: new Date() },
+        expiresAt: { gt: now },
         user: { status: 'ACTIVE', passwordSetupPending: false },
       },
-      select: { user: { select: { role: true } } },
+      select: { createdAt: true, expiresAt: true, lastActivityAt: true, persistent: true, user: { select: { role: true } } },
     });
-    if (!session) throw new UnauthorizedException();
-    return { userId, sessionId, role: session.user.role };
+    if (!session || !liveSession(session, session.user.role, now)) throw new UnauthorizedException();
+    return session;
+  }
+
+  recordActivity({ userId, sessionId }: Principal) {
+    return this.prisma.$transaction(async tx => {
+      await lockUser(tx, userId);
+      const now = new Date(Date.now());
+      const session = await this.requireLiveSession(tx, userId, sessionId, now);
+      if (session.lastActivityAt && now.getTime() - session.lastActivityAt.getTime() < activityInterval) return;
+      await tx.session.update({ where: { id: sessionId }, data: { lastActivityAt: now } });
+      await tx.user.update({ where: { id: userId }, data: { lastActiveAt: now } });
+    });
   }
 
   async rotate(refreshToken?: string) {
@@ -136,16 +156,16 @@ export class SessionService {
         include: {
           session: {
             include: {
-              user: { select: { status: true, passwordSetupPending: true } },
+              user: { select: { status: true, passwordSetupPending: true, role: true } },
             },
           },
         },
       });
-      const now = new Date();
+      const now = new Date(Date.now());
       if (
         !token ||
         token.session.revokedAt ||
-        token.session.expiresAt <= now ||
+        !liveSession(token.session, token.session.user.role, now) ||
         token.session.user.status !== 'ACTIVE' ||
         token.session.user.passwordSetupPending
       )
@@ -159,6 +179,11 @@ export class SessionService {
       if (token.revokedAt || token.expiresAt <= now) return null;
 
       const next = opaqueToken();
+      const session = {
+        id: token.sessionId,
+        expiresAt: new Date(absoluteSessionDeadline(token.session, token.session.user.role)),
+        persistent: token.session.persistent,
+      };
       await tx.refreshToken.update({
         where: { id: token.id },
         data: { consumedAt: now },
@@ -167,14 +192,11 @@ export class SessionService {
         data: {
           sessionId: token.sessionId,
           tokenHash: tokenHash(next),
-          expiresAt: token.session.expiresAt,
+          createdAt: now,
+          expiresAt: session.expiresAt,
         },
       });
-      await tx.user.update({
-        where: { id: userId },
-        data: { lastActiveAt: now },
-      });
-      return { userId, session: token.session, refreshToken: next };
+      return { userId, session, refreshToken: next };
     });
     if (!result) throw new UnauthorizedException();
     return result;
@@ -185,7 +207,7 @@ export class SessionService {
     userId: string,
     scope?: string | { except: string },
   ) {
-    const now = new Date();
+    const now = new Date(Date.now());
     // Seuls les jetons encore utilisables sont marqués révoqués. Un jeton déjà consommé garde sa date de
     // consommation : c'est elle qui signale une réutilisation dans rotate() et déclenche la révocation complète.
     const sessions = {
@@ -203,19 +225,23 @@ export class SessionService {
   }
 
   list(principal: Principal) {
+    const now = new Date(Date.now());
     return this.prisma.session
       .findMany({
         where: {
           userId: principal.userId,
           revokedAt: null,
-          expiresAt: { gt: new Date() },
+          expiresAt: { gt: now },
+          lastActivityAt: { not: null },
         },
-        select: { id: true, createdAt: true, expiresAt: true },
+        select: { id: true, createdAt: true, expiresAt: true, lastActivityAt: true, persistent: true },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       })
       .then((sessions) =>
-        sessions.map((session) => ({
-          ...session,
+        sessions.filter(session => liveSession(session, principal.role, now)).map(session => ({
+          id: session.id,
+          createdAt: session.createdAt,
+          expiresAt: new Date(absoluteSessionDeadline(session, principal.role)),
           current: session.id === principal.sessionId,
         })),
       );

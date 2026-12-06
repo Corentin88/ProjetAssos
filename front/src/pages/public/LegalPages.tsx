@@ -111,8 +111,24 @@ export function Confidentialite() {
           <section aria-labelledby="pc-sessions">
             <h2 id="pc-sessions" className="text-2xl text-forest">Sessions et préférences</h2>
             <p className="mt-3">
-              Un cookie de session permet de rester connecté. Les préférences d’affichage et le choix
-              de mesure d’audience sont enregistrés dans le navigateur.
+              Un cookie nécessaire à l’authentification renouvelle le jeton d’accès, qui est valable 15 minutes.
+              Le parcours Google utilise aussi un cookie de sécurité temporaire de 10 minutes.
+              Ces cookies fonctionnent quel que soit votre choix de mesure d’audience.
+            </p>
+            <p className="mt-3">
+              « Rester connecté » est décoché par défaut. Sans cette option, le cookie est un cookie de session.
+              Certains navigateurs le restaurent après leur fermeture. Avec l’option, le navigateur peut conserver
+              le cookie entre les visites. Le choix s’applique aussi à la connexion avec Google sur ce site.
+            </p>
+            <ul className="mt-3 list-disc space-y-2 pl-5">
+              <li><strong>Membre, session classique</strong> — 24 heures au maximum, expiration après 2 heures d’inactivité.</li>
+              <li><strong>Membre, Rester connecté</strong> — 30 jours au maximum, expiration après 7 jours d’inactivité.</li>
+              <li><strong>Administrateur</strong> — 8 heures au maximum, ou 24 heures avec Rester connecté. Expiration après une heure d’inactivité.</li>
+            </ul>
+            <p className="mt-3">
+              Les renouvellements automatiques ne prolongent pas ces limites. Utilisez « Déconnexion » dans le menu
+              du compte pour fermer la session sur cet appareil, ou gérez vos sessions depuis votre espace personnel.
+              Les préférences d’affichage et de mesure d’audience sont enregistrées séparément dans le navigateur.
             </p>
           </section>
           <section aria-labelledby="pc-audience">

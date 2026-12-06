@@ -27,13 +27,14 @@ import {
   ChangePasswordDto,
   CompletePasswordDto,
   EmailDto,
+  GoogleStartDto,
   LoginDto,
   RegisterDto,
   TokenDto,
 } from './auth.dto.js';
 import { AuthService } from './auth.service.js';
 import { GoogleAccountAlreadyLinkedError } from './google-account-already-linked.error.js';
-import { GoogleService } from './google.service.js';
+import { googleFlowSeconds, GoogleService } from './google.service.js';
 import { sendLinkPage } from './link-page.js';
 import { SessionService } from './session.service.js';
 import type { Principal } from './session.service.js';
@@ -99,10 +100,20 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return this.deliver(
-      response,
-      await this.sessions.rotate(readCookie(request, refreshCookie)),
-    );
+    const token = readCookie(request, refreshCookie);
+    try {
+      return await this.deliver(response, await this.sessions.rotate(token));
+    } catch (error) {
+      if (token && httpErrorStatus(error) === 401) this.clearRefresh(response);
+      throw error;
+    }
+  }
+
+  @Post('activity')
+  @HttpCode(204)
+  @UseGuards(AccessGuard)
+  activity(@CurrentUser() principal: Principal) {
+    return this.sessions.recordActivity(principal);
   }
 
   @Get('sessions')
@@ -132,23 +143,25 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
-  @UseGuards(AccessGuard)
-  async logout(
-    @CurrentUser() principal: Principal,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    await this.sessions.revokeFromPrincipal(principal, principal.sessionId);
-    this.clearRefresh(response);
+  logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return this.endSession(request, response, false);
   }
 
   @Post('logout-all')
   @HttpCode(204)
-  @UseGuards(AccessGuard)
-  async logoutAll(
-    @CurrentUser() principal: Principal,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    await this.sessions.revokeFromPrincipal(principal);
+  logoutAll(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return this.endSession(request, response, true);
+  }
+
+  private async endSession(request: Request, response: Response, all: boolean) {
+    try {
+      const principal = await this.sessions.authenticate(request.get('authorization'));
+      await this.sessions.revokeFromPrincipal(principal, all ? undefined : principal.sessionId);
+    } catch (error) {
+      // Même si la session a expiré entre le clic et la requête, le navigateur doit oublier son cookie.
+      if (httpErrorStatus(error) === 401 && readCookie(request, refreshCookie)) this.clearRefresh(response);
+      throw error;
+    }
     this.clearRefresh(response);
   }
 
@@ -225,8 +238,11 @@ export class AuthController {
   @Post('google/start')
   @HttpCode(200)
   @UseGuards(AuthRateGuard)
-  startGoogle(@Res({ passthrough: true }) response: Response) {
-    return this.googleFlow(response);
+  startGoogle(
+    @Body() dto: GoogleStartDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return this.googleFlow(response, undefined, dto?.rememberMe);
   }
 
   @Post('google/link')
@@ -274,7 +290,7 @@ export class AuthController {
       this.setRefresh(
         response,
         session.refreshToken,
-        session.session.expiresAt,
+        session.session,
       );
     response.redirect(
       303,
@@ -297,18 +313,21 @@ export class AuthController {
     result: Awaited<ReturnType<SessionService['create']>>,
   ) {
     const access = await this.sessions.access(result.userId, result.session.id);
-    this.setRefresh(response, result.refreshToken, result.session.expiresAt);
+    this.setRefresh(response, result.refreshToken, result.session);
     return access;
   }
 
-  private async googleFlow(response: Response, principal?: Principal) {
-    const { authorizationUrl, cookie } = await this.google.start(principal);
-    response.cookie(googleCookie, cookie, { ...this.cookie, maxAge: 600_000 });
+  private async googleFlow(response: Response, principal?: Principal, rememberMe = false) {
+    const { authorizationUrl, cookie } = await this.google.start(principal, rememberMe);
+    response.cookie(googleCookie, cookie, { ...this.cookie, maxAge: googleFlowSeconds * 1000 });
     return { authorizationUrl };
   }
 
-  private setRefresh(response: Response, token: string, expires: Date) {
-    response.cookie(refreshCookie, token, { ...this.cookie, expires });
+  private setRefresh(response: Response, token: string, session: { persistent: boolean; expiresAt: Date }) {
+    response.cookie(refreshCookie, token, {
+      ...this.cookie,
+      ...(session.persistent ? { expires: session.expiresAt } : {}),
+    });
   }
 
   private clearRefresh(response: Response) {

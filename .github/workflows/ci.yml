@@ -189,7 +189,7 @@ jobs:
           done
           echo 'PostgreSQL temporaire indisponible.' >&2
           exit 1
-      - name: Migrer et tester les neuf bases PostgreSQL
+      - name: Migrer et tester les dix bases PostgreSQL
         run: bash .github/ci/postgres.sh "$PG_CONTAINER" "$PG_LOCAL_PORT"
       - name: Vérifier que les suites ont réellement été exécutées
         run: node .github/ci/reports.mjs postgres

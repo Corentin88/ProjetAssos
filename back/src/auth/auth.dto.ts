@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   Equals,
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsInt,
@@ -61,7 +62,17 @@ export class AdminProfileDto extends NamesDto {
   email?: string;
 }
 
+export class GoogleStartDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  rememberMe?: boolean;
+}
+
 export class LoginDto extends EmailDto {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  rememberMe?: boolean;
+
   @IsString()
   @MinLength(1)
   @PasswordMaxLength()
