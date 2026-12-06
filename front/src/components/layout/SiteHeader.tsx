@@ -5,6 +5,7 @@ import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { useToast } from '../../hooks/useToast'
 import { useNotifications } from '../../lib/community'
 import { asset } from '../../lib/assets'
+import { siteName } from '../../lib/siteIdentity'
 import { buttonClasses } from '../ui/form'
 import { Avatar } from '../ui/misc'
 import { LIENS_PUBLICS } from './siteNavigation'
@@ -117,7 +118,7 @@ export function SiteHeader() {
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
         <Link to="/" className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg sm:gap-3">
           <img src={FAVICON} alt="" className="h-9 w-9 shrink-0 rounded-lg sm:h-10 sm:w-10" />
-          <span className="font-bold leading-tight text-forest">Foyer Rural d’Arches</span>
+          <span className="font-bold leading-tight text-forest">{siteName}</span>
         </Link>
 
         {/* Navigation desktop */}

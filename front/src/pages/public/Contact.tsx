@@ -11,6 +11,7 @@ import { Alert, EmptyState } from '../../components/ui/feedback'
 import { useForm, validateEmail } from '../../hooks/common'
 import { PageHead } from '../../components/layout/PublicLayout'
 import { usePublicPageView } from '../../lib/traffic'
+import { siteName } from '../../lib/siteIdentity'
 
 const SUJETS = [
   'Inscription et adhésion',
@@ -207,7 +208,7 @@ export function AssociationPage() {
 
   return (
     <>
-      <PageHead titre="L’association" sousTitre="L’histoire, les valeurs et les activités du Foyer Rural d’Arches." />
+      <PageHead titre="L’association" sousTitre={`L’histoire, les valeurs et les activités du ${siteName}.`} />
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:py-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-8">
         {erreurAssociation ? <Alert kind="erreur" title="Présentation indisponible">{erreurAssociation}</Alert>
           : !association ? <p role="status">Chargement…</p> : association.blocks.length ? (

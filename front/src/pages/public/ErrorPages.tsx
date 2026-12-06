@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { buttonClasses } from '../../components/ui/form'
 import { useAuthSession } from '../../lib/auth'
+import { siteName, siteShortName } from '../../lib/siteIdentity'
 
 type ErrorLink = { to: string; label: string }
 
@@ -16,7 +17,7 @@ function ErrorPage({ code, title, description, primary, secondary }: {
 
   useEffect(() => {
     const previousTitle = document.title
-    document.title = `${code} · ${title} | ProjetAssos`
+    document.title = `${code} · ${title} | ${siteName}`
     // Une ressource peut devenir introuvable après le chargement. Respecter le focus déjà déplacé par l’utilisateur.
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement
@@ -84,7 +85,7 @@ export function PageConflit() {
       code={409}
       title="Cette opération n’a pas pu être effectuée"
       description={googleDejaAssocie
-        ? 'Ce compte Google est déjà associé à un autre compte ProjetAssos. Vous pouvez utiliser un autre compte Google ou vous connecter au compte déjà associé.'
+        ? `Ce compte Google est déjà associé à un autre compte sur le site du ${siteShortName}. Vous pouvez utiliser un autre compte Google ou vous connecter au compte déjà associé.`
         : 'L’état actuel du compte ou du contenu empêche de terminer cette opération.'}
       primary={actionCompte}
       secondary={[accueil]}

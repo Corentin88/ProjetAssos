@@ -2,27 +2,45 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useToast } from '../../hooks/useToast'
 import { authErrorMessage } from '../../lib/auth'
-import { articlesSelectionnes, CAPACITE_CARROUSEL } from '../../lib/carousel'
-import { saveCarousel } from '../../lib/content'
-import { publicContent, useDb } from '../../lib/contentStore'
+import { CAPACITE_CARROUSEL } from '../../lib/carousel'
+import { publishedArticleOptionsPath, saveCarousel } from '../../lib/content'
+import type { PublishedArticleOption } from '../../lib/content'
+import { useResource } from '../../lib/community'
+import { useDb } from '../../lib/contentStore'
 import { Button, Field, Select } from '../ui/form'
 import { Modal } from '../ui/overlay'
 import { Alert } from '../ui/feedback'
 import { DurationField } from './DurationField'
 
 export function CarouselSelection({ onClose }: { onClose: () => void }) {
-  const { articles, featuredSeconds } = useDb()
+  const { featuredSeconds } = useDb()
+  const { data, error, refresh } = useResource<PublishedArticleOption[]>(publishedArticleOptionsPath, true)
+  if (data) return <CarouselForm publies={data} featuredSeconds={featuredSeconds} onClose={onClose} />
+  return <Modal open onClose={onClose} title="Gérer le carrousel de l’accueil">
+    {error ? <Alert kind="erreur" title="Articles indisponibles">
+      <p>{error}</p>
+      <Button variant="secondaire" onClick={() => void refresh()}>Réessayer</Button>
+    </Alert> : <p role="status">Chargement des articles…</p>}
+  </Modal>
+}
+
+function CarouselForm({ publies, featuredSeconds, onClose }: {
+  publies: PublishedArticleOption[]
+  featuredSeconds: number
+  onClose: () => void
+}) {
   const { toast } = useToast()
-  const publies = articles.filter(article => article.statut === 'publie')
-  const [selection, setSelection] = useState(() => articlesSelectionnes(publies).map(article => article.id))
+  const [selection, setSelection] = useState(() => publies
+    .filter(article => article.positionCarrousel != null)
+    .sort((a, b) => a.positionCarrousel! - b.positionCarrousel!)
+    .map(article => article.id))
   const [seconds, setSeconds] = useState(featuredSeconds)
   const [aAjouter, setAAjouter] = useState('')
   const [enCours, setEnCours] = useState(false)
   const [erreur, setErreur] = useState('')
   const disponibles = publies.filter(article => !selection.includes(article.id))
 
-  const titre = (id: string) => publicContent.articles.find(article => article.id === id)?.titre
-    ?? publies.find(article => article.id === id)?.titre
+  const titre = (id: string) => publies.find(article => article.id === id)?.titre
     ?? 'Article indisponible'
 
   const deplacer = (index: number, sens: -1 | 1) => {

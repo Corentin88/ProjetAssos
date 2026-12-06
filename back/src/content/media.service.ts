@@ -25,6 +25,7 @@ import type {
   MoveMediaDto,
   NamedDto,
 } from './content.dto.js';
+import { MediaInUseError } from './content-input.error.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { imageLimits, imageRejections, openImageInput, processImage, verifyAnimation } from '../image-input.js';
 import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
@@ -52,6 +53,7 @@ const publiclyUsed = {
     { articleBlocks: { some: { version: published } } },
     { articleBlockImages: { some: { block: { version: published } } } },
     { categoryVisuals: { some: { articles: { some: { version: published } } } } },
+    { categoryDefaultCovers: { some: { articles: { some: { version: published } } } } },
     { associationBlocks: { some: {} } },
     { homeBannerImages: { some: {} } },
     { defaultArticleCoverBanners: { some: {} } },
@@ -63,6 +65,7 @@ const adminUsed = {
     { articleBlocks: { some: {} } },
     { articleBlockImages: { some: {} } },
     { categoryVisuals: { some: {} } },
+    { categoryDefaultCovers: { some: {} } },
     { associationBlocks: { some: {} } },
     { homeBannerImages: { some: {} } },
     { defaultArticleCoverBanners: { some: {} } },
@@ -187,6 +190,7 @@ export class MediaService {
         ...articleUsage,
         preview: { select: { ...articleUsage, _count: { select: { profiles: true, associationBlocks: true } }, categoryVisuals: { select: { name: true } } } },
         categoryVisuals: { select: { name: true }, orderBy: { name: 'asc' } },
+        categoryDefaultCovers: { select: { name: true }, orderBy: { name: 'asc' } },
       },
     });
     if (!item) throw new NotFoundException();
@@ -223,6 +227,7 @@ export class MediaService {
         defaultArticleCover: Boolean(item._count.defaultArticleCoverBanners),
         trails,
         categoryVisuals: references.flatMap(source => source.categoryVisuals.map(category => category.name)),
+        categoryDefaultCovers: item.categoryDefaultCovers.map(category => category.name),
       },
     };
   }
@@ -612,6 +617,7 @@ export class MediaService {
               articleBlocks: true,
               articleBlockImages: true,
               categoryVisuals: true,
+              categoryDefaultCovers: true,
               associationBlocks: true,
               homeBannerImages: true,
               defaultArticleCoverBanners: true,
@@ -625,6 +631,8 @@ export class MediaService {
       // JSON des blocs est vérifié par gpxBlockUsage, protégé par le FOR KEY SHARE de TrailsService.blockPreview.
       // L’aperçu d’un PDF est supprimé avec lui : ses usages bloquent donc aussi la suppression du PDF.
       const counts = [usage._count, ...(usage.preview ? [usage.preview._count] : []), ...(usage.document ? [usage.document._count] : [])];
+      if (usage._count.categoryDefaultCovers > 0)
+        throw new MediaInUseError('Ce média est utilisé comme couverture de catégorie et ne peut pas être supprimé.');
       if (counts.some(count => Object.values(count).some(value => value > 0)))
         throw new ConflictException(
           'Ce média est utilisé et ne peut pas être supprimé.',

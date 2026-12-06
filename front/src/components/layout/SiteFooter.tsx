@@ -4,6 +4,7 @@ import { Facebook, Instagram, Mail, MapPin, Phone } from 'lucide-react'
 import { useResource } from '../../lib/community'
 import type { AssociationPage } from '../../types'
 import { asset } from '../../lib/assets'
+import { siteName } from '../../lib/siteIdentity'
 import { LIENS_PUBLICS } from './siteNavigation'
 
 const FAVICON = asset('favicon.svg')
@@ -25,7 +26,7 @@ export function SiteFooter() {
         <section aria-labelledby="footer-assoc">
           <h2 id="footer-assoc" className="flex items-center gap-3 text-lg font-bold">
             <img src={FAVICON} alt="" className="h-10 w-10 rounded-lg" />
-            Foyer Rural d'Arches
+            {siteName}
           </h2>
           {c && <ul className="mt-4 space-y-2 text-base text-white/85">
             {(c.adresse || c.ville) && <li className="flex items-start gap-2">
@@ -136,9 +137,13 @@ export function SiteFooter() {
         </section>
       </div>
       <div className="border-t border-white/20 px-4 py-3 text-center text-[0.9375rem] text-white/75">
-        <p>
-          © 1962–2026 Foyer Rural d'Arches — Maquette frontend à but de démonstration. Les images
-          utilisées sont des visuels d'illustration.
+        <p>© {new Date().getFullYear()} {siteName} — Tous droits réservés</p>
+        <p className="mt-1 text-sm">
+          Site conçu et développé par{' '}
+          <a href="https://www.corentin-lanaud-portfolio.fr/" target="_blank" rel="noopener noreferrer"
+            className="rounded text-white/90 underline underline-offset-4 hover:text-white">
+            Corentin Lanaud
+          </a>
         </p>
       </div>
     </footer>

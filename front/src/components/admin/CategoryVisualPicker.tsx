@@ -2,13 +2,9 @@ import { useId, useRef, useState } from 'react'
 import type { CategoryVisual } from '../../types'
 import { getMedia } from '../../lib/selectors'
 import { CategoryVisualMark } from '../content/CategoryVisualMark'
-import { categoryIconGroups, categoryIcons } from '../content/categoryIcons'
+import { categoryIcons, searchCategoryIcons } from '../content/categoryIcons'
 import { Button, Field, Input } from '../ui/form'
 import { MediaPicker } from './MediaPicker'
-
-function searchKey(value: string) {
-  return value.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').trim()
-}
 
 export function CategoryVisualPicker({ value, onChange, disabled = false }: {
   value: CategoryVisual | null
@@ -23,17 +19,11 @@ export function CategoryVisualPicker({ value, onChange, disabled = false }: {
   const current = value?.icon
     ? categoryIcons.find(item => item.id === value.icon)?.label
     : getMedia(value?.mediaId)?.nom
-  const terms = searchKey(query).split(/\s+/)
-  const results = categoryIconGroups.map(group => ({
-    ...group,
-    items: group.items.filter(item => {
-      const searchable = searchKey(`${item.label} ${item.keywords} ${item.id} ${group.label}`)
-      return terms.every(term => searchable.includes(term))
-    }),
-  })).filter(group => group.items.length)
+  const results = searchCategoryIcons(query)
 
   return <fieldset disabled={disabled} className="min-w-0 rounded-xl border border-line p-3">
-    <legend className="px-1 font-bold">Visuel facultatif</legend>
+    <legend className="px-1 font-bold">Visuel de la catégorie (facultatif)</legend>
+    <p className="mb-2 text-sm text-mist">Icône ou petite image affichée dans les filtres et les badges de catégorie.</p>
     <p className="flex items-center gap-2 break-all text-mist" role="status">
       <CategoryVisualMark visual={value} size="h-9 w-9" />
       {current ?? (value ? 'Visuel sélectionné' : 'Aucun visuel')}
@@ -48,15 +38,15 @@ export function CategoryVisualPicker({ value, onChange, disabled = false }: {
         <Input id={id} type="search" autoFocus value={query} onChange={event => setQuery(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} />
       </Field>
-      {results.length ? <div className="grid gap-4 py-2">
+      {results.length ? <div className="grid gap-3 py-1">
         {results.map(group => <section key={group.label} aria-label={group.label}>
           <p className="mb-2 text-sm font-bold text-mist">{group.label}</p>
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,6.5rem),1fr))] auto-rows-[6rem] gap-2">
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,5.4rem),1fr))] auto-rows-fr gap-1.5">
             {group.items.map(({ id: icon, label, Icon }) => <li key={icon} className="min-w-0">
               <Button size="petit" variant={value?.icon === icon ? 'primaire' : 'blanc'} aria-pressed={value?.icon === icon}
-                className="h-full w-full flex-col break-words px-1 text-center leading-tight [overflow-wrap:anywhere]"
+                className="h-full min-h-14 w-full flex-col gap-1 break-words px-1 py-1.5 text-center text-xs leading-tight [overflow-wrap:anywhere]"
                 onClick={() => onChange({ icon })}>
-                <Icon aria-hidden="true" className="h-6 w-6 shrink-0" />{label}
+                <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />{label}
               </Button>
             </li>)}
           </ul>

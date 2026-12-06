@@ -7,6 +7,7 @@ import { formatTaille } from '../../lib/format'
 import { ContentImage } from '../content/ContentImage'
 import { Alert, EmptyState } from '../ui/feedback'
 import { Button, Field, Input, Select } from '../ui/form'
+import { Pagination } from '../ui/nav'
 import { DocumentIcon, documentPreviewLabel } from '../content/DocumentActions'
 
 type MediaPage = { total: number; pageSize: number; items: LibraryItem[]; pdfMaxBytes?: number }
@@ -27,18 +28,22 @@ export function useMediaLibrary(type?: LibraryType, explorer = false) {
   const { folder, page, sort, category, tag, type: typeFilter } = filters
   const effectiveType = type ?? typeFilter
   useEffect(() => {
+    const nextQuery = search.trim()
+    if (nextQuery === query) return
     const timer = window.setTimeout(() => {
-      setQuery(search.trim())
+      setQuery(nextQuery)
       setFilters(current => current.page === 1 ? current : { ...current, page: 1 })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [search])
-  const params = new URLSearchParams({ page: String(page), sort })
+  }, [query, search])
+  const params = new URLSearchParams({ sort })
   if (query) params.set('q', query)
   if (folder && !(explorer && query)) params.set('folder', folder)
   if (effectiveType) params.set('type', effectiveType)
   if (category) params.set('category', category)
   if (tag) params.set('tag', tag)
+  const criteria = params.toString()
+  params.set('page', String(page))
   const results = useResource<MediaPage>(`/admin/content/media?${params}`, true)
   const folders = useResource<MediaFolder[]>('/admin/content/media-folders', true)
   const byId = useMemo(() => new Map(folders.data?.map(item => [item.id, item])), [folders.data])
@@ -46,13 +51,18 @@ export function useMediaLibrary(type?: LibraryType, explorer = false) {
   function setFolder(value: string) {
     setFilters(filters => ({ ...filters, folder: value || (explorer ? root : ''), page: 1 }))
   }
-  const pages = results.data ? Math.max(1, Math.ceil(results.data.total / results.data.pageSize)) : 1
+  const [previousPages, setPreviousPages] = useState<{ criteria: string; count: number }>()
+  const loadedPages = results.data && Math.max(1, Math.ceil(results.data.total / results.data.pageSize))
+  // Garder les contrôles montés pendant un changement de page, pour conserver le focus clavier.
+  const pages = loadedPages ?? (previousPages?.criteria === criteria ? previousPages.count : 1)
   useEffect(() => {
-    if (results.data && page > pages) setFilters(filters => ({ ...filters, page: pages }))
-  }, [page, pages, results.data])
+    if (loadedPages === undefined) return
+    setPreviousPages({ criteria, count: loadedPages })
+    if (page > loadedPages) setFilters(filters => ({ ...filters, page: loadedPages }))
+  }, [criteria, loadedPages, page])
   return {
     results, folders, byId, current, folder, setFolder, search, setSearch, searching: Boolean(query),
-    effectiveType, fixedType: type, explorer, sort, page, pages, category, tag,
+    effectiveType, fixedType: type, explorer, sort, page: Math.min(page, pages), pages, category, tag,
     setCategory: (category: string) => setFilters(filters => ({ ...filters, category, page: 1 })),
     setTag: (tag: string) => setFilters(filters => ({ ...filters, tag, page: 1 })),
     setType: (value: string) => setFilters(filters => ({ ...filters, type: value, page: 1 })),
@@ -119,12 +129,10 @@ function FolderNavigation({ library, always }: { library: Library; always?: bool
   </>
 }
 
-function Pagination({ library }: { library: Library }) {
-  return library.pages > 1 ? <nav aria-label="Pagination des médias" className="flex flex-wrap items-center justify-center gap-3">
-    <Button variant="secondaire" size="petit" disabled={library.page <= 1} onClick={() => library.setPage(library.page - 1)}>Précédente</Button>
-    <span>Page {library.page} sur {library.pages}</span>
-    <Button variant="secondaire" size="petit" disabled={library.page >= library.pages} onClick={() => library.setPage(library.page + 1)}>Suivante</Button>
-  </nav> : null
+function MediaPagination({ library }: { library: Library }) {
+  if (library.pages <= 1 || library.results.error) return null
+  return <Pagination compact directAccess label="Pagination des médias"
+    page={library.page} totalPages={library.pages} onPageChange={library.setPage} />
 }
 
 function MediaIcon({ item, className }: { item: LibraryItem; className: string }) {
@@ -233,8 +241,8 @@ function PickerLibrary({ library, activeId, selected, onOpen, itemDisabled }: Se
               </li>
             })}
           </ul>}
-        <Pagination library={library} />
       </>}
+      <MediaPagination library={library} />
     </div>
   </div>
 }
@@ -317,8 +325,8 @@ export function MediaLibrary({ library, activeId, selected, onOpen, onToggle, it
               className="absolute left-3 top-3 h-6 w-6 rounded border-line accent-forest" />}
           </li>)}
         </ul> : <EmptyState title="Aucun média trouvé" description="Modifiez vos filtres ou ouvrez un autre dossier." />}
-        <Pagination library={library} />
       </>}
+      <MediaPagination library={library} />
     </div>
   )
 }

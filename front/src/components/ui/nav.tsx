@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { paginationItems, parsePageNumber } from '../../lib/pagination'
+import { Button, Input } from './form'
 
 export function SkipLink({ cible }: { cible: string }) {
   return (
@@ -29,38 +31,38 @@ interface PaginationProps {
   totalPages: number
   onPageChange: (page: number) => void
   label?: string
+  compact?: boolean
+  summary?: string
+  directAccess?: boolean
 }
 
-export function Pagination({ page, totalPages, onPageChange, label = 'Pagination' }: PaginationProps) {
-  const resume = <p role="status" className="text-center font-bold text-forest">Page {page} sur {totalPages}</p>
+export function Pagination({ page, totalPages, onPageChange, label = 'Pagination', compact = false, summary, directAccess }: PaginationProps) {
+  const resume = <p role="status" className="text-center font-bold text-forest">{summary && `${summary} — `}Page {page} sur {totalPages}</p>
   if (totalPages <= 1) return <div className="mt-6">{resume}</div>
 
-  const pages: (number | '...')[] = []
-  if (totalPages <= 7) {
-    for (let i = 1; i <= totalPages; i++) pages.push(i)
-  } else {
-    pages.push(1)
-    if (page > 3) pages.push('...')
-    for (let i = Math.max(2, page - 1); i <= Math.min(totalPages - 1, page + 1); i++) pages.push(i)
-    if (page < totalPages - 2) pages.push('...')
-    pages.push(totalPages)
-  }
+  const pages = paginationItems(page, totalPages, compact)
+
+  const control = 'inline-flex min-h-[48px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-line bg-white font-bold text-forest hover:bg-leaf-pale disabled:cursor-not-allowed disabled:opacity-40'
 
   return (
-    <nav aria-label={label} className="mt-10 flex flex-wrap items-center justify-center gap-2">
+    <nav aria-label={label} className={`flex flex-wrap items-center justify-center ${compact ? 'mt-4 gap-1' : 'mt-10 gap-2'}`}>
       <div className="basis-full">{resume}</div>
+      {compact && <button type="button" className={control} disabled={page <= 1} aria-label="Première page" title="Première page"
+        onClick={() => onPageChange(1)}><ChevronsLeft aria-hidden="true" className="size-5" /></button>}
       <button
         type="button"
         onClick={() => onPageChange(page - 1)}
         disabled={page <= 1}
-        className="inline-flex min-h-[48px] items-center gap-1 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale disabled:cursor-not-allowed disabled:opacity-40"
+        aria-label={compact ? 'Page précédente' : undefined}
+        title={compact ? 'Page précédente' : undefined}
+        className={`${control} ${compact ? '' : 'px-4'}`}
       >
         <ChevronLeft aria-hidden="true" className="h-5 w-5" />
-        Précédent
+        {!compact && 'Précédent'}
       </button>
-      <ul className="flex flex-wrap items-center gap-2">
+      <ul className={`flex flex-wrap items-center justify-center ${compact ? 'gap-1' : 'gap-2'}`}>
         {pages.map((p, i) =>
-          p === '...' ? (
+          p === '…' ? (
             <li key={`dots-${i}`} className="px-1 text-mist" aria-hidden="true">
               …
             </li>
@@ -87,13 +89,53 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
         type="button"
         onClick={() => onPageChange(page + 1)}
         disabled={page >= totalPages}
-        className="inline-flex min-h-[48px] items-center gap-1 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale disabled:cursor-not-allowed disabled:opacity-40"
+        aria-label={compact ? 'Page suivante' : undefined}
+        title={compact ? 'Page suivante' : undefined}
+        className={`${control} ${compact ? '' : 'px-4'}`}
       >
-        Suivant
+        {!compact && 'Suivant'}
         <ChevronRight aria-hidden="true" className="h-5 w-5" />
       </button>
+      {compact && <button type="button" className={control} disabled={page >= totalPages} aria-label="Dernière page" title="Dernière page"
+        onClick={() => onPageChange(totalPages)}><ChevronsRight aria-hidden="true" className="size-5" /></button>}
+      {directAccess && <PageJump page={page} totalPages={totalPages} onPageChange={onPageChange} />}
     </nav>
   )
+}
+
+function PageJump({ page, totalPages, onPageChange }: Pick<PaginationProps, 'page' | 'totalPages' | 'onPageChange'>) {
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const [value, setValue] = useState(String(page))
+  const [invalid, setInvalid] = useState(false)
+
+  useEffect(() => {
+    setValue(String(page))
+    setInvalid(false)
+  }, [page])
+
+  return <form className="mt-1 flex basis-full flex-wrap items-center justify-center gap-2" noValidate onSubmit={event => {
+    event.preventDefault()
+    // Le sélecteur peut être ouvert depuis un formulaire via un portail React.
+    event.stopPropagation()
+    const destination = parsePageNumber(value, totalPages)
+    if (destination === null) {
+      setInvalid(true)
+      input.current?.focus()
+      return
+    }
+    setValue(String(destination))
+    if (destination !== page) onPageChange(destination)
+  }}>
+    <label htmlFor={id} className="text-sm font-bold">Numéro de page</label>
+    <Input ref={input} id={id} type="number" inputMode="numeric" min={1} max={totalPages} step={1}
+      value={value} invalid={invalid} describedBy={invalid ? `${id}-error` : undefined}
+      className="w-20! px-2! py-1!" onChange={event => { setValue(event.target.value); setInvalid(false) }} />
+    <Button size="petit" variant="secondaire" type="submit">Aller</Button>
+    {invalid && <p id={`${id}-error`} role="alert" className="basis-full text-center text-sm text-brique">
+      Saisissez un numéro de page entier entre 1 et {totalPages}.
+    </p>}
+  </form>
 }
 
 // ============================================================

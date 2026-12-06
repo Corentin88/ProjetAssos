@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { PublicNameFormat } from '../../generated/prisma/client.js';
+import { ArticleStatus, PublicNameFormat } from '../../generated/prisma/client.js';
 import { TrailDto } from './trails.js';
 import { LocationBlockDto, TrailBlockFieldsDto, TrailMapSettingsDto, TrailVisibilityDto } from './map-blocks.dto.js';
 import { RichBlockDto } from './rich-text.js';
@@ -17,6 +17,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  Matches,
   Max,
   Min,
   ArrayMinSize,
@@ -285,6 +286,8 @@ class CategoryVisualDto {
     'circle-dot', 'clapperboard', 'compass', 'dices', 'drama', 'dumbbell', 'footprints',
     'hand-heart', 'heart', 'landmark', 'leaf', 'map-pin', 'mountain', 'music', 'palette',
     'party-popper', 'person-standing', 'plane', 'spade', 'tree-pine', 'trophy', 'users', 'utensils',
+    'apple', 'audio-lines', 'clipboard-list', 'cloud-sun', 'flower-2', 'git-fork', 'letters',
+    'paintbrush', 'scissors', 'target', 'tent', 'volleyball',
   ])
   icon?: string;
 
@@ -299,6 +302,38 @@ export class ClassificationDto extends NamedDto {
   @ValidateNested()
   @Type(() => CategoryVisualDto)
   visual?: CategoryVisualDto | null;
+
+  @ValidateIf((_dto, value) => value != null)
+  @IsUUID()
+  defaultCoverMediaId?: string | null;
+}
+
+export class AdminArticlesQuery {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsEnum(ArticleStatus)
+  status?: ArticleStatus;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value)
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  page?: number;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value)
+  @IsIn([10, 20, 50, 100])
+  limit?: number;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  category?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[^\p{Cc}]*$/u)
+  q?: string;
 }
 
 export class MediaDto extends NamedDto {

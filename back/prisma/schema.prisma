@@ -378,12 +378,16 @@ model Category {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   icon      String?  @db.VarChar(40)
   visualMediaId String? @map("visual_media_id") @db.Uuid
+  defaultCoverMediaId String? @map("default_cover_media_id") @db.Uuid
 
   articles ArticleCategory[]
   media    Media[] @relation("MediaCategories")
   visualMedia Media? @relation("CategoryVisual", fields: [visualMediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  defaultCoverMedia Media? @relation("CategoryDefaultCover", fields: [defaultCoverMediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@index([visualMediaId])
+  @@index([defaultCoverMediaId])
   @@map("categories")
 }
 
@@ -588,6 +592,7 @@ model Media {
   articleBlocks     ArticleBlock[]
   articleBlockImages ArticleBlockImage[]
   categoryVisuals   Category[] @relation("CategoryVisual")
+  categoryDefaultCovers Category[] @relation("CategoryDefaultCover")
   associationBlocks AssociationBlock[]
   homeBannerImages HomeBannerImage[]
   defaultArticleCoverBanners HomeBanner[]

@@ -6,6 +6,7 @@ import {
 import { createTransport } from 'nodemailer';
 import type { AccountTokenPurpose } from '../../generated/prisma/client.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
+import { associationName } from '../community/association-identity.js';
 
 type MailPurpose = AccountTokenPurpose | 'FIRST_PASSWORD';
 export type ContactDelivery = 'SENT' | 'FAILED' | 'UNCERTAIN';
@@ -13,7 +14,7 @@ export type ContactDelivery = 'SENT' | 'FAILED' | 'UNCERTAIN';
 const subjects: Record<MailPurpose, string> = {
   PASSWORD_RESET: 'Réinitialiser votre mot de passe',
   FIRST_PASSWORD: 'Définir votre premier mot de passe',
-  INVITATION: 'Activer votre compte ProjetAssos',
+  INVITATION: `Activer votre compte sur le site du ${associationName}`,
   EMAIL_CHANGE: 'Confirmer votre nouvelle adresse',
 };
 
@@ -28,8 +29,8 @@ function passwordMail(link: string, firstPassword: boolean) {
     ? 'Définition du premier mot de passe'
     : 'Réinitialisation du mot de passe';
   const intro = firstPassword
-    ? 'Vous avez demandé à définir le premier mot de passe de votre compte ProjetAssos.'
-    : 'Vous avez demandé à réinitialiser le mot de passe de votre compte ProjetAssos.';
+    ? `Vous avez demandé à définir le premier mot de passe de votre compte sur le site du ${associationName}.`
+    : `Vous avez demandé à réinitialiser le mot de passe de votre compte sur le site du ${associationName}.`;
   const validity = `Ce lien est valable ${accountLinkMinutes.PASSWORD_RESET} minutes et ne peut servir qu’une fois.`;
   const ignore = firstPassword
     ? 'Si vous n’avez pas demandé cette opération, vous pouvez ignorer cet e-mail.'
@@ -43,13 +44,13 @@ function passwordMail(link: string, firstPassword: boolean) {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
   return {
-    text: `ProjetAssos\n\n${intro}\n\n${action}\n${link}\n\n${validity}\n\n${ignore}\n\nL’équipe ProjetAssos`,
+    text: `${associationName}\n\n${intro}\n\n${action}\n${link}\n\n${validity}\n\n${ignore}\n\nL’équipe ${associationName}`,
     html: `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;background:#f4f1eb;color:#24332b;font-family:Arial,sans-serif">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f4f1eb"><tr><td align="center" style="padding:24px 12px">
 <!--[if mso]><table role="presentation" width="560" align="center"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:560px">
-<tr><td bgcolor="#244d3b" style="padding:20px 24px;color:#ffffff;font-size:20px;font-weight:bold">ProjetAssos</td></tr>
+<tr><td bgcolor="#244d3b" style="padding:20px 24px;color:#ffffff;font-size:20px;font-weight:bold">${associationName}</td></tr>
 <tr><td style="padding:24px;font-size:16px;line-height:1.6">
 <h1 style="font-size:24px;line-height:1.25;margin:0 0 16px">${title}</h1>
 <p>${intro}</p>
@@ -60,7 +61,7 @@ function passwordMail(link: string, firstPassword: boolean) {
 <p>Si le bouton ne fonctionne pas, ouvrez ce lien dans votre navigateur.<br>
 <a href="${url}" style="color:#244d3b;word-break:break-all">${url}</a></p>
 <p>${ignore}</p></td></tr>
-<tr><td bgcolor="#ebe7dc" style="padding:16px 24px;font-size:14px">L’équipe ProjetAssos</td></tr>
+<tr><td bgcolor="#ebe7dc" style="padding:16px 24px;font-size:14px">L’équipe ${associationName}</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table></body></html>`,
@@ -90,7 +91,9 @@ export type InvitationContext = { firstName?: string; association?: string };
  * sans script ni ressource distante. Toutes les données dynamiques sont échappées.
  */
 export function invitationMail(link: string, context: InvitationContext = {}) {
-  const association = context.association?.trim() || 'ProjetAssos';
+  const storedName = context.association?.trim();
+  // Le nom enregistré peut encore contenir l’ancienne appellation. Seul l’affichage du courriel change.
+  const association = !storedName || /^foyer\s+rural\s+d\s*['’]\s*arches$/iu.test(storedName) ? associationName : storedName;
   const greeting = context.firstName?.trim() ? `Bonjour ${context.firstName.trim()},` : 'Bonjour,';
   const intro = `Un administrateur de ${association} a créé un compte à votre nom sur le site de l’association.`;
   const purpose =
@@ -200,7 +203,7 @@ export class AccountLinksService {
     return this.sendText(
       email,
       subjects[purpose],
-      `${subjects[purpose]}\n\n${link}\n\nCe lien temporaire est à usage unique.`,
+      `${associationName}\n\n${subjects[purpose]}\n\n${link}\n\nCe lien temporaire est à usage unique.`,
     );
   }
 

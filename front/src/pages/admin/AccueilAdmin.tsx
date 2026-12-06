@@ -12,10 +12,10 @@ import { useToast } from '../../hooks/useToast'
 import { authErrorMessage, protectedRequest } from '../../lib/auth'
 import { mediaUrl } from '../../lib/assets'
 import { useResource } from '../../lib/community'
-import { loadContent } from '../../lib/content'
+import { publishedArticleOptionsPath, refreshAfterAdminChange } from '../../lib/content'
+import type { PublishedArticleOption } from '../../lib/content'
 import { bannerPages, defaultBanner, isBannerPage, maxBannerImages, validBannerHref } from '../../lib/homeBanner'
 import type { AdminHomeBanner, BannerImage, HomeBannerResponse } from '../../lib/homeBanner'
-import type { Article } from '../../types'
 
 type Destination = keyof typeof bannerPages | 'article' | 'external' | 'none' | 'advanced'
 
@@ -45,10 +45,9 @@ function BannerForm({ initial }: { initial: AdminHomeBanner }) {
   const [error, setError] = useState('')
   const { toast } = useToast()
   const { images } = banner
-  const { data: content, error: articleError } = useResource<{ articles: Article[] }>(
-    destination === 'article' ? '/content' : undefined,
+  const { data: articles, error: articleError } = useResource<PublishedArticleOption[]>(
+    destination === 'article' ? publishedArticleOptionsPath : undefined, true,
   )
-  const articles = content?.articles.filter(article => article.statut === 'publie')
 
   function update<K extends keyof AdminHomeBanner>(field: K, value: AdminHomeBanner[K]) {
     setBanner(previous => ({ ...previous, [field]: value }))
@@ -87,7 +86,7 @@ function BannerForm({ initial }: { initial: AdminHomeBanner }) {
         defaultArticleCoverId: banner.defaultArticleCover?.id ?? null,
       })
       setBanner(saved.banner)
-      await Promise.all([loadContent('public'), loadContent('admin')])
+      await refreshAfterAdminChange()
       toast('Bannière de la page d’accueil enregistrée.')
     } catch (reason) {
       setError(authErrorMessage(reason))

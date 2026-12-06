@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
 import type { Article } from '../../types'
-import { articleAuthorLabel, articleCoverMediaId, getMedia, publicBlocks } from '../../lib/selectors'
+import { articleAuthorLabel, publicBlocks } from '../../lib/selectors'
 import { formatDate } from '../../lib/format'
-import { mediaUrl } from '../../lib/assets'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { Button, buttonClasses } from '../ui/form'
 import { useAffichage } from '../layout/Affichage'
-import { NeutralArticleVisual } from './NeutralArticleVisual'
+import { ArticleListVisual } from './ArticleListVisual'
 import './articleCarousel.css'
-import { ContentImage } from './ContentImage'
 
 /** Carrousel d'articles mis en avant (§26) — accessibilité RGAA :
  *  contrôles explicites, pause possible, autoplay respecte
@@ -63,7 +61,6 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
 
   if (!article) return null
 
-  const cover = getMedia(articleCoverMediaId(article))
   const changeArticle = (target: number) => {
     setIndex((target + total) % total)
     setCycle(value => value + 1)
@@ -92,13 +89,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
       >
         <div className="relative min-h-44 overflow-hidden bg-leaf-pale sm:min-h-60 md:min-h-72">
           <div key={article.id} className="article-carousel-enter absolute inset-0">
-            {cover ? (
-              // Aperçu fixe d'une couverture animée : l'animation reste visible dans l'article.
-              <ContentImage src={mediaUrl(cover.file)} alt="" animated={cover.animated} paused
-                className={`h-full w-full ${cover.fromPdf ? 'bg-sand object-contain p-2' : 'object-cover'}`} />
-            ) : (
-              <NeutralArticleVisual className="h-full w-full" />
-            )}
+            <ArticleListVisual article={article} className="h-full w-full" />
           </div>
         </div>
         {/* Le texte de chaque article contribue à la hauteur, même hors de l’écran. */}
@@ -115,12 +106,12 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
                 <p className="mt-1 text-sm text-mist">{articleAuthorLabel(item)}</p>
                 {preview && <p className="mt-3 line-clamp-3 text-base text-bark">{preview}</p>}
                 {active ? (
-                  <Link to={`/actualites/${item.slug}`} state={{ from: '/' }} className={`mt-4 ${buttonClasses('primaire', 'petit')}`}>
+                  <Link to={`/actualites/${item.slug}`} state={{ from: '/' }} className={`mt-4 article-navigation-link ${buttonClasses('secondaire', 'petit')}`}>
                     Lire l’article <span className="sr-only"> : {item.titre}</span>
                     <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                   </Link>
                 ) : (
-                  <span className={`mt-4 ${buttonClasses('primaire', 'petit')}`}>Lire l’article</span>
+                  <span className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>Lire l’article</span>
                 )}
               </div>
             )

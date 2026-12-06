@@ -104,7 +104,7 @@ export function ArticleDetail() {
       ) : null}
 
       <header className="mt-6">
-        <h1 className="text-forest">{article.titre}</h1>
+        <h1 className="text-forest no-underline">{article.titre}</h1>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.9375rem] text-mist">
           <span className="inline-flex items-center gap-1.5">
             <User aria-hidden="true" className="h-4 w-4" />

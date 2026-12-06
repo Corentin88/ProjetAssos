@@ -5,6 +5,7 @@ import { useScrollMemory } from '../../hooks/common'
 import { articleResultsHash } from '../../components/content/ArticleCategories'
 import { useSearchParams } from 'react-router-dom'
 import { usePublicPageView } from '../../lib/traffic'
+import { siteShortName } from '../../lib/siteIdentity'
 import { ensureContent } from '../../lib/content'
 import { usePageVisible } from '../../hooks/usePageVisible'
 
@@ -34,7 +35,7 @@ export function Actualites() {
     <div>
       <PageHead
         titre="Actualités"
-        sousTitre="Événements, ateliers, vie du village et de l'association : retrouvez ici toute l'actualité du Foyer Rural d'Arches. Utilisez la recherche et les filtres pour affiner."
+        sousTitre={`Événements, ateliers, vie du village et de l'association : retrouvez ici toute l'actualité du ${siteShortName}. Utilisez la recherche et les filtres pour affiner.`}
       />
       <div className="mx-auto max-w-7xl px-4 py-4 sm:py-10">
         <ArticlesExplorer />
