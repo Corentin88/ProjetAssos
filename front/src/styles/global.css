@@ -487,3 +487,8 @@ html[data-mouvements-reduits] :where(*, *::before, *::after) {
 html[data-mouvements-reduits] .carte img {
   scale: none !important;
 }
+
+/* Les ancres restent lisibles sous l’en-tête et la navigation de l’article. */
+[data-article-page] :is(#commentaires-article, #articles-suggeres, #parcours-gpx, [id^='bloc-'], [id^='commentaire-']) {
+  scroll-margin-top: calc(var(--site-header-height, 4rem) + var(--article-nav-height, 2.75rem) + 0.75rem);
+}

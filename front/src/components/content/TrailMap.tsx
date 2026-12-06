@@ -1,11 +1,15 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import type { LatLngBoundsLiteral, LatLngTuple, LeafletMouseEvent } from 'leaflet'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import type { LatLng, LatLngBoundsLiteral, LatLngTuple, LeafletMouseEvent } from 'leaflet'
+import { Maximize, Minimize } from 'lucide-react'
 import type { TrailMapPreview, TrailMapSettings, TrailSample } from '../../types'
 import { useResource } from '../../lib/community'
 import { formatNombre } from '../../lib/format'
 import { mapPresets } from '../../lib/mapBasemaps'
+import type { MapPreset } from '../../lib/mapBasemaps'
 import { defaultTrailMapSettings } from '../../lib/mapBlocks'
 import { Button } from '../ui/form'
+import { Modal } from '../ui/overlay'
 import { TrailProfile } from './TrailProfile'
 import { InteractiveMap } from './InteractiveMap'
 import type { InteractiveMapHandle } from './InteractiveMap'
@@ -50,7 +54,8 @@ function routeGeometry(segments: TrailSample[][]) {
   return { points, bounds, slopes, lines: lines.map(line => line.map(point => point.coordinates)) }
 }
 
-export function TrailMap({ preview, path, secure = false, settings = defaultTrailMapSettings, showTimes = true, showAltitude = true, showDistance = true }: {
+export function TrailMap({ preview, path, secure = false, settings = defaultTrailMapSettings, showTimes = true, showAltitude = true, showDistance = true,
+  title = 'Parcours de randonnée', panel }: {
   preview?: TrailMapPreview | null
   path?: string
   secure?: boolean
@@ -58,6 +63,9 @@ export function TrailMap({ preview, path, secure = false, settings = defaultTrai
   showTimes?: boolean
   showAltitude?: boolean
   showDistance?: boolean
+  /** Titre et informations du parcours repris dans le panneau du plein écran. */
+  title?: string
+  panel?: ReactNode
 }) {
   const { data, error } = useResource<Partial<TrailMapPreview>>(preview?.samples?.length ? undefined : path, secure)
   const samples = preview?.samples?.length ? preview.samples : data?.samples
@@ -72,10 +80,11 @@ export function TrailMap({ preview, path, secure = false, settings = defaultTrai
   </p>
 
   return <InteractiveTrail segments={route} pending={pending} unavailable={Boolean(error)}
-    settings={settings} showTimes={showTimes} showAltitude={showAltitude} showDistance={showDistance} showMapLinks={secure} />
+    settings={settings} showTimes={showTimes} showAltitude={showAltitude} showDistance={showDistance} showMapLinks={secure}
+    title={title} panel={panel} />
 }
 
-function InteractiveTrail({ segments, pending, unavailable, settings, showTimes, showAltitude, showDistance, showMapLinks }: {
+function InteractiveTrail({ segments, pending, unavailable, settings, showTimes, showAltitude, showDistance, showMapLinks, title, panel }: {
   segments: TrailSample[][]
   pending: boolean
   unavailable: boolean
@@ -84,6 +93,8 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
   showAltitude: boolean
   showDistance: boolean
   showMapLinks: boolean
+  title: string
+  panel: ReactNode
 }) {
   const geometry = useMemo(() => routeGeometry(segments), [segments])
   const [handle, setMap] = useState<InteractiveMapHandle>()
@@ -91,6 +102,13 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
   const [mode, setMode] = useState<TrailMapSettings['initialMode']>()
   const [profileOpen, setProfileOpen] = useState(false)
   const [selected, setSelected] = useState<TrailSample>()
+  // Fond et options IGN, mode du tracé et point sélectionné vivent ici : ils survivent
+  // au remplacement de la carte intégrée par celle du plein écran, et inversement.
+  const [layers, setLayers] = useState<MapPreset>(mapPresets.trail)
+  const [fullscreen, setFullscreen] = useState(false)
+  const savedView = useRef<{ center: LatLng; zoom: number }>()
+  const fullscreenButton = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
   const profileId = useId()
   const selectedPoint = geometry.points.find(point => point.sample === selected)
   const canSlope = settings.slopes && geometry.points.some(point => point.sample.slope != null)
@@ -105,8 +123,28 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
   const longitude = (((southWest[1] + northEast[1]) / 2 + 180) % 360 + 360) % 360 - 180
 
   useEffect(() => {
-    map?.fitBounds(geometry.bounds, { padding: [32, 32], maxZoom: 17, animate: false })
+    if (!map) return
+    // Une carte recréée à l’ouverture ou à la fermeture du plein écran reprend la vue quittée.
+    const view = savedView.current
+    savedView.current = undefined
+    if (view) map.setView(view.center, view.zoom, { animate: false })
+    else map.fitBounds(geometry.bounds, { padding: [32, 32], maxZoom: 17, animate: false })
   }, [map, geometry.bounds])
+
+  useEffect(() => {
+    if (fullscreen || !restoreFocus.current) return
+    restoreFocus.current = false
+    fullscreenButton.current?.focus()
+  }, [fullscreen])
+
+  /** Une seule instance Leaflet à la fois : la carte quittée est détruite, sa vue mémorisée,
+   *  et les données du tracé déjà calculées sont réutilisées sans nouveau traitement GPX. */
+  function toggleFullscreen(open: boolean) {
+    if (map) savedView.current = { center: map.getCenter(), zoom: map.getZoom() }
+    setMap(undefined)
+    restoreFocus.current = !open
+    setFullscreen(open)
+  }
 
   useEffect(() => {
     if (!handle) return
@@ -176,56 +214,92 @@ function InteractiveTrail({ segments, pending, unavailable, settings, showTimes,
     return () => { dot.remove() }
   }, [handle, selectedPoint])
 
+  const mapView = (className: string) => <InteractiveMap label="Carte du tracé de randonnée" className={className}
+    preset={mapPresets.trail} layers={layers} onLayersChange={setLayers} onReady={setMap}
+    toolbar={fullscreen
+      ? <Button size="petit" variant="secondaire" onClick={() => toggleFullscreen(false)}>
+        <Minimize size={16} aria-hidden="true" /> Quitter le plein écran
+      </Button>
+      : <Button ref={fullscreenButton} size="petit" variant="secondaire" aria-haspopup="dialog" onClick={() => toggleFullscreen(true)}>
+        <Maximize size={16} aria-hidden="true" /> Plein écran
+      </Button>}
+    onKeyDown={event => {
+      if (!event.shiftKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
+      const index = selectedPoint ? geometry.points.indexOf(selectedPoint) : direction > 0 ? -1 : geometry.points.length
+      setSelected(geometry.points[Math.max(0, Math.min(geometry.points.length - 1, index + direction))].sample)
+    }} />
+  const controls = <div className="mt-2 flex flex-wrap gap-2">
+    <Button size="petit" variant="secondaire" aria-label="Zoom avant sur le parcours" disabled={!map} onClick={() => map?.zoomIn()}>+</Button>
+    <Button size="petit" variant="secondaire" aria-label="Zoom arrière sur le parcours" disabled={!map} onClick={() => map?.zoomOut()}>−</Button>
+    <Button size="petit" variant="secondaire" disabled={!map} onClick={() => map?.fitBounds(geometry.bounds, { padding: [32, 32], maxZoom: 17 })}>Recentrer</Button>
+    {canSlope && <div role="group" aria-label="Mode d’affichage du tracé" className="flex flex-wrap gap-2">
+      <Button size="petit" variant={colored ? 'secondaire' : 'primaire'} aria-pressed={!colored}
+        onClick={() => setMode('classic')}>Tracé classique</Button>
+      <Button size="petit" variant={colored ? 'primaire' : 'secondaire'} aria-pressed={colored}
+        onClick={() => setMode('slopes')}>Pentes en couleur</Button>
+    </div>}
+  </div>
+  const notes = <div className="mt-2 grid gap-2 text-sm">
+    <p>D indique le départ, A l’arrivée. Glissez pour déplacer la carte. Au clavier, Maj + flèches sélectionne un point.</p>
+    {colored && <ul aria-label="Légende des pentes" className="flex flex-wrap gap-x-4 gap-y-1">
+      {slopeStyles.filter(([key]) => key !== 'unknown' || geometry.slopes.unknown.length).map(([key, color, label]) =>
+        <li key={key} className="flex items-center gap-2"><span aria-hidden="true" className="h-2 w-5 rounded border border-slate-700" style={{ backgroundColor: color }} />{label}</li>)}
+    </ul>}
+    {pending && <p role="status">Chargement des mesures du tracé…</p>}
+    {unavailable && <p>Mesures détaillées indisponibles. Le tracé classique reste accessible.</p>}
+    {!pending && !unavailable && unavailableFeatures.length > 0 && (
+      <p>Données GPX insuffisantes pour {unavailableFeatures.join(' et ')}.</p>
+    )}
+    {selectedPoint && (showDistance || showAltitude || (showTimes && selected?.time)) && <p className="flex min-h-10 flex-wrap items-center gap-x-4 rounded border border-line bg-white px-2">
+      {showDistance && selected?.distanceKm != null && <span>{formatNombre(selected.distanceKm)} km du départ</span>}
+      {showAltitude && <span>{selected?.elevation != null ? `${formatNombre(selected.elevation)} m d’altitude` : 'Altitude non renseignée'}</span>}
+      {showTimes && selected?.time && <span>Passage à {passageTime.format(new Date(selected.time))}</span>}
+    </p>}
+    {showMapLinks && <>
+      <a className="w-fit font-bold text-forest underline underline-offset-4"
+        href={`https://www.openstreetmap.org/#map=14/${latitude}/${longitude}`}>Voir les environs sur OpenStreetMap</a>
+      <a className="w-fit underline underline-offset-4" href="https://www.openstreetmap.org/fixthemap">Signaler un problème sur la carte</a>
+    </>}
+  </div>
+  const profile = canProfile && <TrailProfile segments={segments} selected={selectedPoint?.sample} select={setSelected} />
+
+  if (fullscreen) return <>
+    {/* La carte intégrée est remplacée par un emplacement de même hauteur : la page ne bouge pas. */}
+    <figure className="grid h-72 min-w-0 place-items-center rounded-xl border border-line bg-leaf-pale p-3 text-center sm:h-96">
+      <p>Carte affichée en plein écran.</p>
+    </figure>
+    <Modal open onClose={() => toggleFullscreen(false)} title={title} size="fullscreen">
+      {/* Portrait étroit : carte puis informations, dans un seul défilement vertical.
+          À partir de 640 px (tablette, smartphone en paysage) : carte et panneau défilant côte à côte. */}
+      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto overscroll-contain sm:grid-cols-[minmax(0,65fr)_minmax(16rem,35fr)] sm:grid-rows-[minmax(0,1fr)] sm:overflow-hidden">
+        {/* La carte garde au moins 16 rem de haut : sur un écran bas, les commandes défilent sous la carte. */}
+        <div className="flex min-w-0 flex-col sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
+          {mapView('h-[60dvh] min-h-64 shrink-0 sm:h-auto sm:flex-1')}
+          {controls}
+        </div>
+        <div aria-label="Informations du parcours" role="region" className="@container grid min-w-0 content-start gap-4 sm:overflow-y-auto sm:overscroll-contain sm:pr-1">
+          {panel}
+          {notes}
+          {profile && <section aria-label="Profil altimétrique">{profile}</section>}
+        </div>
+      </div>
+    </Modal>
+  </>
+
   return (
     <figure className="min-w-0 rounded-xl border border-line bg-leaf-pale p-3">
-      <InteractiveMap label="Carte du tracé de randonnée" className="h-72 sm:h-96" preset={mapPresets.trail}
-        onReady={setMap} onKeyDown={event => {
-        if (!event.shiftKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
-        event.preventDefault()
-        event.stopPropagation()
-        const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
-        const index = selectedPoint ? geometry.points.indexOf(selectedPoint) : direction > 0 ? -1 : geometry.points.length
-        setSelected(geometry.points[Math.max(0, Math.min(geometry.points.length - 1, index + direction))].sample)
-      }} />
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="petit" variant="secondaire" aria-label="Zoom avant sur le parcours" disabled={!map} onClick={() => map?.zoomIn()}>+</Button>
-        <Button size="petit" variant="secondaire" aria-label="Zoom arrière sur le parcours" disabled={!map} onClick={() => map?.zoomOut()}>−</Button>
-        <Button size="petit" variant="secondaire" disabled={!map} onClick={() => map?.fitBounds(geometry.bounds, { padding: [32, 32], maxZoom: 17 })}>Recentrer</Button>
-        {canSlope && <div role="group" aria-label="Mode d’affichage du tracé" className="flex flex-wrap gap-2">
-          <Button size="petit" variant={colored ? 'secondaire' : 'primaire'} aria-pressed={!colored}
-            onClick={() => setMode('classic')}>Tracé classique</Button>
-          <Button size="petit" variant={colored ? 'primaire' : 'secondaire'} aria-pressed={colored}
-            onClick={() => setMode('slopes')}>Pentes en couleur</Button>
-        </div>}
-      </div>
-      <div className="mt-2 grid gap-2 text-sm">
-        <p>D indique le départ, A l’arrivée. Glissez pour déplacer la carte. Au clavier, Maj + flèches sélectionne un point.</p>
-        {colored && <ul aria-label="Légende des pentes" className="flex flex-wrap gap-x-4 gap-y-1">
-          {slopeStyles.filter(([key]) => key !== 'unknown' || geometry.slopes.unknown.length).map(([key, color, label]) =>
-            <li key={key} className="flex items-center gap-2"><span aria-hidden="true" className="h-2 w-5 rounded border border-slate-700" style={{ backgroundColor: color }} />{label}</li>)}
-        </ul>}
-        {pending && <p role="status">Chargement des mesures du tracé…</p>}
-        {unavailable && <p>Mesures détaillées indisponibles. Le tracé classique reste accessible.</p>}
-        {!pending && !unavailable && unavailableFeatures.length > 0 && (
-          <p>Données GPX insuffisantes pour {unavailableFeatures.join(' et ')}.</p>
-        )}
-        {selectedPoint && (showDistance || showAltitude || (showTimes && selected?.time)) && <p className="flex min-h-10 flex-wrap items-center gap-x-4 rounded border border-line bg-white px-2">
-          {showDistance && selected?.distanceKm != null && <span>{formatNombre(selected.distanceKm)} km du départ</span>}
-          {showAltitude && <span>{selected?.elevation != null ? `${formatNombre(selected.elevation)} m d’altitude` : 'Altitude non renseignée'}</span>}
-          {showTimes && selected?.time && <span>Passage à {passageTime.format(new Date(selected.time))}</span>}
-        </p>}
-        {showMapLinks && <>
-          <a className="w-fit font-bold text-forest underline underline-offset-4"
-            href={`https://www.openstreetmap.org/#map=14/${latitude}/${longitude}`}>Voir les environs sur OpenStreetMap</a>
-          <a className="w-fit underline underline-offset-4" href="https://www.openstreetmap.org/fixthemap">Signaler un problème sur la carte</a>
-        </>}
-      </div>
+      {mapView('h-72 sm:h-96')}
+      {controls}
+      {notes}
       {canProfile && <Button className="mt-3" size="petit" variant="secondaire" aria-expanded={profileOpen}
         aria-controls={profileId} onClick={() => setProfileOpen(open => !open)}>
         {profileOpen ? 'Masquer le profil altimétrique' : 'Afficher le profil altimétrique'}
       </Button>}
       <div id={profileId} hidden={!canProfile || !profileOpen}>
-        {canProfile && profileOpen && <TrailProfile segments={segments} selected={selectedPoint?.sample} select={setSelected} />}
+        {profileOpen && profile}
       </div>
     </figure>
   )

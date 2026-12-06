@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, RotateCcw, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
 import { useDb, useDbVersion } from '../../lib/contentStore'
 import { getCategory, getTag, publishedYears, searchArticles } from '../../lib/selectors'
+import { formatArticleDate, validCivilDay } from '../../lib/article-date'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Button, Field, Input, Select } from '../ui/form'
 import { EmptyState } from '../ui/feedback'
@@ -27,6 +28,8 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
 
   const q = params.get('q') ?? ''
   const annee = params.get('annee') ?? ''
+  const du = validCivilDay(params.get('du'))
+  const au = validCivilDay(params.get('au'))
   const cat = params.get('cat') ?? params.get('categorie') ?? ''
   const tag = params.get('tag') ?? ''
   const triParam = params.get('tri')
@@ -34,14 +37,14 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   const ordre = params.get('ordre') === 'croissant' ? 'croissant' : 'decroissant'
   const pageParam = Number(params.get('page'))
   const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1
-  const nbFiltres = [annee, cat, tag, tri !== 'date', ordre !== 'decroissant'].filter(Boolean).length
+  const nbFiltres = [annee, du, au, cat, tag, tri !== 'date', ordre !== 'decroissant'].filter(Boolean).length
   const rechercheActive = Boolean(q.trim()) || nbFiltres > 0
   const titreListe = useRef<HTMLHeadingElement>(null)
   const pageDemandee = useRef<number>()
 
   const versResultats = hash === articleResultsHash
   const [panneauOuvert, setPanneauOuvert] = useState(
-    () => !versResultats && (params.has('avancee') || (!cat && nbFiltres > 0)),
+    () => !versResultats && (params.has('avancee') || Boolean(du || au) || (!cat && nbFiltres > 0)),
   )
 
   // Une nouvelle navigation par catégorie replie le panneau, même sur une liste déjà montée.
@@ -64,12 +67,14 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
       searchArticles({
         q,
         annee: annee || undefined,
+        du,
+        au,
         categorieId: cat || undefined,
         tagId: tag || undefined,
         tri,
         ordre,
       }),
-    [version, q, annee, cat, tag, tri, ordre],
+    [version, q, annee, du, au, cat, tag, tri, ordre],
   )
 
   const totalPages = Math.max(1, Math.ceil(resultats.length / PAR_PAGE))
@@ -111,6 +116,8 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
     puces.push({ label: `« ${q.trim()} »`, onRetirer: () => maj({ q: undefined }) })
   }
   if (annee) puces.push({ label: `Année : ${annee}`, onRetirer: () => maj({ annee: undefined }) })
+  if (du) puces.push({ label: `Depuis le ${formatArticleDate(du + 'T12:00:00Z')}`, onRetirer: () => maj({ du: undefined }) })
+  if (au) puces.push({ label: `Jusqu’au ${formatArticleDate(au + 'T12:00:00Z')}`, onRetirer: () => maj({ au: undefined }) })
   if (cat) {
     const nom = getCategory(cat)?.nom ?? 'introuvable'
     puces.push({ label: `Catégorie : ${nom}`, onRetirer: () => maj({ cat: undefined }) })
@@ -229,6 +236,12 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
                 </option>
               ))}
             </Select>
+          </Field>
+          <Field label="Publié à partir du" htmlFor="recherche-du">
+            <Input id="recherche-du" type="date" value={du} max={au || undefined} onChange={e => maj({ du: e.target.value })} />
+          </Field>
+          <Field label="Publié jusqu’au" htmlFor="recherche-au">
+            <Input id="recherche-au" type="date" value={au} min={du || undefined} onChange={e => maj({ au: e.target.value })} />
           </Field>
           <Field label="Trier par" htmlFor="recherche-tri">
             <Select id="recherche-tri" value={tri} onChange={(e) => maj({ tri: e.target.value })}>

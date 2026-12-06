@@ -20,6 +20,7 @@ import {
   BlockDto,
   blockTypes,
 } from './content.dto.js';
+import { editorialDate, effectiveArticleDate, effectiveArticleDateSql } from './article-date.js';
 import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
 import { initialHomeBanner } from './home-settings.js';
 import { ContentInputError } from './content-input.error.js';
@@ -62,7 +63,6 @@ const states = {
   PUBLISHED: 'publie',
   TRASHED: 'corbeille',
 } as const;
-const listOrder = [{ publishedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }] satisfies Prisma.ArticleOrderByWithRelationInput[];
 
 const frontendType = Object.fromEntries(
   Object.entries(blockTypes).map(([key, value]) => [value, key]),
@@ -142,6 +142,8 @@ function present(article: StoredArticle, admin: boolean) {
     auteurLabel,
     ...(admin ? {
       revision: articleRevision(article),
+      editorialDate: version.editorialDate,
+      publicEditorialDate: published ? effectiveArticleDate(article, published) : null,
       authorNameFormat,
       authorNameOptions: {
         FULL: formatPublicName(profile, 'FULL'),
@@ -151,7 +153,7 @@ function present(article: StoredArticle, admin: boolean) {
     } : {}),
     createdAt: article.createdAt,
     updatedAt: version.updatedAt,
-    publishedAt: article.publishedAt,
+    publishedAt: effectiveArticleDate(article, version),
     programmeAt: admin ? article.scheduledAt : null,
     titre: version.title,
     blocks: presentBlocks(version, admin),
@@ -285,11 +287,11 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
               where: { kind: 'PUBLISHED' },
             },
           },
-      orderBy: listOrder,
     });
     return items
       .filter((article) => article.versions.length)
-      .map((article) => present(article, admin));
+      .map((article) => present(article, admin))
+      .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime() || a.id.localeCompare(b.id));
   }
 
   async adminDetail(id: string) {
@@ -304,13 +306,62 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       select: {
         id: true,
         carouselPosition: true,
-        versions: { where: { kind: 'PUBLISHED' }, select: { title: true } },
+        createdAt: true,
+        versions: { where: { kind: 'PUBLISHED' }, select: { title: true, editorialDate: true } },
       },
-      orderBy: listOrder,
     });
-    return articles.map(article => ({
+    return articles.sort((a, b) => effectiveArticleDate(b, b.versions[0]).getTime() -
+      effectiveArticleDate(a, a.versions[0]).getTime() || a.id.localeCompare(b.id)).map(article => ({
       id: article.id, titre: article.versions[0].title, positionCarrousel: article.carouselPosition,
     }));
+  }
+
+  suggested(id: string) {
+    return this.prisma.$queryRaw<{
+      id: string; slug: string; titre: string; publishedAt: Date; coverMediaId: string | null;
+      firstImageMediaId: string | null; categorieIds: string[];
+    }[]>`
+      WITH source AS (
+        SELECT v.id, ${effectiveArticleDateSql} AS date
+        FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.kind = 'PUBLISHED'
+        WHERE a.id = ${id}::uuid AND a.status = 'PUBLISHED'
+      ), matches AS (
+        SELECT candidate.version_id, count(*) AS score
+        FROM (
+          SELECT other.version_id FROM source
+          JOIN article_categories own ON own.version_id = source.id
+          JOIN article_categories other USING (category_id)
+          UNION ALL
+          SELECT other.version_id FROM source
+          JOIN article_tags own ON own.version_id = source.id
+          JOIN article_tags other USING (tag_id)
+        ) candidate GROUP BY candidate.version_id
+      ), selected AS (
+        SELECT a.id, a.slug, v.id AS version_id, v.title AS titre, v.cover_media_id,
+          ${effectiveArticleDateSql} AS date, matches.score,
+          abs(EXTRACT(EPOCH FROM (${effectiveArticleDateSql} - source.date))) AS distance
+        FROM matches CROSS JOIN source
+        JOIN article_versions v ON v.id = matches.version_id AND v.kind = 'PUBLISHED'
+        JOIN articles a ON a.id = v.article_id AND a.status = 'PUBLISHED'
+        WHERE a.id <> ${id}::uuid
+        ORDER BY score DESC, distance ASC, a.id ASC LIMIT 4
+      )
+      SELECT selected.id, selected.slug, selected.titre, selected.date AS "publishedAt",
+        selected.cover_media_id AS "coverMediaId", image.media_id AS "firstImageMediaId",
+        ARRAY(SELECT link.category_id FROM article_categories link JOIN categories c ON c.id = link.category_id
+          WHERE link.version_id = selected.version_id ORDER BY c.name, c.id) AS "categorieIds"
+      FROM selected
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(b.media_id, slide.media_id) AS media_id FROM article_blocks b
+        LEFT JOIN LATERAL (
+          SELECT media_id FROM article_block_images WHERE block_id = b.id ORDER BY position LIMIT 1
+        ) slide ON b.type = 'CAROUSEL'
+        WHERE b.version_id = selected.version_id AND
+          ((b.type = 'IMAGE' AND b.media_id IS NOT NULL) OR (b.type = 'CAROUSEL' AND slide.media_id IS NOT NULL))
+        ORDER BY b.position LIMIT 1
+      ) image ON true
+      ORDER BY selected.score DESC, selected.distance ASC, selected.id ASC
+    `;
   }
 
   adminPage({ status = 'PUBLISHED', page = 1, limit = 20, category, q }: AdminArticlesQuery) {
@@ -319,7 +370,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     const source = Prisma.sql`
       FROM articles a
       JOIN LATERAL (
-        SELECT id, title, author_name_format, updated_at
+        SELECT id, title, author_name_format, updated_at, editorial_date
         FROM article_versions WHERE article_id = a.id
         ORDER BY (kind = 'WORKING') DESC LIMIT 1
       ) v ON true
@@ -352,21 +403,23 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       const current = Math.min(page, Math.max(1, pages));
       if (!total) return { articles: [], totals, total, page: current, limit, pages };
 
-      // Le tri historique utilisait la première date disponible, puis l'ordre de l'instantané en cas d'égalité.
+      // Les autres onglets gardent leur tri technique, utile aux brouillons et programmations.
+      const order = status === 'PUBLISHED'
+        ? Prisma.sql`${effectiveArticleDateSql} DESC, a.id ASC`
+        : Prisma.sql`COALESCE(a.published_at, a.scheduled_at, v.updated_at) DESC, a.published_at DESC, a.created_at DESC, a.id ASC`;
       const ids = await tx.$queryRaw<{ id: string; versionId: string }[]>`
         SELECT a.id, v.id AS "versionId" ${source}
-        ORDER BY COALESCE(a.published_at, a.scheduled_at, v.updated_at) DESC,
-          a.published_at DESC, a.created_at DESC, a.id ASC
+        ORDER BY ${order}
         LIMIT ${limit} OFFSET ${(current - 1) * limit}
       `;
       const rows = await tx.article.findMany({
         where: { id: { in: ids.map(row => row.id) } },
         select: {
-          id: true, status: true, publishedAt: true, scheduledAt: true, carouselPosition: true,
+          id: true, status: true, publishedAt: true, createdAt: true, scheduledAt: true, carouselPosition: true,
           user: articleInclude.user,
           versions: {
             select: {
-              id: true, kind: true, title: true, authorNameFormat: true, updatedAt: true, coverMediaId: true,
+              id: true, kind: true, title: true, authorNameFormat: true, updatedAt: true, coverMediaId: true, editorialDate: true,
               categories: { ...articleInclude.versions.include.categories, select: { categoryId: true } },
               blocks: {
                 where: {
@@ -389,7 +442,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
         return {
           id, statut: states[article.status], titre: version.title,
           auteurLabel: formatPublicName(article.user?.profile, version.authorNameFormat ?? 'FULL'),
-          updatedAt: version.updatedAt, publishedAt: article.publishedAt, programmeAt: article.scheduledAt,
+          updatedAt: version.updatedAt, publishedAt: effectiveArticleDate(article, version), programmeAt: article.scheduledAt,
           coverMediaId: version.coverMediaId, firstImageMediaId: image?.mediaId ?? image?.slides[0]?.mediaId ?? null,
           categorieIds: version.categories.map(link => link.categoryId),
           hasPendingVersion: status === 'PUBLISHED' && article.versions.length > 1,
@@ -419,7 +472,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
           slug: contentSlug(dto.titre),
           userId: actor.userId,
           versions: { create: {
-            kind: 'WORKING', ...versionData,
+            kind: 'WORKING', ...versionData, editorialDate: editorialDate(dto.editorialDate, null),
             ...(dto.trail ? { trail: { create: await this.trails.data(tx, dto.trail) } } : {}),
           } },
         },
@@ -445,7 +498,12 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
         (version) => version.kind === 'WORKING',
       );
       const previous = working ?? article.versions.find(version => version.kind === 'PUBLISHED');
-      const versionData = await this.versionData(tx, dto, dto.authorNameFormat ?? previous?.authorNameFormat ?? 'FULL');
+      const dateExisted = previous?.editorialDate ?? null;
+      const date = editorialDate(dto.editorialDate, dateExisted);
+      const versionData = {
+        ...await this.versionData(tx, dto, dto.authorNameFormat ?? previous?.authorNameFormat ?? 'FULL'),
+        editorialDate: date === dateExisted ? undefined : date,
+      };
       if (working) {
         await tx.articleBlock.deleteMany({ where: { versionId: working.id } });
         await tx.articleCategory.deleteMany({
@@ -461,6 +519,13 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
         const version = await tx.articleVersion.create({
           data: { articleId: id, kind: 'WORKING', ...versionData },
         });
+        // Copier en SQL préserve les microsecondes historiques que Date ne représente pas.
+        if (date && date === dateExisted && previous) {
+          await tx.$executeRaw`
+            UPDATE article_versions target SET editorial_date = original.editorial_date
+            FROM article_versions original WHERE target.id = ${version.id}::uuid AND original.id = ${previous.id}::uuid
+          `;
+        }
         if (dto.trail !== undefined) await this.saveTrail(tx, version.id, dto.trail);
         else await this.copyTrail(tx, article, version.id);
       }

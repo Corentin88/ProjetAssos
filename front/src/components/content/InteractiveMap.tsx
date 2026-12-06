@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEventHandler } from 'react'
+import type { KeyboardEventHandler, ReactNode } from 'react'
 import type { Map as LeafletMap } from 'leaflet'
-import { ignPlanOverlayIds, ignPlanOverlays, mapBasemaps, mapZoom } from '../../lib/mapBasemaps'
-import type { IgnPlanOverlayId, MapPreset, MapTileSource } from '../../lib/mapBasemaps'
+import { ignPlanOverlayIds, ignPlanOverlays, mapBasemaps, mapZoom, withBasemap, withToggledOverlay } from '../../lib/mapBasemaps'
+import type { MapPreset, MapTileSource } from '../../lib/mapBasemaps'
 import { MapBasemapMenu } from './MapBasemapMenu'
 
 export type InteractiveMapHandle = { map: LeafletMap; leaflet: typeof import('leaflet') }
 
-export function InteractiveMap({ label, className, preset, onReady, onKeyDown }: {
+export function InteractiveMap({ label, className, preset, layers: controlledLayers, onLayersChange, toolbar, onReady, onKeyDown }: {
   label: string
   className: string
   preset: MapPreset
+  /** Couches pilotées par le parent, pour les conserver quand la carte est recréée (plein écran). */
+  layers?: MapPreset
+  onLayersChange?: (layers: MapPreset) => void
+  /** Actions placées à gauche de la barre supérieure, à l’opposé de « Fond de carte ». */
+  toolbar?: ReactNode
   onReady: (handle: InteractiveMapHandle) => void
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>
 }) {
   const container = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const [handle, setHandle] = useState<InteractiveMapHandle>()
-  const [basemap, setBasemap] = useState(preset.basemap)
-  const [planOptions, setPlanOptions] = useState(preset.planOptions)
+  const [ownLayers, setOwnLayers] = useState(preset)
+  const layers = controlledLayers ?? ownLayers
+  const { basemap, planOptions } = layers
+  const setLayers = onLayersChange ?? setOwnLayers
   const [mapError, setMapError] = useState(false)
 
   useEffect(() => {
@@ -57,15 +64,15 @@ export function InteractiveMap({ label, className, preset, onReady, onKeyDown }:
     return () => { cancelled = true; dispose?.() }
   }, [visible, onReady])
 
-  function toggleOverlay(id: IgnPlanOverlayId) {
-    setPlanOptions(options => ({ ...options, [id]: !options[id] }))
-  }
-
   const source = mapBasemaps[basemap]
 
   return (
     <>
-      {handle && <MapBasemapMenu active={basemap} select={setBasemap} planOptions={planOptions} toggleOverlay={toggleOverlay} />}
+      {(toolbar || handle) && <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        {toolbar}
+        {handle && <MapBasemapMenu active={basemap} select={id => setLayers(withBasemap(layers, id))} planOptions={planOptions}
+          toggleOverlay={id => setLayers(withToggledOverlay(layers, id))} />}
+      </div>}
       <div ref={container} role="region" aria-label={label} onKeyDownCapture={onKeyDown}
         className={`relative isolate z-0 w-full rounded-lg border border-line ${className}`}
         style={{ backgroundColor: 'var(--color-leaf-pale)' }} />

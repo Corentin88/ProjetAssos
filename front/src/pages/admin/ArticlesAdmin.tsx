@@ -8,6 +8,7 @@ import { articleAction, useContentAction } from '../../lib/content'
 import type { AdminArticlePage, AdminArticleRow } from '../../lib/content'
 import { useResource } from '../../lib/community'
 import { articleAuthorLabel, getCategory } from '../../lib/selectors'
+import { formatArticleDate } from '../../lib/article-date'
 import { formatDate, formatDateTime } from '../../lib/format'
 import { Pagination } from '../../components/ui/nav'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
@@ -114,7 +115,7 @@ export function ArticlesAdmin() {
   ]
 
   const datePrincipale = (a: AdminArticleRow) => {
-    if (a.statut === 'publie') return `Publié le ${formatDate(a.publishedAt)}`
+    if (a.statut === 'publie') return a.publishedAt ? `Publié le ${formatArticleDate(a.publishedAt)}` : 'Publié'
     if (a.statut === 'programme') return `Publication prévue le ${formatDateTime(a.programmeAt)}`
     if (a.statut === 'corbeille') return `Dernière modification le ${formatDate(a.updatedAt)}`
     return `Brouillon mis à jour le ${formatDate(a.updatedAt)}`
@@ -424,7 +425,7 @@ export function ArticlesAdmin() {
                         </td>
                         <td className="px-4 py-3"><ArticleStatutBadge statut={a.statut} /></td>
                         <td className="px-4 py-3 text-[0.9375rem]">
-                          {a.publishedAt ? formatDate(a.publishedAt) : '—'}
+                          {a.publishedAt ? formatArticleDate(a.publishedAt) : '—'}
                         </td>
                         <td className="px-4 py-3 text-[0.9375rem]">{formatDate(a.updatedAt)}</td>
                         <td className="px-4 py-3">

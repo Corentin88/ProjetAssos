@@ -9,6 +9,18 @@ import { articleResultsHash } from '../content/ArticleCategories'
 export function PublicLayout() {
   const { pathname, hash, search } = useLocation()
   const contenu = useRef<HTMLElement>(null)
+  const publicLayout = useRef<HTMLDivElement>(null)
+  const header = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const element = header.current
+    const root = publicLayout.current
+    if (!element || !root) return
+    const measure = () => root.style.setProperty('--site-header-height', `${element.getBoundingClientRect().height}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const focusPath = useRef<string>()
 
   useLayoutEffect(() => {
@@ -28,9 +40,9 @@ export function PublicLayout() {
   }, [pathname, hash, search])
 
   return (
-    <div className="flex min-h-screen flex-col bg-sand">
+    <div ref={publicLayout} className="flex min-h-screen flex-col bg-sand">
       <SkipLink cible="contenu-principal" />
-      <SiteHeader />
+      <SiteHeader headerRef={header} />
       <main id="contenu-principal" ref={contenu} tabIndex={-1} className="flex-1 scroll-mt-20 outline-none">
         <Outlet />
       </main>

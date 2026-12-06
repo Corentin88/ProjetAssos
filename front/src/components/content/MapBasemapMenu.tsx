@@ -60,7 +60,7 @@ export function MapBasemapMenu({ active, select, planOptions, toggleOverlay }: {
   }
 
   return (
-    <div ref={root} className="relative z-10 ml-auto mb-2 w-fit justify-self-end"
+    <div ref={root} className="relative z-10 ml-auto w-fit"
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
       }}

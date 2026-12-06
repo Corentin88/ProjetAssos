@@ -208,6 +208,11 @@ class ArticleBlockDto extends BlockDto {
 }
 
 export class ArticleDto {
+  @ValidateIf((_dto, value: unknown) => value !== undefined && value !== null)
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  editorialDate?: string | null;
+
   @ValidateIf((_dto, value) => value !== undefined)
   @IsUUID('4')
   draftId?: string;

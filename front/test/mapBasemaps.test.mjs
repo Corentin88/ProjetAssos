@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ignPlanOverlays, mapBasemapIds, mapBasemaps, mapPresets, mapZoom } from '../src/lib/mapBasemaps.ts'
+import { ignPlanOverlays, mapBasemapIds, mapBasemaps, mapPresets, mapZoom, withBasemap, withToggledOverlay } from '../src/lib/mapBasemaps.ts'
 
 test('propose les quatre fonds attendus et les valeurs initiales propres aux blocs', () => {
   assert.deepEqual(mapBasemapIds.map(id => mapBasemaps[id].label), ['OpenStreetMap', 'Plan IGN', 'Vue aérienne IGN', 'OpenHikingMap'])
@@ -47,4 +47,14 @@ test('applique les bornes, opacités et niveaux de superposition des options IGN
   assert.equal(contours.options.opacity, 0.7)
   assert.equal(relief.options.opacity, 0.22)
   assert.ok(contours.options.zIndex > relief.options.zIndex && relief.options.zIndex > 1)
+})
+
+test('conserve fond et options IGN d’une carte à l’autre sans modifier l’état précédent', () => {
+  const initial = mapPresets.trail
+  const sansCourbes = withToggledOverlay(initial, 'contours')
+  assert.deepEqual(sansCourbes, { basemap: 'ignPlan', planOptions: { contours: false, relief: true } })
+  assert.deepEqual(initial.planOptions, { contours: true, relief: true })
+  const aerien = withBasemap(sansCourbes, 'ignAerial')
+  assert.deepEqual(aerien, { basemap: 'ignAerial', planOptions: { contours: false, relief: true } })
+  assert.deepEqual(withBasemap(aerien, 'ignPlan').planOptions, sansCourbes.planOptions)
 })

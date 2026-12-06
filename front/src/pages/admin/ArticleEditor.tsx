@@ -22,6 +22,7 @@ import { publicNameOptions } from '../../lib/publicName'
 import { db, rememberMedia, useDb } from '../../lib/contentStore'
 import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
+import { articleDate, formatArticleDate, parisDay } from '../../lib/article-date'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
 import { editableArticleBlocks } from '../../lib/mapBlocks'
@@ -123,6 +124,7 @@ function editorialFields(article?: Article, defaultFormat: PublicNameFormat = 'I
     tagIds: article?.tagIds ?? [],
     authorNameFormat: article?.authorNameFormat ?? defaultFormat,
     coverMediaId: article?.coverMediaId ?? null,
+    editorialDate: article?.editorialDate ? parisDay(article.editorialDate) : null,
     dateProgrammation: article?.programmeAt ? toInputDateTime(article.programmeAt) : '',
   }
 }
@@ -168,6 +170,8 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
   const authorOptions = existant?.authorNameOptions ?? publicNameOptions(user?.prenom ?? '', user?.nom ?? '')
   const [coverMediaId, setCoverMediaId] = useState(values.coverMediaId)
   const [pickerCouverture, setPickerCouverture] = useState(false)
+  const [editorialDate, setEditorialDate] = useState(values.editorialDate)
+  const [parisToday] = useState(() => parisDay(new Date()))
   const [dateProgrammation, setDateProgrammation] = useState(values.dateProgrammation)
   const [corbeilleConfirme, setCorbeilleConfirme] = useState(false)
   /** Panneau de paramètres : replié par défaut sur mobile, toujours visible sur ordinateur */
@@ -175,8 +179,8 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
 
   const enCorbeille = existant?.statut === 'corbeille'
   const fields = useMemo<EditorialFields>(() => ({
-    titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, dateProgrammation,
-  }), [titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, dateProgrammation])
+    titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, editorialDate, dateProgrammation,
+  }), [titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, editorialDate, dateProgrammation])
   const serialized = useMemo(() => JSON.stringify(fields), [fields])
   const latest = useRef(fields)
   const tooLarge = serialized.length > 8_000_000
@@ -196,6 +200,8 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
     if ((mode === 'schedule' || mode === 'reprogram') && !(new Date(dateProgrammation).getTime() > Date.now()))
       errors[dateId] = 'Choisissez une date et une heure de publication futures.'
     if (mode === 'reprogram') return errors
+    if (editorialDate && editorialDate > parisDay(new Date()) && editorialDate !== initial.editorialDate)
+      errors['art-date-editoriale'] = 'Choisissez une date passée ou la date du jour.'
     const publication = mode !== 'draft' || existant?.statut === 'programme'
     if (publication && !titre.trim()) errors['art-titre'] = 'Renseignez le titre de l’article.'
     for (const block of blocks) {
@@ -333,6 +339,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
     setAuthorNameFormat(article.authorNameFormat ?? 'FULL')
     setCoverMediaId(reset.coverMediaId)
     setDateProgrammation(reset.dateProgrammation)
+    setEditorialDate(reset.editorialDate)
     setValidation(null)
     toast('Modifications annulées. La version publique reste inchangée.', 'info')
   })
@@ -585,6 +592,26 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
             className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 xl:flex`}
           >
             <section className="carte p-4 sm:p-6">
+            <Field label="Date de publication (facultatif)" htmlFor="art-date-editoriale"
+              hint="Si aucune date n’est renseignée, la date de création de l’article sera utilisée."
+              error={erreurs['art-date-editoriale']}>
+              <Input id="art-date-editoriale" type="date" value={editorialDate ?? ''}
+                max={initial.editorialDate && initial.editorialDate > parisToday ? initial.editorialDate : parisToday}
+                disabled={enCorbeille || saving} invalid={Boolean(erreurs['art-date-editoriale'])}
+                describedBy={`art-date-editoriale-hint${erreurs['art-date-editoriale'] ? ' art-date-editoriale-err' : ''}`}
+                onChange={event => setEditorialDate(event.target.value || null)} />
+            </Field>
+            {editorialDate && <Button variant="fantome" size="petit" className="mt-2" disabled={enCorbeille || saving}
+              onClick={() => setEditorialDate(null)}>Retirer la date personnalisée</Button>}
+            {existant?.publicSnapshot && existant.publicEditorialDate && <p className="mt-2 text-sm text-mist">
+              Date publique actuelle {formatArticleDate(existant.publicEditorialDate)}
+            </p>}
+            <p className="mt-2 text-sm text-mist">
+              Date retenue {editorialDate ? formatArticleDate(editorialDate + 'T12:00:00Z')
+                : existant ? formatArticleDate(existant.createdAt) : 'à la création du brouillon'}
+            </p>
+          </section>
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Statut</h2>
               <p className="mt-3">{statutBadge}</p>
               {existant?.statut === 'programme' ? (
@@ -766,7 +793,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
                   {existant.publishedAt ? (
                     <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
                       <dt className="font-bold">Publié le</dt>
-                      <dd>{formatDateTime(existant.publishedAt)}</dd>
+                      <dd>{formatArticleDate(existant.publishedAt)}</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
@@ -867,6 +894,7 @@ export function ArticlePreview() {
           </span>
         </div>
         <h1 className="mt-4 text-forest">{article.titre}</h1>
+        <p className="mt-2 text-sm text-mist"><time dateTime={articleDate(article)}>{formatArticleDate(articleDate(article))}</time></p>
         {cover ? (
           <ContentImage
             src={mediaUrl(cover.file)}

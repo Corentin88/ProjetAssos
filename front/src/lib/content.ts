@@ -94,7 +94,7 @@ export function refreshAfterAdminChange() {
   return loadContent('admin')
 }
 
-type ArticleInput = Pick<Article, 'titre' | 'blocks' | 'categorieIds' | 'tagIds' | 'coverMediaId' | 'authorNameFormat'>
+type ArticleInput = Pick<Article, 'titre' | 'blocks' | 'categorieIds' | 'tagIds' | 'coverMediaId' | 'authorNameFormat' | 'editorialDate'>
 function articlePayload(input: ArticleInput) {
   return {
     ...input,

@@ -1,6 +1,7 @@
 import { authErrorMessage, mapAvatar, useCurrentUser } from '../../lib/auth'
 import { createContext, useContext, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { retourDepuis } from '../../lib/auth-return'
 import { MessageCircle, Pencil, Reply, Shield, Trash2 } from 'lucide-react'
 import type { Comment } from '../../types'
 import { createComment, deleteComment, editComment, isDeletedComment } from '../../lib/community'
@@ -331,7 +332,7 @@ function CommentForm({
   const { toast } = useToast()
   const refresh = useContext(RefreshComments)
   const [enCours, setEnCours] = useState(false)
-  const { pathname, search } = useLocation()
+  const location = useLocation()
   const [contenu, setContenu] = useState('')
   const [erreur, setErreur] = useState('')
   const [envoye, setEnvoye] = useState(false)
@@ -344,7 +345,7 @@ function CommentForm({
           Connectez-vous pour publier un commentaire.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
-          <Link to="/connexion" state={{ from: `${pathname}${search}#commentaires-article` }} className={buttonClasses()}>
+          <Link to="/connexion" state={retourDepuis(location, 'commentaires-article')} className={buttonClasses()}>
             Se connecter
           </Link>
           <Link to="/inscription" className={buttonClasses('secondaire')}>

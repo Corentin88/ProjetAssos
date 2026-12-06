@@ -137,6 +137,8 @@ export interface Article {
   createdAt: string
   /** Date de publication effective (§17) */
   publishedAt: string | null
+  editorialDate?: string | null
+  publicEditorialDate?: string | null
   /** Date de publication programmée (§20) */
   programmeAt: string | null
   /** Date de dernière modification (§17, §18) */
@@ -154,7 +156,13 @@ export interface Article {
   misEnAvant: boolean
   positionCarrousel?: number | null
   trail?: Trail | null
+  commentsEnabled?: boolean
   viewCount?: number
+}
+
+export type ArticleSuggestion = Pick<Article, 'id' | 'slug' | 'titre' | 'coverMediaId' | 'categorieIds'> & {
+  publishedAt: string
+  firstImageMediaId: string | null
 }
 
 export interface TrailFields {

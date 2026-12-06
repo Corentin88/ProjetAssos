@@ -306,6 +306,7 @@ model ArticleVersion {
   kind         ArticleVersionKind
   title        String             @db.VarChar(255)
   authorNameFormat PublicNameFormat? @map("author_name_format")
+  editorialDate DateTime?         @map("editorial_date") @db.Timestamptz(6)
   coverMediaId String?            @map("cover_media_id") @db.Uuid
   createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

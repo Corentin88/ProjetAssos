@@ -1,3 +1,4 @@
+import { articleDate } from './article-date'
 import type { Article } from '../types'
 
 export const CAPACITE_CARROUSEL = 3
@@ -11,7 +12,7 @@ export function articlesSelectionnes(articles: Article[]) {
 export function articlesDuCarrousel(articles: Article[]) {
   const recents = articles
     .filter(article => article.statut === 'publie')
-    .sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? '') || a.id.localeCompare(b.id))
+    .sort((a, b) => articleDate(b).localeCompare(articleDate(a)) || a.id.localeCompare(b.id))
   const uniques = new Map<string, Article>()
   for (const article of [...articlesSelectionnes(articles), ...recents]) {
     if (!uniques.has(article.id)) uniques.set(article.id, article)
