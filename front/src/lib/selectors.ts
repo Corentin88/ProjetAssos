@@ -1,3 +1,4 @@
+import { articleDate, parisDay } from './article-date'
 import type { Article, Block, Media } from '../types'
 import { db, publicContent, recalledMedia } from './contentStore'
 
@@ -11,7 +12,7 @@ const ordreAuteurs = new Intl.Collator('fr', { sensitivity: 'accent' })
 export function publishedArticles(): Article[] {
   return publicContent.articles
     .filter((a) => a.statut === 'publie')
-    .sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt) || a.id.localeCompare(b.id))
+    .sort((a, b) => articleDate(b).localeCompare(articleDate(a)) || a.id.localeCompare(b.id))
 }
 
 export function getArticleBySlug(slug: string): Article | undefined {
@@ -62,6 +63,8 @@ export function articleAuthorLabel(article: Pick<Article, 'auteurLabel'>): strin
 export interface ArticleQuery {
   q?: string
   annee?: string
+  du?: string
+  au?: string
   categorieId?: string
   tagId?: string
   tri?: 'date' | 'titre' | 'auteur'
@@ -89,8 +92,12 @@ export function searchArticles(query: ArticleQuery): Article[] {
     const q = query.q.trim().toLowerCase()
     list = list.filter((a) => articleText(a).includes(q))
   }
-  if (query.annee) {
-    list = list.filter((a) => String(new Date(a.publishedAt ?? a.updatedAt).getFullYear()) === query.annee)
+  const { annee, du, au } = query
+  if (annee || du || au) {
+    list = list.filter(article => {
+      const day = parisDay(articleDate(article))
+      return (!annee || day.slice(0, 4) === annee) && (!du || day >= du) && (!au || day <= au)
+    })
   }
   if (query.categorieId) {
     list = list.filter((a) => a.categorieIds.includes(query.categorieId!))
@@ -107,10 +114,10 @@ export function searchArticles(query: ArticleQuery): Article[] {
     if (tri === 'titre') return dir * a.titre.localeCompare(b.titre, 'fr') || identifiants
     if (tri === 'auteur')
       return dir * ordreAuteurs.compare(articleAuthorLabel(a), articleAuthorLabel(b)) || identifiants
-    return dir * (a.publishedAt ?? a.updatedAt).localeCompare(b.publishedAt ?? b.updatedAt) || identifiants
+    return dir * articleDate(a).localeCompare(articleDate(b)) || identifiants
   })
 }
 
 export function publishedYears(): string[] {
-  return [...new Set(publishedArticles().map((a) => String(new Date(a.publishedAt ?? a.updatedAt).getFullYear())))].sort((a, b) => Number(b) - Number(a))
+  return [...new Set(publishedArticles().map((a) => parisDay(articleDate(a)).slice(0, 4)))].sort((a, b) => Number(b) - Number(a))
 }

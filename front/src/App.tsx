@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { loadNotifications } from './lib/community'
 import { matchPath, Route, Routes, useLocation } from 'react-router-dom'
 import { ErreurBoundary } from './components/ErreurBoundary'
@@ -17,7 +17,6 @@ import { Accueil } from './pages/public/Accueil'
 import { AssociationPage, Contact } from './pages/public/Contact'
 import { Actualites } from './pages/public/Actualites'
 import { RedirectionRecherche } from './pages/public/Recherche'
-import { ArticleDetail } from './pages/public/ArticleDetail'
 import { ConfirmerMotDePasse, Connexion, Inscription, MotDePasseOublie } from './pages/public/AuthPages'
 import { ProfilPublic, ProfilPublicCommentaires } from './pages/public/ProfilPublic'
 import { Accessibilite, Confidentialite, MentionsLegales } from './pages/public/LegalPages'
@@ -30,6 +29,8 @@ import { Securite } from './pages/compte/Securite'
 import { MesCommentaires } from './pages/compte/MesCommentaires'
 import { NotificationsPage } from './pages/compte/NotificationsPage'
 import { SuppressionCompte } from './pages/compte/SuppressionCompte'
+
+const ArticleDetail = lazy(() => import('./pages/public/ArticleDetail').then(module => ({ default: module.ArticleDetail })))
 
 // Administration
 const Dashboard = lazy(() => import('./pages/admin/Dashboard').then(module => ({ default: module.Dashboard })))
@@ -100,7 +101,11 @@ export default function App() {
             <Route path="/" element={<ContentGate><Accueil /></ContentGate>} />
             <Route path="/association" element={<AssociationPage />} />
             <Route path="/actualites" element={<ContentGate><Actualites /></ContentGate>} />
-            <Route path="/actualites/:slug" element={<ContentGate><ArticleDetail /></ContentGate>} />
+            <Route path="/actualites/:slug" element={<ContentGate>
+              <Suspense fallback={<p className="mx-auto max-w-4xl px-4 py-10" role="status">Chargement de l’article…</p>}>
+                <ArticleDetail />
+              </Suspense>
+            </ContentGate>} />
             {/* La recherche est intégrée à la page des actualités (brief V3 §2) :
                 l'ancienne route redirige vers /actualites avec ses paramètres */}
             <Route path="/recherche" element={<RedirectionRecherche />} />

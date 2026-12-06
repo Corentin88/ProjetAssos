@@ -11,7 +11,7 @@ export function RedirectionRecherche() {
 
   const normalises = normaliserParametresArticles(params)
   const suivants = new URLSearchParams()
-  for (const cle of ['q', 'annee', 'cat', 'tag', 'tri', 'ordre', 'page']) {
+  for (const cle of ['q', 'annee', 'du', 'au', 'cat', 'tag', 'tri', 'ordre', 'page']) {
     const v = normalises.get(cle)
     if (v) suivants.set(cle, v)
   }

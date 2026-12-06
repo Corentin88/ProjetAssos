@@ -102,36 +102,45 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
   const showMap = visibility.map && Boolean(hasTrace || gpxAvailable || gpxId)
   const showMapAltitudes = visibility.elevationMin || visibility.elevationMax || mapSettings.profile
   const showElevationSource = relief.some(measure => measure.value != null) || (showMap && (showMapAltitudes || mapSettings.slopes))
+  const title = route.name || 'Parcours de randonnée'
+  // Mêmes éléments dans le bloc et dans le panneau du plein écran : aucune valeur recalculée.
+  const details = <>
+    <TrailMeasures measures={measures} />
+    {visibility.description && route.description && <p className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{route.description}</p>}
+    {showElevationSource && (elevationSource === 'ign' || elevationSource === 'mixed') &&
+      <p className="text-sm text-mist">{elevationSource === 'mixed' ? 'Altitudes GPX complétées par l’IGN RGE ALTI.' : 'Altitudes estimées à partir du modèle IGN RGE ALTI.'}</p>}
+  </>
+  const downloadSection = <>
+    {visibility.download && canDownload && blockId && !articleId && (
+      <Button className="mt-4" disabled><Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX</Button>
+    )}
+    {visibility.download && canDownload && articleId && <div className="mt-4">
+      {user?.statut === 'actif' ? (
+        <Button onClick={() => void download()} disabled={downloading}>
+          <Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX
+        </Button>
+      ) : !user ? (
+        // Le retour après connexion vise le bloc Randonnée, y compris depuis le plein écran.
+        <Link to="/connexion" state={retourDepuis(location, blockId ? `bloc-${blockId}` : 'parcours-gpx')}
+          className={buttonClasses('secondaire')}>Se connecter pour télécharger le GPX</Link>
+      ) : <p>Le téléchargement GPX est réservé aux comptes actifs.</p>}
+      {error && <Alert kind="erreur" title="Téléchargement impossible">{error}</Alert>}
+    </div>}
+  </>
 
   return (
     <section id={articleId && !blockId ? 'parcours-gpx' : undefined} tabIndex={articleId && !blockId ? -1 : undefined}
       aria-labelledby={headingId} className="carte scroll-mt-24 @container mt-6 grid min-w-0 gap-4 p-4 sm:p-6">
       <h2 id={headingId} className="flex min-w-0 items-start gap-2 text-xl text-forest [overflow-wrap:anywhere]">
         <Mountain aria-hidden="true" className="h-6 w-6 shrink-0" />
-        {route.name || 'Parcours de randonnée'}
+        {title}
       </h2>
-      <TrailMeasures measures={measures} />
-      {visibility.description && route.description && <p className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{route.description}</p>}
-      {showElevationSource && (elevationSource === 'ign' || elevationSource === 'mixed') &&
-        <p className="text-sm text-mist">{elevationSource === 'mixed' ? 'Altitudes GPX complétées par l’IGN RGE ALTI.' : 'Altitudes estimées à partir du modèle IGN RGE ALTI.'}</p>}
+      {details}
       {showMap && <TrailMap preview={preview} path={mapPath} secure={!articleId}
         settings={mapSettings} showDistance={visibility.distance} showTimes={visibility.departure || visibility.arrival}
-        showAltitude={showMapAltitudes} />}
+        showAltitude={showMapAltitudes} title={title} panel={<>{details}{downloadSection}</>} />}
       {visibility.map && !articleId && !hasTrace && !gpxId && <p>Associez un fichier GPX dans l’éditeur pour afficher le tracé.</p>}
-      {visibility.download && canDownload && blockId && !articleId && (
-        <Button className="mt-4" disabled><Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX</Button>
-      )}
-      {visibility.download && canDownload && articleId && <div className="mt-4">
-        {user?.statut === 'actif' ? (
-          <Button onClick={() => void download()} disabled={downloading}>
-            <Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX
-          </Button>
-        ) : !user ? (
-          <Link to="/connexion" state={retourDepuis(location, blockId ? `bloc-${blockId}` : 'parcours-gpx')}
-            className={buttonClasses('secondaire')}>Se connecter pour télécharger le GPX</Link>
-        ) : <p>Le téléchargement GPX est réservé aux comptes actifs.</p>}
-        {error && <Alert kind="erreur" title="Téléchargement impossible">{error}</Alert>}
-      </div>}
+      {downloadSection}
     </section>
   )
 }

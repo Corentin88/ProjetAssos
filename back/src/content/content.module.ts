@@ -190,6 +190,11 @@ class PublicContentController {
     return this.cache.get(() => snapshot(this.prisma, this.articles, this.media, false));
   }
 
+  @Get('articles/:id/suggestions')
+  suggested(@Param('id', ParseUUIDPipe) id: string) {
+    return this.articles.suggested(id);
+  }
+
   @Get('media/:id')
   async image(@Param('id', ParseUUIDPipe) id: string, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     return mediaResponse(response, 'public', await this.media.file(id, false, false, request.headers['if-none-match']));

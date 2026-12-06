@@ -1,5 +1,5 @@
 import type { Article } from '../../types'
-import type { AdminArticleRow } from '../../lib/content'
+import type { ArticleSuggestion } from '../../types'
 import { resolveArticleListCover } from '../../lib/articleListCover'
 import { mediaUrl } from '../../lib/assets'
 import { db, publicContent } from '../../lib/contentStore'
@@ -9,7 +9,7 @@ import { ContentImage } from './ContentImage'
 import { NeutralArticleVisual } from './NeutralArticleVisual'
 
 export function ArticleListVisual({ article, className, photoClassName = 'object-cover', admin = false }: {
-  article: Article | AdminArticleRow
+  article: Article | Pick<ArticleSuggestion, 'coverMediaId' | 'firstImageMediaId' | 'categorieIds'>
   className: string
   photoClassName?: string
   admin?: boolean

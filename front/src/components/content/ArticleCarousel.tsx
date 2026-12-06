@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
 import type { Article } from '../../types'
 import { articleAuthorLabel, publicBlocks } from '../../lib/selectors'
-import { formatDate } from '../../lib/format'
+import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { Button, buttonClasses } from '../ui/form'
 import { useAffichage } from '../layout/Affichage'
@@ -20,6 +20,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
   const [focused, setFocused] = useState(false)
   const [pressed, setPressed] = useState(false)
   const [cycle, setCycle] = useState(0)
+  const { pathname, search, hash } = useLocation()
   const elapsed = useRef(0)
   const progress = useRef<HTMLDivElement>(null)
   const visible = usePageVisible()
@@ -96,17 +97,17 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
         <div className="grid min-w-0 bg-sand">
           {articles.map(item => {
             const active = item.id === article.id
-            const date = item.publishedAt ?? item.updatedAt
+            const date = articleDate(item)
             const preview = publicBlocks(item).find(block => block.type === 'paragraphe' && block.text)?.text
             return (
               <div key={item.id} aria-hidden={!active || undefined}
                 className={`${active ? 'article-carousel-enter' : 'invisible'} col-start-1 row-start-1 min-w-0 self-center p-5 [overflow-wrap:anywhere] sm:p-7 lg:p-9`}>
-                <p className="text-sm font-bold text-forest"><time dateTime={date}>{formatDate(date)}</time></p>
+                <p className="text-sm font-bold text-forest"><time dateTime={date}>{formatArticleDate(date)}</time></p>
                 <h3 className="mt-2 text-xl leading-tight text-forest sm:text-2xl lg:text-3xl">{item.titre}</h3>
                 <p className="mt-1 text-sm text-mist">{articleAuthorLabel(item)}</p>
                 {preview && <p className="mt-3 line-clamp-3 text-base text-bark">{preview}</p>}
                 {active ? (
-                  <Link to={`/actualites/${item.slug}`} state={{ from: '/' }} className={`mt-4 article-navigation-link ${buttonClasses('secondaire', 'petit')}`}>
+                  <Link to={`/actualites/${item.slug}`} state={{ from: pathname + search + hash }} className={`mt-4 article-navigation-link ${buttonClasses('secondaire', 'petit')}`}>
                     Lire l’article <span className="sr-only"> : {item.titre}</span>
                     <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                   </Link>

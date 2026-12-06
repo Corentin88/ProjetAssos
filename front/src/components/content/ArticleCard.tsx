@@ -2,7 +2,7 @@ import { Link, useLocation, useMatch } from 'react-router-dom'
 import { ArrowRight, CalendarDays, User } from 'lucide-react'
 import type { Article, Tag as TagType } from '../../types'
 import { articleAuthorLabel, articleExcerpt, getTag, publicBlocks } from '../../lib/selectors'
-import { formatDate } from '../../lib/format'
+import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { publicContent } from '../../lib/contentStore'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Badge } from '../ui/feedback'
@@ -49,7 +49,7 @@ export function ArticleCard({ article }: { article: Article }) {
   /** Le détail mémorise la page d'origine, y compris les critères de la liste (§25). */
   const location = useLocation()
   const depuisListe = Boolean(useMatch('/actualites'))
-  const origine = depuisListe || location.pathname === '/' ? `${location.pathname}${location.search}` : undefined
+  const origine = depuisListe || location.pathname === '/' ? `${location.pathname}${location.search}${location.hash}` : undefined
   const navigationArticle = origine ? { from: origine } : undefined
 
   const filtres = new URLSearchParams(depuisListe ? location.search : '')
@@ -120,8 +120,8 @@ export function ArticleCard({ article }: { article: Article }) {
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] text-mist">
             <span className="inline-flex items-center gap-1.5">
               <CalendarDays aria-hidden="true" className="h-4 w-4" />
-              <time dateTime={article.publishedAt ?? article.updatedAt}>
-                {formatDate(article.publishedAt ?? article.updatedAt)}
+              <time dateTime={articleDate(article)}>
+                {formatArticleDate(articleDate(article))}
               </time>
             </span>
             <span className="inline-flex items-center gap-1.5">

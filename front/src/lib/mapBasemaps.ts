@@ -93,3 +93,12 @@ export const mapPresets = {
   trail: { basemap: 'ignPlan', planOptions: { contours: true, relief: true } },
   location: { basemap: 'osm', planOptions: { contours: false, relief: false } },
 } satisfies Record<'trail' | 'location', MapPreset>
+
+/** Changer de fond conserve les options du Plan IGN, retrouvées si l’on y revient. */
+export function withBasemap(layers: MapPreset, basemap: MapBasemapId): MapPreset {
+  return { ...layers, basemap }
+}
+
+export function withToggledOverlay(layers: MapPreset, id: IgnPlanOverlayId): MapPreset {
+  return { ...layers, planOptions: { ...layers.planOptions, [id]: !layers.planOptions[id] } }
+}

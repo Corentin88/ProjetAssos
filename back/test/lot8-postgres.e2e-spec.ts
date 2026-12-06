@@ -269,6 +269,127 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     expect(await prisma.media.findUnique({ where: { id: shared.id } })).not.toBeNull();
   });
 
+  it('préserve une date éditoriale à travers les versions, la programmation et la pagination', async () => {
+    const payload = { titre: 'Recette éditoriale', blocks: [{ type: 'paragraphe', text: 'Publication fictive.' }],
+      coverMediaId: null, categorieIds: [categoryId], tagIds: [] };
+    const create = (date?: string) => as(api().post(`${admin}/articles`)).send({ ...payload, editorialDate: date });
+    const plain = (await create().expect(201)).body;
+    expect(plain.publishedAt).toBe(plain.createdAt);
+    expect(plain.editorialDate).toBeNull();
+    await create('2026-02-29').expect(400);
+    await create('2999-01-01').expect(400);
+    const historical = '2013-09-19T22:00:00.000Z';
+    const draft = (await create('2013-09-20').expect(201)).body;
+    const id = draft.id as string;
+    expect(draft).toMatchObject({ statut: 'brouillon', publishedAt: historical, editorialDate: historical });
+    const details = () => api().get(`${prefix}/content`);
+    const publicArticle = (body: { articles: { id: string }[] }) => body.articles.find(article => article.id === id);
+    expect(publicArticle((await details().expect(200)).body)).toBeUndefined();
+    const scheduledAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    await as(api().post(`${admin}/articles/${id}/actions`)).send({ action: 'schedule', at: scheduledAt }).expect(200);
+    const save = (date?: string | null, revision?: string) => as(api().patch(`${admin}/articles/${id}`))
+      .send({ ...payload, titre: 'Recette éditoriale corrigée', editorialDate: date, expectedRevision: revision });
+    const scheduled = (await save().expect(200)).body;
+    expect(scheduled).toMatchObject({ statut: 'programme', programmeAt: scheduledAt, publishedAt: historical });
+    expect(publicArticle((await details().expect(200)).body)).toBeUndefined();
+    await action(id, 'cancel-schedule').expect(200);
+    await action(id, 'publish').expect(200);
+    const publicOriginal = publicArticle((await details().expect(200)).body);
+    expect(publicOriginal).toMatchObject({ publishedAt: historical });
+    expect(publicOriginal).not.toHaveProperty('editorialDate');
+    expect((await page({ category: categoryId, limit: 20 }).expect(200)).body.articles.at(-1)).toMatchObject({ id });
+    const changed = (await save('2013-09-21').expect(200)).body;
+    expect(changed).toMatchObject({ publishedAt: '2013-09-20T22:00:00.000Z', publicEditorialDate: historical });
+    expect(publicArticle((await details().expect(200)).body)).toMatchObject({ publishedAt: historical });
+    const cleared = (await save(null, changed.revision as string).expect(200)).body;
+    expect(cleared).toMatchObject({ publishedAt: draft.createdAt, editorialDate: null });
+    await save('2013-09-21', changed.revision as string).expect(409);
+    await action(id, 'publish').expect(200);
+    expect(publicArticle((await details().expect(200)).body)).toMatchObject({ publishedAt: draft.createdAt });
+  });
+
+  it('conserve à la microseconde la date d’une archive lors d’une correction', async () => {
+    const existing = await prisma.article.findUniqueOrThrow({ where: { slug: 'lot8-volume-990' } });
+    await prisma.$executeRaw`
+      UPDATE article_versions SET editorial_date = '2011-07-14 08:15:12.123456+00'
+      WHERE article_id = ${existing.id}::uuid
+    `;
+    const payload = { titre: 'Archive corrigée', blocks: [{ type: 'paragraphe', text: 'Texte fictif.' }],
+      coverMediaId: null, categorieIds: [], tagIds: [], editorialDate: '2011-07-14' };
+    await as(api().patch(`${admin}/articles/${existing.id}`)).send(payload).expect(200);
+    await action(existing.id, 'publish').expect(200);
+    const result = await prisma.$queryRaw<{ exact: boolean }[]>`
+      SELECT editorial_date = '2011-07-14 08:15:12.123456+00' AS exact
+      FROM article_versions WHERE article_id = ${existing.id}::uuid AND kind = 'PUBLISHED'
+    `;
+    expect(result).toEqual([{ exact: true }]);
+  });
+
+  it('sélectionne quatre mini-cartes publiques par affinité et date sur un millier d’articles', async () => {
+    const related = await prisma.category.create({ data: { name: 'Affinité', slug: 'affinite-9e' } });
+    const extra = await prisma.category.create({ data: { name: 'Montagne proche', slug: 'montagne-proche-9e' } });
+    const tag = await prisma.tag.create({ data: { name: 'Sentier', slug: 'sentier-9e' } });
+    const image = await addMedia();
+    const records = await prisma.article.findMany({
+      where: { slug: { in: [981, 2, 3, 4, 5, 6, 7, 8, 999, 1000].map(n => 'lot8-volume-' + n) } },
+      include: { versions: { where: { kind: 'PUBLISHED' }, select: { id: true } } },
+    });
+    const item = (n: number) => records.find(record => record.slug === 'lot8-volume-' + n)!;
+    const get = (n: number) => api().get(`${prefix}/articles/${item(n).id}/suggestions`);
+    const match = async (n: number, date: string, categories: string[], tags: string[]) =>
+      prisma.articleVersion.update({ where: { id: item(n).versions[0].id }, data: {
+        editorialDate: new Date(date),
+        categories: { create: categories.map(categoryId => ({ categoryId })) },
+        tags: { create: tags.map(tagId => ({ tagId })) },
+      } });
+    await match(981, '2015-09-20', [related.id, extra.id], [tag.id]);
+    await match(2, '2015-09-21', [related.id], [tag.id]);
+    await match(3, '2014-09-25', [related.id, extra.id], []);
+    await match(4, '2015-09-19', [], [tag.id]);
+    await match(5, '2015-09-18', [related.id], []);
+    await match(6, '2015-09-18', [related.id], []);
+    await prisma.articleBlock.create({ data: {
+      versionId: item(2).versions[0].id, type: 'CAROUSEL', position: 8, data: {},
+      slides: { create: { mediaId: image.id, alt: '', position: 0 } },
+    } });
+    await prisma.articleVersion.create({ data: {
+      articleId: item(7).id, kind: 'WORKING', title: 'Version privée', editorialDate: new Date('2015-09-20'),
+      categories: { create: [{ categoryId: related.id }, { categoryId: extra.id }] },
+      tags: { create: { tagId: tag.id } },
+    } });
+    await prisma.article.update({ where: { id: item(8).id }, data: { status: 'TRASHED' } });
+    await match(8, '2015-09-20', [related.id, extra.id], [tag.id]);
+    for (const status of ['DRAFT', 'SCHEDULED'] as const) {
+      const invisible = await prisma.article.create({ data: {
+        slug: 'recette-suggestion-' + status, status,
+        scheduledAt: status === 'SCHEDULED' ? new Date(Date.now() + 3600000) : null,
+        versions: { create: { kind: 'WORKING', title: status, categories: { create: { categoryId: related.id } } } },
+      } });
+      expect((await api().get(`${prefix}/articles/${invisible.id}/suggestions`).expect(200)).body).toEqual([]);
+    }
+    await prisma.$executeRaw`
+      INSERT INTO article_tags (version_id, tag_id)
+      SELECT v.id, ${tag.id}::uuid FROM article_versions v JOIN articles a ON a.id = v.article_id
+      WHERE a.slug LIKE 'lot8-volume-%' AND CAST(split_part(a.slug, '-', 3) AS int) BETWEEN 9 AND 980
+      AND v.kind = 'PUBLISHED'
+    `;
+
+    const started = performance.now();
+    const first = await get(981).expect(200);
+    const elapsed = performance.now() - started;
+    const tie = [item(5).id, item(6).id].sort()[0];
+    expect((first.body as Row[]).map(row => row.id)).toEqual([item(2).id, item(3).id, item(4).id, tie]);
+    expect(first.body[0]).toMatchObject({ firstImageMediaId: image.id, categorieIds: [related.id] });
+    expect(Object.keys(first.body[0]).sort()).toEqual(['categorieIds', 'coverMediaId', 'firstImageMediaId', 'id', 'publishedAt', 'slug', 'titre']);
+    expect((await get(981).expect(200)).body).toEqual(first.body);
+    expect((await get(999).expect(200)).body).toEqual([]);
+    const unique = await prisma.tag.create({ data: { name: 'Duo', slug: 'duo-9e' } });
+    await match(999, '2015-09-20', [], [unique.id]);
+    await match(1000, '2015-09-20', [], [unique.id]);
+    expect((await get(999).expect(200)).body).toMatchObject([{ id: item(1000).id }]);
+    console.info(`Suggestions sur ${publishedCount} articles : ${elapsed.toFixed(1)} ms, ${Buffer.byteLength(first.text)} octets.`);
+  });
+
   it('crée un seul brouillon et refuse un enregistrement concurrent sur une révision périmée', async () => {
     const draftId = randomUUID();
     const payload = { titre: 'Rédaction temporaire', blocks: [], coverMediaId: null, categorieIds: [], tagIds: [] };

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
 import { announceBrowserSession, ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, restoreSession, startGoogle, useAuthSession } from '../../lib/auth'
-import { consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
+import { articleStateAfterLogin, consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
 import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
 import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
@@ -57,7 +57,8 @@ export function Connexion() {
     const destination = consommerRetourGoogle()
     if (retourGoogle && user) {
       announceBrowserSession('login')
-      navigate(destinationActualisee(destination, user), { replace: true })
+      const target = destinationActualisee(destination, user)
+      navigate(target, { replace: true, state: articleStateAfterLogin(target, destination) })
     } else if (resultatGoogle) {
       const erreurGoogle = resultatGoogle === 'annule' ? 'Connexion Google annulée.' : 'La session Google est indisponible. Réessayez.'
       navigate('/connexion', { replace: true, state: { ...(destination ?? retour), erreurGoogle } })
@@ -83,7 +84,8 @@ export function Connexion() {
       const compte = await login(email, motdepasse, rememberMe)
       memoriserRetourGoogle(null)
       toast('Vous êtes connecté.')
-      navigate(destinationActualisee(retour, compte), { replace: true })
+      const target = destinationActualisee(retour, compte)
+      navigate(target, { replace: true, state: articleStateAfterLogin(target, retour) })
     } catch (error) {
       setGlobalErreur(authErrorMessage(error))
       if (error instanceof ApiError && error.retryAfter) setDelai(error.retryAfter)
@@ -105,7 +107,8 @@ export function Connexion() {
             const compte = await restoreSession()
             if (compte) {
               announceBrowserSession('login')
-              navigate(destinationActualisee(retour, compte), { replace: true })
+              const target = destinationActualisee(retour, compte)
+              navigate(target, { replace: true, state: articleStateAfterLogin(target, retour) })
               return
             }
           }
@@ -113,7 +116,8 @@ export function Connexion() {
         })
         setAttenteGoogle(true)
       } else {
-        memoriserRetourGoogle(retour?.from ? { from: retour.from, accountId: retour.accountId } : null)
+        memoriserRetourGoogle(retour?.from ? { from: retour.from, accountId: retour.accountId,
+          articleFrom: retour.articleFrom, articlePrevious: retour.articlePrevious } : null)
         await startGoogle(false, rememberMe)
       }
     } catch (error) {

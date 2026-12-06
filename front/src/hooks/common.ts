@@ -29,7 +29,8 @@ export function useScrollMemory(key: string, resultsHash?: string, categoryEntry
     const ancreResultats = resultsHash && location.hash === resultsHash
     if (!remplacementSurPlace || ancreResultats) {
       const position = scrollMemory.get(cle)
-      const viaLien = ancreResultats && (navigation !== 'POP' || position === undefined)
+      const depuisArticle = location.state?.restoreArticleOrigin === true && position !== undefined
+      const viaLien = ancreResultats && !depuisArticle && (navigation !== 'POP' || position === undefined)
       const accesDirect = !dejaMontee.current && categoryEntry && position === undefined
       const target = resultsHash && (viaLien || accesDirect) ? document.getElementById(resultsHash.slice(1)) : null
       if (target) {
@@ -47,7 +48,7 @@ export function useScrollMemory(key: string, resultsHash?: string, categoryEntry
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
-  }, [cle, navigation, location.key, location.hash, location.search, resultsHash, categoryEntry])
+  }, [cle, navigation, location.key, location.hash, location.search, location.state, resultsHash, categoryEntry])
 }
 
 export function clearScrollMemory(key?: string): void {

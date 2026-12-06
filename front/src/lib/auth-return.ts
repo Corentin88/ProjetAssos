@@ -1,14 +1,17 @@
+import { articleOrigin, previousArticle } from './article-navigation.ts'
 import type { User } from '../types'
 
-export type RetourConnexion = { from: string; accountId?: string }
+export type RetourConnexion = { from: string; accountId?: string; articleFrom?: string; articlePrevious?: string }
 const RETOUR_GOOGLE = 'projetassos_retour_google'
 const googleLifetime = 10 * 60_000
 const articleRoute = /^\/actualites\/[\w-]+$/
 const adminRoute = /^\/admin(?:\/(?:articles(?:\/[\w-]+(?:\/preview)?)?|utilisateurs(?:\/[\w-]+)?|categories|commentaires|medias|messages|association|accueil|statistiques|journal))?$/
 const accountRoute = /^\/(?:mon-compte(?:\/(?:securite|mes-commentaires|notifications|supprimer))?|profil\/[\w-]+(?:\/commentaires)?)$/
 
-export function retourDepuis(location: { pathname: string; search: string; hash: string }, anchor?: string): RetourConnexion {
-  return { from: location.pathname + location.search + (anchor ? '#' + anchor : location.hash) }
+export function retourDepuis(location: { pathname: string; search: string; hash: string; state?: { from?: unknown; previous?: unknown } | null }, anchor?: string): RetourConnexion {
+  const from = location.pathname + location.search + (anchor ? '#' + anchor : location.hash)
+  if (!articleRoute.test(location.pathname)) return { from }
+  return { from, articleFrom: articleOrigin(location.state?.from), articlePrevious: previousArticle(location.state?.previous, location.pathname) }
 }
 
 export function destinationConnexion(retour: RetourConnexion | null, user: Pick<User, 'id' | 'statut' | 'role'>) {
@@ -25,6 +28,11 @@ export function destinationConnexion(retour: RetourConnexion | null, user: Pick<
   } catch {
     return '/'
   }
+}
+
+export function articleStateAfterLogin(destination: string, retour: RetourConnexion | null) {
+  const path = destination.split(/[?#]/, 1)[0]
+  if (articleRoute.test(path)) return { from: articleOrigin(retour?.articleFrom), previous: previousArticle(retour?.articlePrevious, path) }
 }
 
 export function memoriserRetourGoogle(retour: RetourConnexion | null) {

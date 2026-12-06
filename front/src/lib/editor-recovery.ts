@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Article, Media } from '../types'
 
 export type EditorialFields = Pick<Article, 'titre' | 'blocks' | 'categorieIds' | 'tagIds' | 'coverMediaId' | 'authorNameFormat'> & {
+  editorialDate: string | null
   dateProgrammation: string
 }
 

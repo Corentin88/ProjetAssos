@@ -1,11 +1,11 @@
 import { articleCategoryLink } from '../../components/content/ArticleCategories'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { useCurrentUser } from '../../lib/auth'
-import type { Comment } from '../../types'
+import type { ArticleSuggestion, Comment } from '../../types'
 import { isDeletedComment, useResource } from '../../lib/community'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { ArrowLeft, CalendarDays, Eye, MessageCircle, PencilLine, User } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Eye, MessageCircle, User } from 'lucide-react'
 import { useDb } from '../../lib/contentStore'
 import { ensureContent } from '../../lib/content'
 import {
@@ -17,8 +17,13 @@ import {
   getTag,
   publicBlocks,
 } from '../../lib/selectors'
-import { formatDate, formatDateTime, formatNombre } from '../../lib/format'
+import { articleDate, formatArticleDate } from '../../lib/article-date'
+import { articleOrigin, previousArticle } from '../../lib/article-navigation'
+import { formatNombre } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
+import { ArticleNavigation, scrollToArticleAnchor } from '../../components/content/ArticleNavigation'
+import { ArticleSuggestions } from '../../components/content/ArticleSuggestions'
+import { siteName } from '../../lib/siteIdentity'
 import { BlockRenderer } from '../../components/content/BlockRenderer'
 import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { TrailDetails } from '../../components/content/TrailDetails'
@@ -39,27 +44,47 @@ export function ArticleDetail() {
   const article = slug ? getArticleBySlug(slug) : undefined
   usePublicPageView('ARTICLE', article?.id)
   const sessionUser = useCurrentUser()
-  const thread = useResource<Comment[]>(article ? `/articles/${article.id}/comments` : undefined, sessionUser?.statut === 'actif')
+  const comments = Boolean(article && article.commentsEnabled !== false)
+  const thread = useResource<Comment[]>(comments && article ? `/articles/${article.id}/comments` : undefined, sessionUser?.statut === 'actif')
+  const suggestions = useResource<ArticleSuggestion[]>(article ? `/articles/${article.id}/suggestions` : undefined)
+  const page = useRef<HTMLDivElement>(null)
+  const articleTitle = article?.titre
+  useEffect(() => {
+    if (!articleTitle) return
+    const original = document.title
+    document.title = `${articleTitle} | ${siteName}`
+    return () => { document.title = original }
+  }, [articleTitle])
 
   const articleId = article?.id
+  useLayoutEffect(() => {
+    const root = page.current
+    const bar = root?.querySelector('[data-article-navigation]')
+    if (!root || !bar) return
+    const measure = () => root.style.setProperty('--article-nav-height', `${bar.getBoundingClientRect().height}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [articleId])
   const targetComment = location.hash.startsWith('#commentaire-') ? thread.data : undefined
+  const targetSuggestions = location.hash === '#articles-suggeres' ? suggestions.data : undefined
   useEffect(() => {
-    if (!articleId || !/^#(?:commentaire-[\w-]+|bloc-[\w-]+|parcours-gpx|commentaires-article)$/.test(location.hash)) return
+    if (!articleId || !/^#(?:commentaire-[\w-]+|bloc-[\w-]+|parcours-gpx|commentaires-article|articles-suggeres)$/.test(location.hash)) return
     // HashRouter conserve l’ancre dans le fragment de sa propre route.
-    const frame = requestAnimationFrame(() => {
-      const target = document.getElementById(location.hash.slice(1))
-      target?.focus({ preventScroll: true })
-      target?.scrollIntoView({ block: 'start', behavior: 'instant' })
-    })
+    const frame = requestAnimationFrame(() => scrollToArticleAnchor(location.hash.slice(1)))
     return () => cancelAnimationFrame(frame)
-  }, [articleId, location.hash, targetComment])
+  }, [articleId, location.hash, targetComment, targetSuggestions])
 
   /** URL de la liste d'origine (critères, tri, pagination) transmise par les
    *  cartes d'articles : « Retour à la liste » ne perd aucun critère (§25) */
-  const origine = location.state?.from as string | undefined
-  const depuisAccueil = origine === '/' || origine?.startsWith('/?')
-  const retourArticle = origine ?? '/actualites'
-  const retourListe = depuisAccueil ? '/actualites' : retourArticle
+  const origine = articleOrigin(location.state?.from)
+  const previous = previousArticle(location.state?.previous, location.pathname)
+  const depuisAccueil = origine?.split(/[?#]/, 1)[0] === '/'
+  const retourListe = depuisAccueil ? '/actualites' : (origine ?? '/actualites')
+  const retourArticle = previous ? previous + '#articles-suggeres' : (origine ?? '/actualites')
+  const backState = previous ? { from: origine } : { restoreArticleOrigin: Boolean(origine) }
+  const backLabel = previous ? 'Retour à l’article précédent' : depuisAccueil ? 'Retour à l’accueil' : 'Retour aux actualités'
 
   if (!article) {
     return <ArticleAbsent key={slug} actualites={retourListe} />
@@ -72,7 +97,13 @@ export function ArticleDetail() {
   const nbCommentaires = thread.data?.filter(comment => !isDeletedComment(comment)).length ?? 0
 
   // Liens des tags/catégories préservent les filtres vers la liste
+  const date = articleDate(article)
   return (
+    // Une seule clé, portée par le conteneur : deux enfants frères partageant la même
+    // clé empêchaient React de démonter l’ancienne barre, qui s’accumulait à chaque article.
+    <div key={article.id} ref={page} data-article-page>
+      <ArticleNavigation slug={article.slug} title={article.titre} back={retourArticle}
+        backLabel={backLabel} backState={backState} comments={comments} />
     <article className="mx-auto max-w-4xl px-4 py-6 [overflow-wrap:anywhere] sm:py-8">
       <Breadcrumb
         items={[
@@ -106,7 +137,7 @@ export function ArticleDetail() {
       ) : null}
 
       <header className="mt-6">
-        <h1 className="text-forest no-underline">{article.titre}</h1>
+        <h1 id="titre-article" tabIndex={-1} className="text-forest no-underline">{article.titre}</h1>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.9375rem] text-mist">
           <span className="inline-flex items-center gap-1.5">
             <User aria-hidden="true" className="h-4 w-4" />
@@ -121,24 +152,18 @@ export function ArticleDetail() {
           <span className="inline-flex items-center gap-1.5">
             <CalendarDays aria-hidden="true" className="h-4 w-4" />
             Publié le{' '}
-            <time dateTime={article.publishedAt ?? article.updatedAt}>
-              {formatDate(article.publishedAt ?? article.updatedAt)}
+            <time dateTime={date}>
+              {formatArticleDate(date)}
             </time>
           </span>
-          {!article.publicSnapshot && article.updatedAt !== article.publishedAt ? (
-            <span className="inline-flex items-center gap-1.5">
-              <PencilLine aria-hidden="true" className="h-4 w-4" />
-              Modifié le {formatDateTime(article.updatedAt)}
-            </span>
-          ) : null}
           {article.viewCount !== undefined ? <span className="inline-flex items-center gap-1.5">
             <Eye aria-hidden="true" className="h-4 w-4" />
             {formatNombre(article.viewCount)} vues
           </span> : null}
-          <span className="inline-flex items-center gap-1.5">
+          {comments && <span className="inline-flex items-center gap-1.5">
             <MessageCircle aria-hidden="true" className="h-4 w-4" />
             {nbCommentaires} {nbCommentaires === 1 ? 'commentaire' : 'commentaires'}
-          </span>
+          </span>}
         </div>
       </header>
 
@@ -179,20 +204,23 @@ export function ArticleDetail() {
       </div>
 
       {article.trail && <TrailDetails key={article.id} trail={article.trail} articleId={article.id} />}
-      <div id="commentaires-article" tabIndex={-1} className="scroll-mt-24">
+      <ArticleSuggestions articles={suggestions.data ?? []} from={origine} previous={location.pathname + location.search} />
+      {comments && <div id="commentaires-article" tabIndex={-1}>
         <CommentsSection articleId={article.id} comments={thread.data} error={thread.error} refresh={thread.refresh} />
-      </div>
+      </div>}
 
       <p className="mt-10">
         <Link
           to={retourArticle}
+          state={backState}
           className={buttonClasses('secondaire')}
         >
           <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-          {depuisAccueil ? 'Retour à l’accueil' : 'Retour à la liste des actualités'}
+          {backLabel}
         </Link>
       </p>
     </article>
+    </div>
   )
 }
 
