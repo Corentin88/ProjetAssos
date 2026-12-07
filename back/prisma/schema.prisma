@@ -164,6 +164,7 @@ enum ActivityTarget {
   CONTACT_MESSAGE
   ACTIVITY_LOG
   HOME_BANNER
+  DECORATION
 
   @@map("activity_target")
 }
@@ -759,4 +760,53 @@ model TrafficDaily {
 
   @@id([day, page, articleKey])
   @@map("traffic_daily")
+}
+
+// Décorations événementielles (lot 9F) : le catalogue graphique est figé dans le code,
+// la base ne conserve que le choix du thème et sa programmation.
+enum DecorationTheme {
+  NOEL
+  SAINT_NICOLAS
+  NOUVEL_AN
+  SAINT_VALENTIN
+  CHANDELEUR
+  PAQUES
+  HALLOWEEN
+  FETE_NATIONALE
+  COMMEMORATION
+  TARTELETTES
+  PRINTEMPS
+  ETE
+  AUTOMNE
+  HIVER
+
+  @@map("decoration_theme")
+}
+
+enum DecorationPlacement {
+  NAVBAR
+  BANNER
+  CORNERS
+  BACKGROUND
+  FOOTER
+  LOGO
+
+  @@map("decoration_placement")
+}
+
+/// Dates civiles inclusives ? Paris. Une fin absente signifie une activation manuelle.
+model DecorationSchedule {
+  id                String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  theme             DecorationTheme
+  startDate         DateTime              @map("start_date") @db.Date
+  endDate           DateTime?             @map("end_date") @db.Date
+  message           String                @default("") @db.VarChar(120)
+  placements        DecorationPlacement[]
+  animations        Boolean               @default(true)
+  enabled           Boolean               @default(true)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([enabled, startDate])
+  @@map("decoration_schedules")
 }

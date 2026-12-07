@@ -8,6 +8,7 @@ import { RuntimeModule } from './config/runtime.module.js';
 import { ContentModule } from './content/content.module.js';
 import { PublicContentCacheModule } from './content/public-content-cache.js';
 import { CommunityModule } from './community/community.module.js';
+import { DecorationsModule } from './decorations/decorations.js';
 import { HealthController } from './health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { ProfilesModule } from './profiles/profiles.module.js';
@@ -24,6 +25,7 @@ import { UsersModule } from './users/users.module.js';
     ContentModule,
     CommunityModule,
     AdminModule,
+    DecorationsModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService, HttpRequestLimit],

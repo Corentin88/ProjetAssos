@@ -115,6 +115,18 @@ export function PdfReader({ title, path, secure, fullscreen = false, fallbackTex
   // Le zoom appartient au lecteur : il est conservé d'une page à l'autre, chaque page s'ouvrant en haut à gauche.
   const [zoom, setZoom] = useState<Zoom>(1)
   const expandButton = useRef<HTMLButtonElement>(null)
+  const reader = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const section = reader.current
+    if (!section) return
+    // Le lecteur intégré suspend aussi les ornements lorsqu'il est à l'écran.
+    const observer = new IntersectionObserver(([entry]) => section.toggleAttribute('data-decoration-pause', entry.isIntersecting))
+    observer.observe(section)
+    return () => {
+      observer.disconnect()
+      section.removeAttribute('data-decoration-pause')
+    }
+  }, [])
   const pages = info.data?.pages ?? 0
   const pagePath = pages ? `${path}/page?page=${page}` : undefined
   const currentImage = usePageImage(pagePath, secure)
@@ -157,7 +169,7 @@ export function PdfReader({ title, path, secure, fullscreen = false, fallbackTex
 
   if (fullscreen) return largeView
 
-  return <section aria-label={`Lecteur PDF — ${title}`} className="grid min-w-0 gap-3" onKeyDown={onKeyDown}>
+  return <section ref={reader} aria-label={`Lecteur PDF — ${title}`} className="grid min-w-0 gap-3" onKeyDown={onKeyDown}>
     <div className="grid min-w-0 place-items-center rounded-lg bg-white p-2">
       {unavailable ? fallback : !currentImage?.url ? loading
         : <img src={currentImage.url} alt={alt} onError={() => setBrokenUrl(currentImage.url)}

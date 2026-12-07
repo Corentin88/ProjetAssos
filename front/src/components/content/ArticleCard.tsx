@@ -10,6 +10,7 @@ import type { BadgeVariant } from '../ui/feedback'
 import { articleCategoryLink } from './ArticleCategories'
 import { CategoryVisualMark } from './CategoryVisualMark'
 import { ArticleListVisual } from './ArticleListVisual'
+import { DecorationAction, DecorationFrame } from '../../decorations/Decorations'
 import { buttonClasses } from '../ui/form'
 
 /** Nombre de tags affichés directement sur la carte ; au-delà, un « +N »
@@ -37,7 +38,7 @@ export function ArticleStatutBadge({ statut }: { statut: Article['statut'] }) {
  *    pas répétés sous l'image ;
  *  - les badges sont cliquables et appliquent le filtre correspondant ;
  *  - articles sans image : visuel de remplacement sobre aux couleurs du site. */
-export function ArticleCard({ article }: { article: Article }) {
+export function ArticleCard({ article, decorationIndex }: { article: Article; decorationIndex: number }) {
   const categorie = publicContent.categories.find(category => category.id === article.categorieIds[0])
   const tags = article.tagIds
     .map((tid): TagType | undefined => getTag(tid))
@@ -67,6 +68,7 @@ export function ArticleCard({ article }: { article: Article }) {
         {/* Zone visuelle standardisée : image + badges superposés (§22, §25) */}
         <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-forest-dark">
           <ArticleListVisual article={article} className="h-full w-full" photoClassName="carte-article-image object-cover" />
+          <DecorationFrame index={decorationIndex} />
 
           {/* Badge de catégorie, haut à gauche, toujours lisible */}
           {categorie ? (
@@ -144,6 +146,7 @@ export function ArticleCard({ article }: { article: Article }) {
           <p className="mt-auto pt-1">
             <Link to={lienArticle} state={navigationArticle}
               className={`article-navigation-link relative z-10 ${buttonClasses('secondaire', 'petit')}`}>
+              <DecorationAction />
               Lire l’article <span className="sr-only"> : {article.titre}</span>
               <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
             </Link>

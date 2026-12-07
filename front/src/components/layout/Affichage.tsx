@@ -58,11 +58,16 @@ const AIDES_OPTION: Record<Option, string> = {
 type Preferences = {
   theme: Theme
   taille: number
+  /** Décorations événementielles : autorisées par défaut, masquables par le visiteur. */
+  decorations: boolean
+  animationsDecoratives: boolean
 } & Record<Espacement, number | null> & Record<Option, boolean>
 
 const DEFAUT: Preferences = {
   theme: 'systeme',
   taille: 100,
+  decorations: true,
+  animationsDecoratives: true,
   contraste: false,
   dyslexie: false,
   reperes: false,
@@ -85,6 +90,8 @@ function chargerPreferences(): Preferences {
       preferences.taille = Math.min(150, Math.max(80, Math.round(valeur.taille / 5) * 5))
     }
     for (const cle of CLES_OPTION) preferences[cle] = valeur[cle] === true
+    preferences.decorations = valeur.decorations !== false
+    preferences.animationsDecoratives = valeur.animationsDecoratives !== false
     for (const cle of CLES_ESPACEMENT) {
       const nombre = valeur[cle]
       const choix: readonly number[] = ESPACEMENTS[cle].choix
@@ -123,7 +130,10 @@ function usePreferenceSysteme(requete: string) {
 
 interface ContexteAffichage {
   sombre: boolean
+  contrasteRenforce: boolean
   reduireAnimations: boolean
+  decorations: boolean
+  animationsDecoratives: boolean
   navigationCompacte: boolean
   basculerTheme: () => void
   ouvrirPanneau: (declencheur: HTMLButtonElement) => void
@@ -202,7 +212,10 @@ export function AffichageProvider({ children }: { children: ReactNode }) {
   return (
     <Contexte.Provider value={{
       sombre,
+      contrasteRenforce: preferences.contraste,
       reduireAnimations,
+      decorations: preferences.decorations,
+      animationsDecoratives: preferences.animationsDecoratives,
       navigationCompacte,
       basculerTheme: () => modifier('theme', sombre ? 'clair' : 'sombre'),
       ouvrirPanneau,
@@ -304,6 +317,29 @@ export function AffichageProvider({ children }: { children: ReactNode }) {
                 </p>
               </div>
             ))}
+          </fieldset>
+          <fieldset className="min-w-0 border-t border-line pt-2">
+            <legend className="pr-2 text-lg font-bold text-forest">Décorations événementielles</legend>
+            <div className="grid gap-1 py-1">
+              <Checkbox
+                id={`${panneauId}-decorations`}
+                className="min-w-0 pt-2 [&>input]:mt-0.5 [&>label]:min-w-0"
+                checked={preferences.decorations}
+                onChange={(e) => modifier('decorations', e.target.checked)}
+                label="Afficher les décorations événementielles"
+              />
+              <Checkbox
+                id={`${panneauId}-animations-decoratives`}
+                className="min-w-0 pt-2 [&>input]:mt-0.5 [&>label]:min-w-0"
+                checked={preferences.decorations && preferences.animationsDecoratives && !reduireAnimations}
+                disabled={!preferences.decorations || reduireAnimations}
+                onChange={(e) => modifier('animationsDecoratives', e.target.checked)}
+                label="Afficher les animations décoratives"
+              />
+              {reduireAnimations && preferences.decorations ? <p className="text-sm text-mist">
+                Les décorations restent fixes : la réduction des animations est active.
+              </p> : null}
+            </div>
           </fieldset>
           <fieldset className="min-w-0 border-t border-line pt-2">
             <legend className="pr-2 text-lg font-bold text-forest">Espacement du texte</legend>

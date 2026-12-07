@@ -8,6 +8,7 @@ import { usePageVisible } from '../../hooks/usePageVisible'
 import { Button, buttonClasses } from '../ui/form'
 import { useAffichage } from '../layout/Affichage'
 import { ArticleListVisual } from './ArticleListVisual'
+import { DecorationAction, DecorationFrame } from '../../decorations/Decorations'
 import './articleCarousel.css'
 
 /** Carrousel d'articles mis en avant (§26) — accessibilité RGAA :
@@ -92,6 +93,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
           <div key={article.id} className="article-carousel-enter absolute inset-0">
             <ArticleListVisual article={article} className="h-full w-full" />
           </div>
+          <DecorationFrame variant="featured" index={indexActif} />
         </div>
         {/* Le texte de chaque article contribue à la hauteur, même hors de l’écran. */}
         <div className="grid min-w-0 bg-sand">
@@ -108,6 +110,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
                 {preview && <p className="mt-3 line-clamp-3 text-base text-bark">{preview}</p>}
                 {active ? (
                   <Link to={`/actualites/${item.slug}`} state={{ from: pathname + search + hash }} className={`mt-4 article-navigation-link ${buttonClasses('secondaire', 'petit')}`}>
+                    <DecorationAction />
                     Lire l’article <span className="sr-only"> : {item.titre}</span>
                     <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                   </Link>

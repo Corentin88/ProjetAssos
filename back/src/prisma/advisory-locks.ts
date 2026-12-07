@@ -29,6 +29,8 @@ export const advisoryLocks = {
   categoryNames: 8476106n,
   /** Libellés d'étiquettes : même règle que pour les catégories, indépendante d'elles. */
   tagNames: 8476107n,
+  /** Programmations de décorations : deux périodes actives ne doivent jamais se chevaucher. */
+  decorationSchedules: 8476108n,
 } as const;
 
 export type AdvisoryLock = keyof typeof advisoryLocks;

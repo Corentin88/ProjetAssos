@@ -46,6 +46,7 @@ const MessagesAdmin = lazy(() => import('./pages/admin/MessagesAdmin').then(modu
 const AssociationAdmin = lazy(() => import('./pages/admin/AssociationAdmin').then(module => ({ default: module.AssociationAdmin })))
 const AccueilAdmin = lazy(() => import('./pages/admin/AccueilAdmin').then(module => ({ default: module.AccueilAdmin })))
 const StatistiquesAdmin = lazy(() => import('./pages/admin/StatistiquesAdmin').then(module => ({ default: module.StatistiquesAdmin })))
+const DecorationsAdmin = lazy(() => import('./pages/admin/DecorationsAdmin').then(module => ({ default: module.DecorationsAdmin })))
 const JournalAdmin = lazy(() => import('./pages/admin/JournalAdmin').then(module => ({ default: module.JournalAdmin })))
 
 export default function App() {
@@ -176,6 +177,7 @@ export default function App() {
             <Route path="messages" element={<MessagesAdmin />} />
             <Route path="association" element={<AssociationAdmin />} />
             <Route path="accueil" element={<AccueilAdmin />} />
+            <Route path="decorations" element={<DecorationsAdmin />} />
             <Route path="statistiques" element={<StatistiquesAdmin />} />
             <Route path="journal" element={<JournalAdmin />} />
           </Route>
