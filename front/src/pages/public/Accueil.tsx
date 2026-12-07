@@ -18,6 +18,7 @@ import { defaultBanner } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
 import { usePublicPageView } from '../../lib/traffic'
+import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage } from '../../decorations/Decorations'
 
 /** Accueil (§26) : présentation, recherche, catégories, carrousel et dernières actualités. */
 export function Accueil() {
@@ -41,7 +42,7 @@ export function Accueil() {
   const animatedSources = new Set(data?.banner?.images.filter(image => image.animated).map(image => mediaUrl(image.file)))
   const photoSeconds = banner.photoSeconds ?? defaultBanner.photoSeconds
   const internalLink = banner.buttonHref.startsWith('/')
-  const buttonContent = <><Newspaper aria-hidden="true" className="h-5 w-5 shrink-0" />{banner.buttonLabel}</>
+  const buttonContent = <><DecorationAction /><Newspaper aria-hidden="true" className="h-5 w-5 shrink-0" />{banner.buttonLabel}</>
 
   const lancerRecherche = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -54,9 +55,13 @@ export function Accueil() {
         {/* Bannière de bienvenue équilibrée (sans monopoliser l'écran) */}
         <section
           aria-labelledby="titre-accueil"
-          className="overflow-hidden rounded-2xl bg-forest-dark text-white md:flex"
+          className="relative overflow-hidden rounded-2xl bg-forest-dark text-white md:flex"
         >
-          <div className="focus-inverse min-w-0 flex-[1.1] self-center px-5 py-6 [overflow-wrap:anywhere] sm:p-8 lg:px-10">
+          {/* Sans photographie, le décor encadre la bannière entière. */}
+          {sources.length === 0 && <DecorationBanner />}
+          {/* Le texte reste au-dessus des ornements de la bannière. */}
+          <div className="focus-inverse relative z-[2] min-w-0 flex-[1.1] self-center px-5 py-6 [overflow-wrap:anywhere] sm:p-8 lg:px-10">
+            <DecorationMessage />
             <h1 id="titre-accueil" className="text-[1.75rem] leading-tight sm:text-4xl lg:text-[2.625rem]">
               {banner.title}
             </h1>
@@ -82,7 +87,10 @@ export function Accueil() {
             )}
           </div>
           {sources.length > 0 && (
-            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources} />
+            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources}>
+              {/* Le décor épouse le cadre de la photographie, sans toucher à son recadrage. */}
+              <DecorationBanner />
+            </HomeBannerPhotos>
           )}
         </section>
       </div>
@@ -144,9 +152,9 @@ export function Accueil() {
         </div>
         {derniers.length ? (
           <ul className="grid gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
-            {derniers.map((a) => (
+            {derniers.map((a, index) => (
               <li key={a.id} className="min-w-0">
-                <ArticleCard article={a} />
+                <ArticleCard article={a} decorationIndex={index} />
               </li>
             ))}
           </ul>
@@ -158,14 +166,16 @@ export function Accueil() {
       {/* Présentation courte de l'association */}
       <section
         aria-labelledby="titre-presentation"
-        className="rounded-2xl border border-line bg-leaf-pale px-5 py-6 sm:px-7"
+        className="relative rounded-2xl border border-line bg-leaf-pale px-5 py-6 sm:px-7"
       >
-        <div>
+        <DecorationFrame variant="section" />
+        <div className="relative">
           <h2 id="titre-presentation" className="text-2xl text-forest">L’association</h2>
           <p className="mt-2 max-w-xl text-base text-bark sm:text-lg">
             Découvrez la présentation, les activités et les coordonnées de l’association.
           </p>
           <Link to="/association" className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>
+            <DecorationAction />
             Découvrir l’association
             <ArrowRight aria-hidden="true" className="h-5 w-5" />
           </Link>

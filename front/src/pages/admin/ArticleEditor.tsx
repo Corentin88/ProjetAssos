@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CalendarClock,
+  ExternalLink,
   Eye,
   FileText,
   Paperclip,
@@ -25,6 +26,7 @@ import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from 
 import { articleDate, formatArticleDate, parisDay } from '../../lib/article-date'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
+import { publishedArticlePath } from '../../lib/article-navigation'
 import { editableArticleBlocks } from '../../lib/mapBlocks'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { TrailDetails } from '../../components/content/TrailDetails'
@@ -174,6 +176,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
   const [parisToday] = useState(() => parisDay(new Date()))
   const [dateProgrammation, setDateProgrammation] = useState(values.dateProgrammation)
   const [corbeilleConfirme, setCorbeilleConfirme] = useState(false)
+  const [quitterVersPublic, setQuitterVersPublic] = useState(false)
   /** Panneau de paramètres : replié par défaut sur mobile, toujours visible sur ordinateur */
   const [parametresOuverts, setParametresOuverts] = useState(false)
 
@@ -193,6 +196,21 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
   useLayoutEffect(() => () => pauseRecovery(owner, articleKey), [owner, articleKey])
   const actionsBloquees = saving || gpxEnCours.length > 0 || versionChanged
   const dateId = existant?.statut === 'programme' ? 'art-prog-reprog' : 'art-prog'
+  const publicPath = publishedArticlePath(existant)
+  const modifie = serialized !== baseline
+
+  /** Ouvre la version en ligne dans le même onglet, sans enregistrer ni publier la rédaction en cours. */
+  function voirArticlePublie() {
+    if (!publicPath) return
+    if (modifie) setQuitterVersPublic(true)
+    else navigate(publicPath)
+  }
+  const boutonPublic = (taille: 'petit' | 'normal') => publicPath ? (
+    <Button size={taille} variant="blanc" onClick={voirArticlePublie} disabled={saving}>
+      <ExternalLink aria-hidden="true" className={taille === 'petit' ? 'h-4 w-4' : 'h-5 w-5'} />
+      Voir l’article publié
+    </Button>
+  ) : null
 
   function verifier(mode: typeof validation) {
     const errors: Record<string, string> = {}
@@ -409,6 +427,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
               <Eye aria-hidden="true" className="h-4 w-4" />
               Prévisualiser
             </Button>
+            {boutonPublic('petit')}
             {existant?.statut === 'publie' ? (
               <>
                 <Button
@@ -560,6 +579,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
                 <Eye aria-hidden="true" className="h-5 w-5" />
                 Prévisualiser
               </Button>
+              {boutonPublic('normal')}
             </div>
           ) : null}
         </div>
@@ -819,6 +839,25 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
         selectionActive={cover?.sourcePdfId ?? coverMediaId}
         onChoose={(m) => setCoverMediaId(m.id)}
       />
+
+      <ConfirmDialog
+        open={quitterVersPublic}
+        onClose={() => setQuitterVersPublic(false)}
+        onConfirm={() => {
+          setQuitterVersPublic(false)
+          // Le démontage de l'éditeur met la récupération du lot 9B en pause : elle sera proposée au retour.
+          if (publicPath) navigate(publicPath)
+        }}
+        title="Quitter l’éditeur sans enregistrer ?"
+        confirmLabel="Voir l’article publié"
+        cancelLabel="Rester dans l’éditeur"
+        destructive={tooLarge}
+      >
+        <p>Vos modifications ne sont ni enregistrées ni publiées. La version en ligne reste inchangée.</p>
+        {tooLarge
+          ? <p className="mt-2 font-bold">Cette rédaction est trop volumineuse pour la récupération temporaire : les dernières modifications seront perdues. Enregistrez d’abord la version.</p>
+          : <p className="mt-2">Elles restent conservées temporairement sur cet appareil et vous seront proposées en revenant dans l’éditeur de cet article.</p>}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={corbeilleConfirme}

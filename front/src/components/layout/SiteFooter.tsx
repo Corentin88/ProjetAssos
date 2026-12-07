@@ -6,6 +6,7 @@ import type { AssociationPage } from '../../types'
 import { asset } from '../../lib/assets'
 import { siteName } from '../../lib/siteIdentity'
 import { LIENS_PUBLICS } from './siteNavigation'
+import { DecorationFooter } from '../../decorations/Decorations'
 
 const FAVICON = asset('favicon.svg')
 const CLASSE_LIEN = 'inline-flex min-h-8 items-center rounded text-white/90 underline-offset-4 hover:text-white hover:underline'
@@ -21,8 +22,10 @@ export function SiteFooter() {
   const utilisateur = useCurrentUser()
 
   return (
-    <footer className="focus-inverse mt-auto bg-forest-dark text-white">
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 md:grid-cols-[1.15fr_0.75fr_1fr] md:gap-8">
+    <footer className="focus-inverse relative mt-auto bg-forest-dark text-white">
+      {/* Décor logé dans le footer existant, derrière ses liens : aucune hauteur ajoutée. */}
+      <DecorationFooter />
+      <div className="relative mx-auto grid max-w-7xl gap-6 px-4 py-8 md:grid-cols-[1.15fr_0.75fr_1fr] md:gap-8">
         <section aria-labelledby="footer-assoc">
           <h2 id="footer-assoc" className="flex items-center gap-3 text-lg font-bold">
             <img src={FAVICON} alt="" className="h-10 w-10 rounded-lg" />
@@ -136,7 +139,7 @@ export function SiteFooter() {
           </>}
         </section>
       </div>
-      <div className="border-t border-white/20 px-4 py-3 text-center text-[0.9375rem] text-white/75">
+      <div className="relative border-t border-white/20 px-4 py-3 text-center text-[0.9375rem] text-white/75">
         <p>© {new Date().getFullYear()} {siteName} — Tous droits réservés</p>
         <p className="mt-1 text-sm">
           Site conçu et développé par{' '}

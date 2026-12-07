@@ -15,6 +15,7 @@ const VARIANTS = {
   HOME_BANNER: 'gris',
   ACCOUNT: 'vert', ARTICLE: 'bleu-vert', CATEGORY: 'gris', TAG: 'gris', COMMENT: 'ocre',
   MEDIA: 'gris', ASSOCIATION: 'gris', CONTACT_MESSAGE: 'gris', ACTIVITY_LOG: 'rouge',
+  DECORATION: 'gris',
 } as const
 
 function borneLocale(value: string, lendemain = false) {

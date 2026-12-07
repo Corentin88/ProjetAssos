@@ -13,6 +13,7 @@ import {
   MessagesSquare,
   Menu,
   ScrollText,
+  Sparkles,
   Tags,
   Users,
   X,
@@ -49,6 +50,7 @@ const GROUPES: { titre: string; liens: LienAdmin[] }[] = [
       { to: '/admin/medias', label: 'Médiathèque', icon: Images },
       { to: '/admin/accueil', label: 'Page d’accueil', icon: Home },
       { to: '/admin/association', label: "Page « L'association »", icon: ListTree },
+      { to: '/admin/decorations', label: 'Décorations', icon: Sparkles },
     ],
   },
   {

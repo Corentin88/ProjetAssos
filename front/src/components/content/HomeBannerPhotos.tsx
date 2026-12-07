@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { useAffichage } from '../layout/Affichage'
 import { ContentImage } from './ContentImage'
@@ -6,8 +7,11 @@ import './homeBannerPhotos.css'
 
 const fadeDuration = 1200
 
-/** `animatedSources` : photos animées, affichées fixes dans ce fond décoratif déjà en mouvement. */
-export function HomeBannerPhotos({ sources, seconds, animatedSources }: { sources: string[]; seconds: number; animatedSources?: Set<string> }) {
+/**
+ * `animatedSources` : photos animées, affichées fixes dans ce fond décoratif déjà en mouvement.
+ * `children` : décor événementiel posé sur le cadre de la photographie, au-dessus des images.
+ */
+export function HomeBannerPhotos({ sources, seconds, animatedSources, children }: { sources: string[]; seconds: number; animatedSources?: Set<string>; children?: ReactNode }) {
   const visible = usePageVisible()
   const { reduireAnimations } = useAffichage()
   const [failed, setFailed] = useState<string[]>([])
@@ -70,6 +74,7 @@ export function HomeBannerPhotos({ sources, seconds, animatedSources }: { source
             onError={() => setFailed(previous => [...previous, source])} />
         )
       })}
+      {children}
     </div>
   )
 }

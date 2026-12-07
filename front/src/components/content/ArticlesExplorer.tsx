@@ -322,9 +322,9 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
       ) : (
         <>
           <ul className="mt-4 grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-            {visibles.map((a) => (
+            {visibles.map((a, index) => (
               <li key={a.id} className="h-full min-w-0">
-                <ArticleCard article={a} />
+                <ArticleCard article={a} decorationIndex={index} />
               </li>
             ))}
           </ul>

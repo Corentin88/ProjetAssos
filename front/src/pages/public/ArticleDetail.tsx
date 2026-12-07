@@ -1,3 +1,4 @@
+import { DecorationFrame } from '../../decorations/Decorations'
 import { articleCategoryLink } from '../../components/content/ArticleCategories'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { useCurrentUser } from '../../lib/auth'
@@ -167,16 +168,17 @@ export function ArticleDetail() {
         </div>
       </header>
 
-      {cover ? (
-        <div className="mt-5 flex flex-col">
+      <div className="relative mt-5 flex flex-col rounded-2xl">
+        {cover ? (
           <PausableContentImage
             src={mediaUrl(cover.file)}
             alt={cover.alt}
             animated={cover.animated}
             className={`aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
           />
-        </div>
-      ) : <NeutralArticleVisual className="mt-5 h-24 w-full rounded-2xl border border-line sm:h-32" />}
+        ) : <NeutralArticleVisual className="h-24 w-full rounded-2xl border border-line sm:h-32" />}
+        <DecorationFrame variant="featured" index={article.id.charCodeAt(article.id.length - 1)} />
+      </div>
 
       <div className="mt-5 rounded-2xl border border-line bg-white p-4 sm:p-7 md:p-9">
         <BlockRenderer blocks={publicBlocks(article)} articleId={article.id} />

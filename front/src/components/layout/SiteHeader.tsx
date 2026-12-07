@@ -2,6 +2,7 @@ import { useEffect, useRef, type Ref } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { LayoutDashboard, LogIn, LogOut, Menu, UserPlus, X } from 'lucide-react'
 import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
+import { DecorationGarland, DecorationLogo } from '../../decorations/Decorations'
 import { useToast } from '../../hooks/useToast'
 import { useNotifications } from '../../lib/community'
 import { asset } from '../../lib/assets'
@@ -115,9 +116,13 @@ export function SiteHeader({ headerRef }: { headerRef?: Ref<HTMLElement> }) {
 
   return (
     <header ref={headerRef} className="sticky top-0 z-40 border-b border-line bg-white shadow-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
+      <DecorationGarland />
+      <div className="site-navigation-bar relative mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
         <Link to="/" className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg sm:gap-3">
-          <img src={FAVICON} alt="" className="h-9 w-9 shrink-0 rounded-lg sm:h-10 sm:w-10" />
+          <span className="relative shrink-0">
+            <img src={FAVICON} alt="" className="h-9 w-9 shrink-0 rounded-lg sm:h-10 sm:w-10" />
+            <DecorationLogo />
+          </span>
           <span className="font-bold leading-tight text-forest">{siteName}</span>
         </Link>
 

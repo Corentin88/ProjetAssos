@@ -4,6 +4,7 @@ import { SiteHeader } from './SiteHeader'
 import { SiteFooter } from './SiteFooter'
 import { SkipLink } from '../ui/nav'
 import { articleResultsHash } from '../content/ArticleCategories'
+import { DecorationPage, DecorationPreviewBar, DecorationProvider } from '../../decorations/Decorations'
 
 /** Layout public : lien d'évitement, en-tête, contenu principal, pied de page */
 export function PublicLayout() {
@@ -40,14 +41,19 @@ export function PublicLayout() {
   }, [pathname, hash, search])
 
   return (
-    <div ref={publicLayout} className="flex min-h-screen flex-col bg-sand">
-      <SkipLink cible="contenu-principal" />
-      <SiteHeader headerRef={header} />
-      <main id="contenu-principal" ref={contenu} tabIndex={-1} className="flex-1 scroll-mt-20 outline-none">
-        <Outlet />
-      </main>
-      <SiteFooter />
-    </div>
+    // isolate : l'arrière-plan décoratif (z-index négatif) reste derrière le contenu mais devant le fond de page.
+    <DecorationProvider>
+      <div ref={publicLayout} className="isolate flex min-h-screen flex-col bg-sand">
+        <SkipLink cible="contenu-principal" />
+        <DecorationPreviewBar />
+        <SiteHeader headerRef={header} />
+        <main id="contenu-principal" ref={contenu} tabIndex={-1} className="flex-1 scroll-mt-20 outline-none">
+          <Outlet />
+        </main>
+        <SiteFooter />
+        <DecorationPage />
+      </div>
+    </DecorationProvider>
   )
 }
 

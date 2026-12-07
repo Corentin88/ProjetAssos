@@ -492,3 +492,360 @@ html[data-mouvements-reduits] .carte img {
 [data-article-page] :is(#commentaires-article, #articles-suggeres, #parcours-gpx, [id^='bloc-'], [id^='commentaire-']) {
   scroll-margin-top: calc(var(--site-header-height, 4rem) + var(--article-nav-height, 2.75rem) + 0.75rem);
 }
+
+/* ============================================================
+   Décorations événementielles (lot 9F) : ornements temporaires,
+   jamais interactifs. Animations limitées à transform et opacity.
+   ============================================================ */
+:root {
+  --deco-snow: #557fa4;
+  --deco-web: #8f8499;
+  --deco-light: #f2b93b;
+  --deco-tricolor-white: #929eaa;
+  --deco-snowbank: #eaf3f9;
+  --deco-snow-core: #eaf6ff;
+}
+
+html[data-theme-affichage='sombre'] {
+  --deco-snow: #d7ecff;
+  --deco-web: #b9aec8;
+  --deco-light: #ffe08a;
+  --deco-tricolor-white: #f6f7fa;
+  --deco-snowbank: #2b3a44;
+  --deco-snow-core: #fbfdff;
+}
+
+.deco-navbar { mask-image: linear-gradient(black 75%, transparent); }
+.deco-navbar[data-deco-theme='COMMEMORATION'] { opacity: 0.8; }
+
+/* Cadre de la photographie d'accueil : le conteneur sert d'unité (cqh) à toutes les pièces. */
+.deco-frame-art {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  filter: drop-shadow(0 1px 1.5px #0d1a1466);
+}
+.deco-piece {
+  position: absolute;
+  height: var(--h);
+  width: calc(var(--h) * var(--ratio));
+  max-width: 46cqw;
+}
+.deco-piece[data-at^='top'] { top: 0; }
+.deco-piece[data-at^='bottom'] { bottom: 0; }
+.deco-piece[data-at$='left'] { left: 0; }
+.deco-piece[data-at$='right'] { right: 0; }
+.deco-piece:is([data-at='top'], [data-at='bottom']) { left: 0; width: 100%; max-width: none; }
+.deco-garland-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.deco-garland-item {
+  position: absolute;
+  width: var(--size);
+  height: var(--size);
+  overflow: visible;
+  translate: -50% 0;
+}
+/* Cadre étroit (mobile) : seules les pièces essentielles restent, le centre reste lisible. */
+@container (max-width: 30rem) {
+  .deco-piece[data-wide] { display: none; }
+  .deco-piece { max-width: 40cqw; }
+}
+
+/*
+ * Pied de page : une frise légère et abstraite dans la marge haute du footer existant, derrière
+ * ses liens. Ni illustration figurative, ni hauteur ajoutée.
+ */
+.deco-footer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+.deco-footer-strip {
+  position: absolute;
+  inset: 0.3rem 0 auto;
+  margin-inline: auto;
+  width: min(100%, 60rem);
+  opacity: 0.75;
+  mask-image: linear-gradient(90deg, transparent, black 12% 88%, transparent);
+}
+
+/*
+ * Marges latérales (desktop large uniquement) : le décor occupe la marge disponible de part et
+ * d'autre du contenu (80rem), sous l'en-tête. Placé derrière le pied de page, il ne touche jamais
+ * le contenu ; il disparaît dès que la marge devient trop étroite.
+ */
+.deco-sides {
+  position: fixed;
+  inset: var(--site-header-height, 4.5rem) 0 0;
+  z-index: -5;
+  display: none;
+  mask-image: linear-gradient(transparent, black 2.5rem, black calc(100% - 3rem), transparent);
+}
+.deco-side {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: min(12rem, calc((100vw - 80rem) / 2 - 0.75rem));
+  opacity: 0.9;
+}
+.deco-side-start { left: 0; }
+.deco-side-end { right: 0; scale: -1 1; }
+@media (min-width: 90rem) {
+  .deco-sides { display: block; }
+}
+
+.deco-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  overflow: clip;
+}
+.deco-card-art {
+  position: absolute;
+  inset: 0 0 auto;
+  width: clamp(3.35rem, 9.4vw, 6.4rem);
+  height: auto;
+}
+.deco-card-start { inset-inline: 0 auto; }
+.deco-card-end { inset-inline: auto 0; }
+.deco-frame-featured .deco-card-art { width: clamp(4.2rem, 10vw, 8rem); }
+.deco-frame[data-deco-theme='PAQUES'] .deco-card-art { inset-block: auto 0; }
+.deco-frame:is([data-deco-theme='NOEL'], [data-deco-theme='HIVER']) .deco-card-art {
+  width: clamp(2.65rem, 7.3vw, 5.3rem);
+}
+
+.deco-frame-section { z-index: 0; }
+.deco-section-art {
+  position: absolute;
+  inset: auto 0.25rem 0.15rem auto;
+  width: clamp(2.6rem, 6vw, 5rem);
+  color: var(--deco-accent);
+  opacity: 0.32;
+}
+
+:is(a, button):has(> .deco-action) { position: relative; }
+.deco-action {
+  position: absolute;
+  inset: -0.39rem -0.36rem auto auto;
+  z-index: 1;
+  width: clamp(0.92rem, 1.65vw, 1.3rem);
+  color: var(--deco-accent);
+  filter: drop-shadow(0 0 0.65px #fff) drop-shadow(0 0 0.65px #fff);
+  pointer-events: none;
+}
+
+/*
+ * Couloir de passage : rogné horizontalement (entrée et sortie de l'écran), jamais verticalement,
+ * pour que bonds, battements d'ailes et oreilles restent entiers pendant toute la traversée.
+ */
+.deco-passage {
+  position: fixed;
+  inset: clamp(5rem, 10dvh, 8rem) 0 auto;
+  z-index: 30;
+  overflow-x: clip;
+  overflow-y: visible;
+  pointer-events: none;
+}
+.deco-passage-art {
+  width: clamp(11rem, 42vw, 34rem);
+  animation: deco-cross-screen var(--deco-passage-duration) linear both;
+}
+.deco-passage[data-position='bottom'] { inset: auto 0 0.6rem; }
+.deco-passage[data-position='bottom'] .deco-passage-art {
+  width: clamp(10rem, 30vw, 23rem);
+  animation-name: deco-walk-across;
+}
+/* Feux d'artifice : un canevas couvrant la fenêtre, éclats limités à sa moitié haute. */
+.deco-passage-sky { inset: 0; }
+.deco-fireworks { display: block; width: 100%; height: 100%; }
+.deco-passage[data-deco-theme='PAQUES'] .deco-passage-art { width: clamp(5.5rem, 12vw, 9rem); padding-top: 1rem; }
+.deco-passage[data-deco-theme='PAQUES'] .deco-passage-art img { animation: deco-rabbit-hop 0.9s ease-in-out infinite; transform-origin: 50% 100%; }
+.deco-passage[data-deco-theme='SAINT_VALENTIN'] .deco-passage-art {
+  width: clamp(6.5rem, 15vw, 11rem);
+  animation-name: deco-cupid-flight;
+  animation-timing-function: ease-in-out;
+}
+.deco-passage :is(.deco-procession-person, .deco-procession-step) {
+  animation: deco-procession-step 0.94s ease-in-out infinite alternate;
+}
+.deco-passage .deco-procession-step {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation-name: deco-procession-foot;
+}
+.deco-passage .deco-procession-other-step { animation-delay: -0.46s; }
+.deco-passage .deco-passage-wing {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: deco-flutter 1.15s ease-in-out infinite alternate;
+}
+
+.deco-passage-art[data-reverse] { animation-direction: reverse; }
+.deco-passage-art :is(img, svg) { width: 100%; height: auto; display: block; }
+.deco-passage[data-deco-theme='HALLOWEEN'] .deco-passage-art { width: clamp(8rem, 24vw, 18rem); }
+
+@keyframes deco-cross-screen {
+  0% { transform: translate3d(-105%, 1.25rem, 0) rotate(-3deg); }
+  30% { transform: translate3d(calc(30vw - 72%), 0, 0) rotate(0deg); }
+  62% { transform: translate3d(calc(62vw - 40%), 0.6rem, 0) rotate(2deg); }
+  100% { transform: translate3d(102vw, 0.1rem, 0) rotate(-2deg); }
+}
+
+@keyframes deco-walk-across {
+  from { transform: translateX(-105%); }
+  to { transform: translateX(102vw); }
+}
+
+@keyframes deco-procession-step {
+  from { transform: translateY(0); }
+  to { transform: translateY(-2.2px); }
+}
+
+@keyframes deco-procession-foot {
+  from { transform: rotate(-6deg); }
+  to { transform: rotate(6deg); }
+}
+
+/* Bond : le lapin s'élève dans la marge prévue au-dessus de lui (padding), jamais hors du couloir. */
+@keyframes deco-rabbit-hop {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  40% { transform: translateY(-0.85rem) rotate(-4deg); }
+  70% { transform: translateY(-0.2rem) rotate(1deg); }
+}
+
+/* Vol de Cupidon : traversée ondulée, légèrement inclinée selon la montée ou la descente. */
+@keyframes deco-cupid-flight {
+  0% { transform: translate3d(-105%, 2.5rem, 0) rotate(-4deg); }
+  20% { transform: translate3d(calc(20vw - 85%), 0.4rem, 0) rotate(3deg); }
+  40% { transform: translate3d(calc(40vw - 64%), 2.2rem, 0) rotate(-3deg); }
+  60% { transform: translate3d(calc(60vw - 43%), 0.3rem, 0) rotate(3deg); }
+  80% { transform: translate3d(calc(80vw - 22%), 2rem, 0) rotate(-2deg); }
+  100% { transform: translate3d(102vw, 0.6rem, 0) rotate(2deg); }
+}
+
+/* Petits cœurs laissés derrière Cupidon : ils montent et pâlissent. */
+.deco-cupid { position: relative; }
+.deco-passage .deco-cupid-heart {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--s);
+  animation: deco-heart-trail 2.4s ease-out var(--delay) infinite;
+  opacity: 0;
+}
+@keyframes deco-heart-trail {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  15% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(-1.6rem, -1.4rem) scale(1); }
+}
+
+.deco-particle {
+  position: absolute;
+  left: var(--particle-x, var(--x));
+  top: var(--y);
+  width: var(--size);
+  height: var(--size);
+  opacity: var(--alpha);
+}
+
+@media (max-width: 39.99rem), (orientation: landscape) and (max-height: 31rem) {
+  .deco-particle:not([data-mobile]) { display: none; }
+  .deco-particle { --particle-x: var(--mobile-x); width: calc(var(--size) * 0.8); height: calc(var(--size) * 0.8); }
+  .deco-passage:not([data-position='bottom']) { inset-block-start: 4.5rem; }
+}
+
+.deco-particle-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.deco-animate .deco-m-fall { animation: deco-fall var(--d) linear var(--delay) infinite; }
+.deco-animate .deco-m-rise { animation: deco-rise var(--d) linear var(--delay) infinite; }
+.deco-animate :is(.deco-m-fall, .deco-m-rise) .deco-particle-inner {
+  animation: deco-sway calc(var(--d) / 4) ease-in-out var(--delay) infinite alternate;
+}
+.deco-background[data-deco-theme='TARTELETTES'].deco-animate .deco-particle-inner {
+  animation: deco-confetti-gust 36s ease-in-out infinite;
+}
+.deco-animate .deco-m-twinkle { animation: deco-glow var(--d) ease-in-out var(--delay) infinite alternate; }
+.deco-animate .deco-m-drift { animation: deco-drift var(--d) linear var(--delay) infinite; }
+.deco-animate .deco-m-drift .deco-particle-inner { animation: deco-bob 4s ease-in-out infinite alternate; }
+
+.deco-animate .deco-twinkle { animation: deco-twinkle 4.5s ease-in-out infinite alternate; }
+.deco-animate g:nth-of-type(3n + 1) > .deco-twinkle { animation-delay: -1.5s; }
+.deco-animate g:nth-of-type(3n + 2) > .deco-twinkle { animation-delay: -3s; }
+.deco-animate .deco-swing {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: deco-swing 5s ease-in-out infinite alternate;
+}
+.deco-animate g:nth-of-type(3n + 1) > .deco-swing { animation-delay: -1.8s; }
+.deco-animate g:nth-of-type(3n + 2) > .deco-swing { animation-delay: -3.4s; }
+.deco-animate :is(.deco-flutter, .deco-spin-slow, .deco-flip) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.deco-animate .deco-flutter { animation: deco-flutter 1.4s ease-in-out infinite alternate; }
+.deco-animate .deco-spin-slow { animation: deco-spin 60s linear infinite; }
+.deco-animate .deco-flip { animation: deco-flip 8s ease-in-out infinite; }
+
+@keyframes deco-fall {
+  from { transform: translate3d(0, calc(-1 * var(--y) - 12dvh), 0) rotate(0deg); }
+  to { transform: translate3d(var(--dx), calc(108dvh - var(--y)), 0) rotate(var(--rotation)); }
+}
+@keyframes deco-rise {
+  from { transform: translate3d(0, calc(108dvh - var(--y)), 0); }
+  to { transform: translate3d(var(--dx), calc(-1 * var(--y) - 12dvh), 0); }
+}
+@keyframes deco-sway { from { transform: translateX(-14px); } to { transform: translateX(14px); } }
+@keyframes deco-confetti-gust {
+  0%, 24%, 100% { opacity: 0; transform: translateX(-8px); }
+  8% { opacity: 1; transform: translateX(1px); }
+  16% { opacity: 0.75; transform: translateX(10px); }
+}
+@keyframes deco-glow { from { opacity: 0.15; transform: scale(0.7); } to { opacity: 0.9; transform: scale(1); } }
+@keyframes deco-drift {
+  from { transform: translate3d(calc(-1 * var(--particle-x, var(--x)) - 12vw), 0, 0); }
+  to { transform: translate3d(calc(112vw - var(--particle-x, var(--x))), 0, 0); }
+}
+@keyframes deco-bob { from { transform: translateY(-10px); } to { transform: translateY(10px); } }
+@keyframes deco-twinkle { from { opacity: 1; } to { opacity: 0.35; } }
+@keyframes deco-swing { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes deco-flutter { from { transform: scaleX(1); } to { transform: scaleX(0.55); } }
+@keyframes deco-spin { to { transform: rotate(360deg); } }
+@keyframes deco-flip {
+  0%, 62% { transform: translateY(0) scaleY(1); }
+  72% { transform: translate(4px, -24px) rotate(-17deg) scaleY(0.16); }
+  80% { transform: translate(7px, -34px) rotate(9deg) scaleY(-1); }
+  88% { transform: translate(4px, -16px) rotate(16deg) scaleY(0.26); }
+  96%, 100% { transform: translateY(0) scaleY(1); }
+}
+
+/* Onglet masqué, dialogue modal (lecteur PDF, plein écran Randonnée…) ou plein écran natif : tout s’arrête. */
+.deco-root[data-paused] *,
+html:has(dialog:modal) .deco-root *,
+html:has(:fullscreen) .deco-root *,
+html:has([data-decoration-pause]) .deco-root * {
+  animation-play-state: paused !important;
+}
+
+.deco-passage[data-paused],
+html:has(dialog:modal, :fullscreen, [data-decoration-pause]) .deco-passage {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deco-root * { animation: none !important; }
+  .deco-passage { display: none; }
+}
+
+/* Le contraste renforcé retire l’arrière-plan décoratif et le décor des marges, qui réduiraient la lisibilité. */
+html[data-contraste-renforce] :is(.deco-background, .deco-sides, .deco-passage, .deco-section-art) {
+  display: none;
+}

@@ -25,6 +25,12 @@ export function canonicalArticleUrl(origin: string, pathname: string, slug: stri
   return url.href
 }
 
+/** Route publique de la version en ligne ; null tant qu'aucune version n'est publiée.
+ *  Le slug d'un article ne change jamais après sa création : brouillon de travail et version publique partagent donc la même adresse. */
+export function publishedArticlePath(article?: { statut: string; slug: string }) {
+  return article?.statut === 'publie' && article.slug ? '/actualites/' + encodeURIComponent(article.slug) : null
+}
+
 export async function shareArticle(browser: Pick<Navigator, 'share' | 'canShare' | 'clipboard'>, title: string, url: string) {
   const data = { title, url }
   try {
