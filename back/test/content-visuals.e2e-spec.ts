@@ -39,6 +39,8 @@ function storage() {
     id: categoryId,
     slug: 'cat',
     name: 'Catégorie',
+    navigationGroup: 'SECTIONS',
+    displayOrder: 0,
     icon: null as string | null,
     visualMediaId: null as string | null,
     articles: [],
@@ -82,6 +84,7 @@ function storage() {
     homeBanner: { findUnique: vi.fn().mockResolvedValue(null) },
     category: {
       count: vi.fn().mockResolvedValue(0),
+      findFirst: vi.fn(() => category),
       create: vi.fn(({ data }) => Object.assign(category, data)),
       update: vi.fn(({ data }) => Object.assign(category, data)),
       findMany: vi.fn(() => [category]),

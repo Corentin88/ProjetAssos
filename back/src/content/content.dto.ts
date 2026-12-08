@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArticleStatus, PublicNameFormat } from '../../generated/prisma/client.js';
+import { ArticleStatus, CategoryNavigationGroup, PublicNameFormat } from '../../generated/prisma/client.js';
 import { TrailDto } from './trails.js';
 import { LocationBlockDto, TrailBlockFieldsDto, TrailMapSettingsDto, TrailVisibilityDto } from './map-blocks.dto.js';
 import { RichBlockDto } from './rich-text.js';
@@ -323,6 +323,29 @@ export class ClassificationDto extends NamedDto {
   @ValidateIf((_dto, value) => value != null)
   @IsUUID()
   defaultCoverMediaId?: string | null;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsEnum(CategoryNavigationGroup)
+  navigationGroup?: CategoryNavigationGroup;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Matches(/^[0-9a-f]{64}$/)
+  expectedNavigationRevision?: string;
+}
+
+export class CategoryOrganizationDto {
+  @Matches(/^[0-9a-f]{64}$/)
+  expectedRevision: string;
+
+  // La position correspond à l'index dans le tableau de chaque emplacement.
+  @IsArray() @ArrayUnique() @IsUUID(undefined, { each: true })
+  SECTIONS: string[];
+
+  @IsArray() @ArrayUnique() @IsUUID(undefined, { each: true })
+  ARCHIVES: string[];
+
+  @IsArray() @ArrayUnique() @IsUUID(undefined, { each: true })
+  INDEPENDENT: string[];
 }
 
 export class AdminArticlesQuery {

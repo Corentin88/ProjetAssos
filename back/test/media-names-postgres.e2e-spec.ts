@@ -341,7 +341,9 @@ describe.skipIf(!databaseUrl)('Noms uniques de la médiathèque sur PostgreSQL r
     const document = (await uploadDocument(`sélection-${tag}.txt`).expect(201)).body;
     const trace = (await uploadGpx(`sélection-${tag}.gpx`).expect(201)).body;
     const used = (await uploadImage(`utilisée-${tag}.png`).expect(201)).body;
-    await prisma.category.create({ data: { name: `Catégorie ${tag}`, slug: `categorie-${tag}`, visualMediaId: used.id } });
+    await prisma.category.create({
+      data: { name: `Catégorie ${tag}`, slug: `categorie-${tag}`, visualMediaId: used.id, displayOrder: 0 },
+    });
     const statuses = [];
     for (const id of [image.id, pdfMedia.id, used.id, document.id, trace.id])
       statuses.push((await as(api().delete(`${admin}/media/${id}`))).status);

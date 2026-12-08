@@ -3,8 +3,9 @@ import { Plus } from 'lucide-react'
 import { ApiError, authErrorMessage } from '../../lib/auth'
 import { saveClassification } from '../../lib/content'
 import { Button, Field, Input } from '../ui/form'
-import type { CategoryVisual } from '../../types'
+import type { CategoryNavigationGroup, CategoryVisual } from '../../types'
 import { CategoryCoverPicker } from './CategoryCoverPicker'
+import { CategoryGroupField } from './CategoryGroupField'
 import { CategoryVisualPicker } from './CategoryVisualPicker'
 
 export function QuickClassification({ kind, onCreated }: {
@@ -18,6 +19,7 @@ export function QuickClassification({ kind, onCreated }: {
   const [error, setError] = useState('')
   const [visual, setVisual] = useState<CategoryVisual | null>(null)
   const [cover, setCover] = useState<string | null>(null)
+  const [group, setGroup] = useState<CategoryNavigationGroup>('SECTIONS')
   const category = kind === 'categories'
   const label = category ? 'Nouvelle catégorie' : 'Nouveau tag'
   async function create() {
@@ -26,12 +28,14 @@ export function QuickClassification({ kind, onCreated }: {
     setBusy(true)
     setError('')
     try {
-      const created = await saveClassification(kind, value, undefined, category ? visual : undefined, category ? cover : undefined)
+      const created = await saveClassification(kind, value, undefined, category ? visual : undefined, category ? cover : undefined,
+        category ? { navigationGroup: group } : undefined)
       onCreated(created.id)
       setOpen(false)
       setName('')
       setVisual(null)
       setCover(null)
+      setGroup('SECTIONS')
     } catch (reason) {
       setError(reason instanceof ApiError && reason.status === 409
         ? category ? 'Cette catégorie existe déjà.' : 'Ce tag existe déjà.'
@@ -54,6 +58,7 @@ export function QuickClassification({ kind, onCreated }: {
             void create()
           }} />
       </Field>
+      {category && <CategoryGroupField value={group} onChange={setGroup} disabled={busy} />}
       {category && <details>
         <summary className="cursor-pointer font-bold text-forest">Visuel et couverture</summary>
         <CategoryVisualPicker value={visual} onChange={setVisual} disabled={busy} />

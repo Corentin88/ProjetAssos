@@ -375,6 +375,14 @@ model ArticleBlockDocument {
   @@map("article_block_documents")
 }
 
+enum CategoryNavigationGroup {
+  SECTIONS
+  ARCHIVES
+  INDEPENDENT
+
+  @@map("category_navigation_group")
+}
+
 model Category {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name      String   @unique @db.VarChar(255)
@@ -384,6 +392,8 @@ model Category {
   icon      String?  @db.VarChar(40)
   visualMediaId String? @map("visual_media_id") @db.Uuid
   defaultCoverMediaId String? @map("default_cover_media_id") @db.Uuid
+  navigationGroup CategoryNavigationGroup @default(SECTIONS) @map("navigation_group")
+  displayOrder Int @map("display_order")
 
   articles ArticleCategory[]
   media    Media[] @relation("MediaCategories")
@@ -393,6 +403,7 @@ model Category {
 
   @@index([visualMediaId])
   @@index([defaultCoverMediaId])
+  @@unique([navigationGroup, displayOrder], map: "categories_navigation_order_key")
   @@map("categories")
 }
 

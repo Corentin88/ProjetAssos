@@ -46,6 +46,7 @@ import {
   ArticleActionDto,
   ArticleDto,
   CarouselDto,
+  CategoryOrganizationDto,
   ClassificationDto,
   MediaDto,
   MediaClassificationDto,
@@ -63,7 +64,7 @@ import { ImageUploadLimit, imageLimits } from '../image-input.js';
 import { AddressSearchDto } from './map-blocks.dto.js';
 import { searchAddress } from './location-search.js';
 import { InvalidatePublicContent, PublicContentCache } from './public-content-cache.js';
-import { categoryVisual, classification, ClassificationService } from './classification.service.js';
+import { categoryOrganizationRevision, categoryVisual, classification, ClassificationService } from './classification.service.js';
 import { DocumentsService } from './documents.service.js';
 import { presentationMaxBytes } from './document-input.js';
 import type { DocumentUpload } from './document-input.js';
@@ -89,7 +90,7 @@ function snapshot(
         where: { status: 'TRASHED', versions: { some: {} } },
       }) : undefined;
       const categories = await tx.category.findMany({
-        select: { ...select, icon: true, visualMediaId: true, defaultCoverMediaId: true },
+        select: { ...select, icon: true, visualMediaId: true, defaultCoverMediaId: true, navigationGroup: true, displayOrder: true },
         orderBy: { name: 'asc' },
       });
       const tags = await tx.tag.findMany({ select, orderBy: { name: 'asc' } });
@@ -115,9 +116,12 @@ function snapshot(
       return {
         articles: items,
         trashCount,
+        categoryOrganizationRevision: admin ? categoryOrganizationRevision(categories) : undefined,
         categories: categories.map(item => ({
           ...classify(item),
-          visual: admin || visibleCategories.has(item.id) ? categoryVisual(item) : null,
+          navigationGroup: item.navigationGroup,
+          displayOrder: item.displayOrder,
+          visual: admin || visibleCategories.has(item.id) || item.icon ? categoryVisual(item) : null,
           defaultCoverMediaId: admin || visibleCategories.has(item.id) ? item.defaultCoverMediaId : null,
         })),
         tags: tags.map(classify),
@@ -349,6 +353,12 @@ class AdminContentController {
     @Body() dto: ClassificationDto,
   ) {
     return this.classifications.save(actor, classification(kind), dto);
+  }
+
+  @Patch('classification/category-organization')
+  @HttpCode(204)
+  organizeCategories(@CurrentUser() actor: Principal, @Body() dto: CategoryOrganizationDto) {
+    return this.classifications.organize(actor, dto);
   }
 
   @Patch('classification/:kind/:id')

@@ -2,16 +2,20 @@ import { useRef, useState } from 'react'
 import type { Category, CategoryVisual } from '../../types'
 import { ApiError, authErrorMessage } from '../../lib/auth'
 import { saveClassification } from '../../lib/content'
+import { db } from '../../lib/contentStore'
 import { Alert } from '../ui/feedback'
 import { Button, Field, Input } from '../ui/form'
 import { Modal } from '../ui/overlay'
 import { CategoryCoverPicker } from './CategoryCoverPicker'
+import { CategoryGroupField } from './CategoryGroupField'
 import { CategoryVisualPicker } from './CategoryVisualPicker'
 
 export function CategoryEditDialog({ category, onClose }: { category: Category; onClose: () => void }) {
   const [name, setName] = useState(category.nom)
   const [visual, setVisual] = useState<CategoryVisual | null>(category.visual ?? null)
   const [cover, setCover] = useState(category.defaultCoverMediaId ?? null)
+  const [initial] = useState(() => ({ group: category.navigationGroup, revision: db.categoryOrganizationRevision }))
+  const [group, setGroup] = useState(initial.group)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
@@ -24,10 +28,14 @@ export function CategoryEditDialog({ category, onClose }: { category: Category; 
       setBusy(true)
       setError('')
       try {
-        await saveClassification('categories', name, category.id, visual, cover)
+        const navigation = group !== initial.group
+          ? { navigationGroup: group, expectedNavigationRevision: initial.revision }
+          : undefined
+        await saveClassification('categories', name, category.id, visual, cover, navigation)
         onClose()
       } catch (reason) {
-        setError(reason instanceof ApiError && reason.status === 409 ? 'Une catégorie porte déjà ce nom ou le visuel est devenu indisponible.' : authErrorMessage(reason))
+        setError(reason instanceof ApiError && reason.status === 409 && group === initial.group
+          ? 'Une catégorie porte déjà ce nom ou le visuel est devenu indisponible.' : authErrorMessage(reason))
       } finally {
         saving.current = false
         setBusy(false)
@@ -38,6 +46,7 @@ export function CategoryEditDialog({ category, onClose }: { category: Category; 
       <Field label="Nom de la catégorie" htmlFor="quick-category-name" required>
         <Input id="quick-category-name" value={name} maxLength={255} disabled={busy} required onChange={event => setName(event.target.value)} />
       </Field>
+      <CategoryGroupField value={group} onChange={setGroup} disabled={busy} />
       <CategoryVisualPicker value={visual} onChange={setVisual} disabled={busy} />
       <CategoryCoverPicker value={cover} onChange={setCover} disabled={busy} />
       <div className="flex flex-wrap justify-end gap-2">

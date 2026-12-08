@@ -27,7 +27,8 @@ export function useScrollMemory(key: string, resultsHash?: string, categoryEntry
     // La saisie et la normalisation remplacent l'URL sur place, sans déplacer le champ actif.
     const remplacementSurPlace = navigation === 'REPLACE' && dejaMontee.current
     const ancreResultats = resultsHash && location.hash === resultsHash
-    if (!remplacementSurPlace || ancreResultats) {
+    const groupeSeul = dejaMontee.current && navigation !== 'POP' && location.state?.preserveArticleListScroll === true
+    if (!groupeSeul && (!remplacementSurPlace || ancreResultats)) {
       const position = scrollMemory.get(cle)
       const depuisArticle = location.state?.restoreArticleOrigin === true && position !== undefined
       const viaLien = ancreResultats && !depuisArticle && (navigation !== 'POP' || position === undefined)

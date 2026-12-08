@@ -3,15 +3,53 @@ import { test } from 'node:test'
 import { articleOrigin, canonicalArticleUrl, previousArticle, shareArticle } from '../src/lib/article-navigation.ts'
 import { articleStateAfterLogin, destinationConnexion, retourDepuis } from '../src/lib/auth-return.ts'
 import { articleDate, formatArticleDate, parisDay, validCivilDay } from '../src/lib/article-date.ts'
+import { articleSortOptions, articleSortPatch, articleSortSelection, normaliserParametresArticles } from '../src/lib/articleSearchParams.ts'
+import { categoryArrangement, expandedCategoryGroup, moveCategory } from '../src/lib/categoryOrganization.ts'
 
 test('garde la liste exacte en traversant l’authentification depuis les commentaires', () => {
-  const from = '/actualites?q=Sortie&cat=montagne&tag=club&du=2025-01-01&au=2025-12-31&page=3#resultats-articles'
+  const from = '/actualites?q=Sortie&cat=montagne&tag=club&du=2025-01-01&au=2025-12-31&groupe=archives&annee=2025&tri=titre&ordre=croissant&page=3#resultats-articles'
   const previous = '/actualites/sortie-precedente'
   const retour = retourDepuis({ pathname: '/actualites/sortie', search: '?origine=carte', hash: '', state: { from, previous } }, 'commentaires-article')
   const destination = destinationConnexion(retour, { id: 'm', role: 'utilisateur', statut: 'actif' })
   assert.equal(destination, '/actualites/sortie?origine=carte#commentaires-article')
   assert.deepEqual(articleStateAfterLogin(destination, retour), { from, previous })
   assert.equal(articleStateAfterLogin('/', retour), undefined)
+})
+
+test('préserve les anciens paramètres et traduit les quatre tris publics', () => {
+  const legacy = normaliserParametresArticles(new URLSearchParams('categorie=marche&du=2024-01-01&au=2024-12-31&tri=auteur'))
+  assert.equal(legacy.get('cat'), 'marche')
+  assert.equal(legacy.get('du'), '2024-01-01')
+  assert.equal(legacy.get('au'), '2024-12-31')
+  assert.deepEqual(articleSortSelection(legacy), { tri: 'auteur', ordre: 'decroissant', value: 'legacy-author' })
+  for (const { value } of articleSortOptions) {
+    const params = new URLSearchParams(Object.entries(articleSortPatch(value)).filter(([, criterion]) => criterion))
+    assert.equal(articleSortSelection(params).value, value)
+  }
+})
+
+test('ouvre le groupe d’une catégorie directe et respecte les choix de déploiement', () => {
+  assert.equal(expandedCategoryGroup(null), null)
+  assert.equal(expandedCategoryGroup(null, 'INDEPENDENT'), null)
+  assert.equal(expandedCategoryGroup(null, 'SECTIONS'), 'SECTIONS')
+  assert.equal(expandedCategoryGroup(null, 'ARCHIVES'), 'ARCHIVES')
+  assert.equal(expandedCategoryGroup('archives', 'SECTIONS'), 'ARCHIVES')
+  assert.equal(expandedCategoryGroup('ferme', 'ARCHIVES'), null)
+})
+
+test('prépare le classement par position et déplace une catégorie sans toucher à la source', () => {
+  const initial = categoryArrangement([
+    { id: 'later', navigationGroup: 'SECTIONS', displayOrder: 1 },
+    { id: 'first', navigationGroup: 'SECTIONS', displayOrder: 0 },
+    { id: 'club', navigationGroup: 'INDEPENDENT', displayOrder: 0 },
+    { id: 'events', navigationGroup: 'INDEPENDENT', displayOrder: 1 },
+  ])
+  assert.deepEqual(initial, { SECTIONS: ['first', 'later'], ARCHIVES: [], INDEPENDENT: ['club', 'events'] })
+  const reordered = moveCategory(initial, 'later', 'SECTIONS', 'SECTIONS', 0)
+  const archived = moveCategory(reordered, 'first', 'SECTIONS', 'ARCHIVES')
+  const promoted = moveCategory(archived, 'first', 'ARCHIVES', 'INDEPENDENT')
+  assert.deepEqual(promoted, { SECTIONS: ['later'], ARCHIVES: [], INDEPENDENT: ['club', 'events', 'first'] })
+  assert.deepEqual(initial.SECTIONS, ['first', 'later'])
 })
 
 test('filtre les origines externes et les retours vers l’article lui-même', () => {

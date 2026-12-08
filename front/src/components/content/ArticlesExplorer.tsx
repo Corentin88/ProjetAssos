@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, RotateCcw, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
-import { useDb, useDbVersion } from '../../lib/contentStore'
-import { getCategory, getTag, publishedYears, searchArticles } from '../../lib/selectors'
+import { publicContent, useDbVersion } from '../../lib/contentStore'
+import { publishedYears, searchArticles } from '../../lib/selectors'
 import { formatArticleDate, validCivilDay } from '../../lib/article-date'
-import { normaliserParametresArticles } from '../../lib/articleSearchParams'
+import { articleSortOptions, articleSortPatch, articleSortSelection, normaliserParametresArticles } from '../../lib/articleSearchParams'
+import { categoryGroupLabels, categoryGroups, expandedCategoryGroup, groupCategories } from '../../lib/categoryOrganization'
 import { Button, Field, Input, Select } from '../ui/form'
 import { EmptyState } from '../ui/feedback'
 import { Pagination } from '../ui/nav'
@@ -20,7 +21,6 @@ const PAR_PAGE = 12
  *  page) : retour depuis un article restaure la recherche, les filtres, le
  *  tri, la page de pagination et la position de défilement. */
 export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }) {
-  const db = useDb()
   const version = useDbVersion()
   const [params, setParams] = useSearchParams()
   const { hash, key } = useLocation()
@@ -32,13 +32,12 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   const au = validCivilDay(params.get('au'))
   const cat = params.get('cat') ?? params.get('categorie') ?? ''
   const tag = params.get('tag') ?? ''
-  const triParam = params.get('tri')
-  const tri = triParam === 'titre' || triParam === 'auteur' ? triParam : 'date'
-  const ordre = params.get('ordre') === 'croissant' ? 'croissant' : 'decroissant'
+  const { tri, ordre, value: sortValue } = articleSortSelection(params)
   const pageParam = Number(params.get('page'))
   const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1
-  const nbFiltres = [annee, du, au, cat, tag, tri !== 'date', ordre !== 'decroissant'].filter(Boolean).length
+  const nbFiltres = [annee, du, au, cat, tag].filter(Boolean).length
   const rechercheActive = Boolean(q.trim()) || nbFiltres > 0
+  const reinitialisationDisponible = rechercheActive || ['q', 'tri', 'ordre', 'page', 'du', 'au'].some(critere => params.has(critere))
   const titreListe = useRef<HTMLHeadingElement>(null)
   const pageDemandee = useRef<number>()
 
@@ -102,7 +101,14 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
     titreListe.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [pageCourante])
 
-  const annees = publishedYears()
+  const annees = useMemo(() => publishedYears(), [version])
+  const groups = groupCategories(publicContent.categories)
+  const selectedCategory = publicContent.categories.find(category => category.id === cat)
+  const selectedTag = publicContent.tags.find(item => item.id === tag)
+  const changeCategory = (categoryId: string) => {
+    const open = expandedCategoryGroup(params.get('groupe'), selectedCategory?.navigationGroup)
+    maj({ cat: categoryId, groupe: categoryId ? undefined : open?.toLowerCase() })
+  }
 
   const reinitialiser = () => {
     // Les critères sont effacés mais le panneau garde son état : on ne perd
@@ -119,20 +125,12 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
   if (du) puces.push({ label: `Depuis le ${formatArticleDate(du + 'T12:00:00Z')}`, onRetirer: () => maj({ du: undefined }) })
   if (au) puces.push({ label: `Jusqu’au ${formatArticleDate(au + 'T12:00:00Z')}`, onRetirer: () => maj({ au: undefined }) })
   if (cat) {
-    const nom = getCategory(cat)?.nom ?? 'introuvable'
-    puces.push({ label: `Catégorie : ${nom}`, onRetirer: () => maj({ cat: undefined }) })
+    const nom = selectedCategory?.nom ?? 'introuvable'
+    puces.push({ label: `Catégorie : ${nom}`, onRetirer: () => changeCategory('') })
   }
   if (tag) {
-    const t = getTag(tag)
-    puces.push({ label: `Tag : ${t ? `#${t.nom}` : 'introuvable'}`, onRetirer: () => maj({ tag: undefined }) })
+    puces.push({ label: `Tag : ${selectedTag ? `#${selectedTag.nom}` : 'introuvable'}`, onRetirer: () => maj({ tag: undefined }) })
   }
-  if (tri !== 'date') {
-    puces.push({ label: `Tri : ${tri === 'titre' ? 'titre' : 'auteur'}`, onRetirer: () => maj({ tri: undefined }) })
-  }
-  if (ordre !== 'decroissant') {
-    puces.push({ label: 'Ordre : croissant', onRetirer: () => maj({ ordre: undefined }) })
-  }
-
   return (
     <div>
       {/* Recherche progressive : barre simple + panneau de filtres dépliable */}
@@ -144,7 +142,7 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         onSubmit={(e) => e.preventDefault()}
         className="carte scroll-mt-20 p-3 sm:p-6"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
+        <div className="grid gap-2 min-[480px]:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
           <div className="relative min-w-0">
             <Search
               aria-hidden="true"
@@ -165,7 +163,7 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
             onClick={() => setPanneauOuvert((o) => !o)}
             aria-expanded={panneauOuvert}
             aria-controls="panneau-filtres"
-            className={`inline-flex min-h-[52px] shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 font-bold transition-colors motion-reduce:transition-none sm:gap-2 sm:px-5 ${
+            className={`inline-flex min-h-[52px] shrink-0 items-center justify-center gap-1 justify-self-start rounded-xl px-2.5 font-bold transition-colors motion-reduce:transition-none sm:gap-2 sm:px-5 ${
               panneauOuvert
                 ? 'bg-forest text-white hover:bg-forest-dark'
                 : 'border border-line bg-white text-forest hover:bg-leaf-pale'
@@ -194,25 +192,29 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         <div
           id="panneau-filtres"
           hidden={!panneauOuvert}
-          className={`mt-4 gap-x-5 gap-y-4 rounded-xl border border-line bg-sand p-4 sm:p-5 md:grid-cols-2 lg:grid-cols-3 ${panneauOuvert ? 'grid' : 'hidden'}`}
+          className={`mt-4 gap-x-5 gap-y-4 rounded-xl border border-line bg-sand p-4 sm:p-5 md:grid-cols-3 ${panneauOuvert ? 'grid' : 'hidden'}`}
         >
           <Field
             label="Catégorie"
             htmlFor="recherche-cat"
+            className="min-w-0"
+            showOptional={false}
           >
-            <Select id="recherche-cat" value={cat} onChange={(e) => maj({ cat: e.target.value })}>
+            <Select id="recherche-cat" value={cat} onChange={(e) => changeCategory(e.target.value)}>
               <option value="">Toutes les catégories</option>
-              {db.categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nom}
-                </option>
+              {cat && !selectedCategory && <option value={cat} hidden>Catégorie introuvable</option>}
+              {categoryGroups.map(group => groups[group].length > 0 && (
+                <optgroup key={group} label={categoryGroupLabels[group]}>
+                  {groups[group].map(category => <option key={category.id} value={category.id}>{category.nom}</option>)}
+                </optgroup>
               ))}
             </Select>
           </Field>
-          <Field label="Tag" htmlFor="recherche-tag">
+          <Field label="Tag" htmlFor="recherche-tag" className="min-w-0" showOptional={false}>
             <Select id="recherche-tag" value={tag} onChange={(e) => maj({ tag: e.target.value })}>
               <option value="">Tous les tags</option>
-              {db.tags.map((t) => (
+              {tag && !selectedTag && <option value={tag} hidden>Tag introuvable</option>}
+              {publicContent.tags.map((t) => (
                 <option key={t.id} value={t.id}>
                   #{t.nom}
                 </option>
@@ -222,7 +224,8 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
           <Field
             label="Année de publication"
             htmlFor="recherche-annee"
-            hint="Déterminée automatiquement à partir de la date de publication."
+            className="min-w-0"
+            showOptional={false}
           >
             <Select
               id="recherche-annee"
@@ -230,6 +233,7 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
               onChange={(e) => maj({ annee: e.target.value })}
             >
               <option value="">Toutes les années</option>
+              {annee && !annees.includes(annee) && <option value={annee} hidden>Année indisponible</option>}
               {annees.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -237,44 +241,14 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
               ))}
             </Select>
           </Field>
-          <Field label="Publié à partir du" htmlFor="recherche-du">
-            <Input id="recherche-du" type="date" value={du} max={au || undefined} onChange={e => maj({ du: e.target.value })} />
-          </Field>
-          <Field label="Publié jusqu’au" htmlFor="recherche-au">
-            <Input id="recherche-au" type="date" value={au} min={du || undefined} onChange={e => maj({ au: e.target.value })} />
-          </Field>
-          <Field label="Trier par" htmlFor="recherche-tri">
-            <Select id="recherche-tri" value={tri} onChange={(e) => maj({ tri: e.target.value })}>
-              <option value="date">Date</option>
-              <option value="titre">Titre</option>
-              <option value="auteur">Auteur</option>
-            </Select>
-          </Field>
-          <Field label="Ordre" htmlFor="recherche-ordre">
-            <Select
-              id="recherche-ordre"
-              value={ordre}
-              onChange={(e) => maj({ ordre: e.target.value })}
-            >
-              <option value="decroissant">Décroissant</option>
-              <option value="croissant">Croissant</option>
-            </Select>
-          </Field>
         </div>
 
-        {/* Critères actifs, réinitialisation et nombre de résultats */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {rechercheActive || params.has('page') ? (
-            <Button
-              type="button"
-              variant="secondaire"
-              size="petit"
-              onClick={reinitialiser}
-            >
-              <RotateCcw aria-hidden="true" className="h-4 w-4" />
-              Réinitialiser
-            </Button>
-          ) : null}
+        {/* Les critères restent accessibles quand le panneau est fermé. */}
+        {reinitialisationDisponible && <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondaire" size="petit" onClick={reinitialiser}>
+            <RotateCcw aria-hidden="true" className="h-4 w-4" />
+            Réinitialiser
+          </Button>
           {puces.map((p) => (
             <span
               key={p.label}
@@ -291,19 +265,30 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
               </button>
             </span>
           ))}
-          <p className="ml-auto text-[0.9375rem] text-mist" role="status">
-            {resultats.length} {resultats.length === 1 ? 'article trouvé' : 'articles trouvés'}
-            {!rechercheActive && resultats.length > 0
-              ? ' — du plus récent au plus ancien'
-              : ''}
-          </p>
-        </div>
+        </div>}
       </form>
 
       <div className="mt-2"><ArticleCategories active={cat} filters={params} /></div>
-      <h2 ref={titreListe} tabIndex={-1} className="mt-4 scroll-mt-24 text-xl text-forest">
-        {titreResultats ?? (cat ? getCategory(cat)?.nom ?? 'Résultats' : 'Résultats')}
-      </h2>
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 ref={titreListe} tabIndex={-1} className="scroll-mt-24 text-xl text-forest [overflow-wrap:anywhere]">
+            {titreResultats ?? selectedCategory?.nom ?? 'Résultats'}
+          </h2>
+          <p className="text-[0.9375rem] text-mist" role="status">
+            {resultats.length === 0 ? 'Aucun article trouvé' :
+              `${resultats.length.toLocaleString('fr-FR')} ${resultats.length === 1 ? 'article trouvé' : 'articles trouvés'}`}
+          </p>
+        </div>
+        <Field label="Trier les résultats" htmlFor="recherche-tri" className="min-w-0 max-w-full" showOptional={false}>
+          <Select id="recherche-tri" value={sortValue} onChange={event => {
+            const patch = articleSortPatch(event.target.value)
+            if (patch) maj(patch)
+          }}>
+            {sortValue === 'legacy-author' && <option value="legacy-author" hidden>Tri historique par auteur</option>}
+            {articleSortOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </Select>
+        </Field>
+      </div>
 
       {visibles.length === 0 ? (
         <div className="mt-4">
