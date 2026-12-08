@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#20573F">
+  <title>Connexion Internet indisponible — CAPSC d'Arches</title>
+  <style>
+    :root { color-scheme: light dark; font: 1.125rem/1.5 system-ui, sans-serif; color: #17241d; background: #f7f6f2; }
+    body { box-sizing: border-box; display: grid; min-height: 100vh; min-height: 100dvh; margin: 0; padding: 1.5rem; place-items: center; }
+    main { max-width: 32rem; }
+    h1 { font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.2; }
+    button { min-height: 44px; padding: .5rem 1rem; border: 1px solid currentColor; border-radius: .75rem; background: #20573f; color: white; font: inherit; font-weight: bold; cursor: pointer; }
+    button:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; }
+    @media (prefers-color-scheme: dark) { :root { color: #f7f6f2; background: #17241d; } }
+  </style>
+  <script src="__PWA_BASE__pwa/retry.js" defer></script>
+</head>
+<body>
+  <main>
+    <img src="__PWA_BASE__favicon.svg" alt="" width="56" height="56">
+    <p>CAPSC d'Arches</p>
+    <h1>Connexion Internet indisponible</h1>
+    <p>Vérifiez votre connexion, puis réessayez.</p>
+    <button type="button" id="retry">Réessayer</button>
+  </main>
+</body>
+</html>
