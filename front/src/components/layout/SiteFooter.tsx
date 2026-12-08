@@ -7,6 +7,7 @@ import { asset } from '../../lib/assets'
 import { siteName } from '../../lib/siteIdentity'
 import { LIENS_PUBLICS } from './siteNavigation'
 import { DecorationFooter } from '../../decorations/Decorations'
+import { PwaInstallAction } from './PwaInstallAction'
 
 const FAVICON = asset('favicon.svg')
 const CLASSE_LIEN = 'inline-flex min-h-8 items-center rounded text-white/90 underline-offset-4 hover:text-white hover:underline'
@@ -68,6 +69,7 @@ export function SiteFooter() {
               <li key={to}><NavLink className={lienActif} to={to} end={to === '/'}>{label}</NavLink></li>
             ))}
             <li><Link className={CLASSE_LIEN} to="/actualites?avancee=1">Recherche avancée</Link></li>
+            <li className="empty:hidden"><PwaInstallAction className={`${CLASSE_LIEN} gap-2 text-left`} /></li>
             {!utilisateur ? (
               <>
                 <li><NavLink className={lienActif} to="/connexion">Connexion</NavLink></li>

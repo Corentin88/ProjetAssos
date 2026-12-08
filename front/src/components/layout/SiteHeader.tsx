@@ -11,6 +11,7 @@ import { buttonClasses } from '../ui/form'
 import { Avatar } from '../ui/misc'
 import { LIENS_PUBLICS } from './siteNavigation'
 import { CommandesAffichage, useAffichage } from './Affichage'
+import { PwaInstallAction } from './PwaInstallAction'
 
 const FAVICON = asset('favicon.svg')
 const ECRAN_LARGE = '(min-width: 80rem)'
@@ -180,6 +181,7 @@ export function SiteHeader({ headerRef }: { headerRef?: Ref<HTMLElement> }) {
             </nav>
             <nav aria-label="Compte et session" className="mt-3 grid gap-1 border-t border-line pt-3">
               {liensSession(closeMenu)}
+              <PwaInstallAction className={lienClasse({ isActive: false })} onPrompt={closeMenu} />
             </nav>
           </div>
         </div>

@@ -1,0 +1,71 @@
+const { version, assets } = __PWA_CONFIG__
+const scope = new URL(self.registration.scope)
+const cachePrefix = `projetassos-pwa:${scope.pathname}:`
+const cacheName = cachePrefix + version
+const offlinePage = new URL('pwa/offline.html', scope).href
+const supportFiles = ['pwa/offline.html', 'pwa/retry.js', 'favicon.svg']
+const precache = new Set([...assets, ...supportFiles].map(path => new URL(path, scope).href))
+
+self.addEventListener('install', event => {
+  // Les seules requêtes écrites dans Cache Storage sont publiques et sans cookies.
+  event.waitUntil((async () => {
+    const existed = await caches.has(cacheName)
+    const cache = await caches.open(cacheName)
+    try {
+      await cache.addAll([...precache].map(url => new Request(url, {
+        credentials: 'omit', cache: 'reload', redirect: 'error',
+      })))
+    } catch (error) {
+      if (!existed) await caches.delete(cacheName)
+      throw error
+    }
+  })())
+})
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    // Une fenêtre restée sur le front précédent peut encore charger ses modules à la demande.
+    const old = (await caches.keys()).filter(name => name.startsWith(cachePrefix) && name !== cacheName)
+    await Promise.all(old.slice(0, -1).map(name => caches.delete(name)))
+    await self.clients.claim()
+  })())
+})
+
+self.addEventListener('message', event => {
+  if (event.data === 'activate-update' && event.source?.url?.startsWith(scope.href)) {
+    event.waitUntil(self.skipWaiting())
+  }
+})
+
+self.addEventListener('fetch', event => {
+  const { request } = event
+  const url = new URL(request.url)
+  if (request.method !== 'GET' || url.origin !== scope.origin || url.search || !url.pathname.startsWith(scope.pathname)) return
+
+  const path = url.pathname.slice(scope.pathname.length)
+  if (request.mode === 'navigate') {
+    // Seules des entrées publiques de la SPA peuvent recevoir la page hors connexion.
+    if (request.destination === 'document' && (path === '' ||
+      /^(actualites(?:\/[\w-]+)?|association|contact|recherche|mentions-legales|confidentialite|accessibilite)\/?$/.test(path))) {
+      event.respondWith(fetch(request).catch(async () => {
+        const page = await caches.match(offlinePage, { cacheName })
+        return page ?? Response.error()
+      }))
+    }
+    return
+  }
+
+  if (precache.has(url.href)) {
+    event.respondWith(caches.match(url.href, { cacheName }).then(response => response ?? fetch(request)))
+  } else if (path.startsWith('assets/')) {
+    // Les seuls succès possibles ici sont des ressources exactes d'un build précédent.
+    event.respondWith((async () => {
+      for (const name of await caches.keys()) {
+        if (!name.startsWith(cachePrefix) || name === cacheName) continue
+        const response = await caches.match(url.href, { cacheName: name })
+        if (response) return response
+      }
+      return fetch(request)
+    })())
+  }
+})

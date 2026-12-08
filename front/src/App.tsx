@@ -11,6 +11,7 @@ import { clearAdminContent, ensureContent } from './lib/content'
 import { SessionWarnings } from './components/auth/SessionWarnings'
 import { memoriserRetourGoogle } from './lib/auth-return'
 import { ContentGate } from './components/content/ContentGate'
+import { PwaUpdate } from './components/layout/PwaUpdate'
 
 // Pages publiques
 import { Accueil } from './pages/public/Accueil'
@@ -96,6 +97,7 @@ export default function App() {
     <ErreurBoundary>
       <ToastProvider>
         <SessionWarnings />
+        <PwaUpdate />
         <Routes>
           {/* Site public */}
           <Route element={<PublicLayout />}>
