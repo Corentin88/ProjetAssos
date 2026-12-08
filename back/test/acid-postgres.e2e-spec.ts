@@ -98,9 +98,10 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     return { id: user.id, token: (await createTestSession(app, user.id)).accessToken };
   }
 
-  const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user'] as const;
+  const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user', 'acid_category'] as const;
   async function dropFaults() {
-    for (const [name, table] of [['acid_comment', 'comments'], ['acid_media', 'media'], ['acid_version', 'article_versions'], ['acid_user', 'users']]) {
+    for (const [name, table] of [['acid_comment', 'comments'], ['acid_media', 'media'], ['acid_version', 'article_versions'],
+      ['acid_user', 'users'], ['acid_category', 'categories']]) {
       await fixture.query(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
       await fixture.query(`DROP FUNCTION IF EXISTS ${name}()`);
     }
@@ -410,6 +411,125 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([204, 404]);
       expect(await prisma.category.findUnique({ where: { id } })).toBeNull();
       expect(await prisma.activityLog.count({ where: { targetId: id, action: 'DELETE' } })).toBe(1);
+    });
+  });
+
+  describe('Organisation des catégories', () => {
+    const url = `${admin}/content/classification`;
+    const groups = ['SECTIONS', 'ARCHIVES', 'INDEPENDENT'] as const;
+    type Group = typeof groups[number];
+    type Arrangement = Record<Group, string[]> & { expectedRevision: string };
+    const organize = (arrangement: object, actor = adminA) =>
+      as(api().patch(`${url}/category-organization`), actor).send(arrangement);
+    async function create(navigationGroup?: Group) {
+      const { body } = await as(api().post(`${url}/categories`), adminA)
+        .send({ nom: `Catégorie ${randomUUID()}`, navigationGroup }).expect(201);
+      return body as { id: string; nom: string; navigationGroup: Group; displayOrder: number };
+    }
+    async function snapshot(): Promise<Arrangement> {
+      const { body } = await as(api().get(`${admin}/content?metadata=1`), adminA).expect(200);
+      const rows = body.categories as { id: string; navigationGroup: Group; displayOrder: number }[];
+      const ids = (group: Group) => rows.filter(row => row.navigationGroup === group)
+        .sort((a, b) => a.displayOrder - b.displayOrder).map(row => row.id);
+      return { expectedRevision: body.categoryOrganizationRevision, SECTIONS: ids('SECTIONS'),
+        ARCHIVES: ids('ARCHIVES'), INDEPENDENT: ids('INDEPENDENT') };
+    }
+    function reverse(arrangement: Arrangement, group: Group): Arrangement {
+      return { ...arrangement, [group]: [...arrangement[group]].reverse() };
+    }
+
+    it('ajoute en fin de groupe, expose les positions, puis déplace et supprime en conservant les articles', async () => {
+      const section = await create();
+      const archive = await create('ARCHIVES');
+      const club = await create('INDEPENDENT');
+      const events = await create('INDEPENDENT');
+      expect(section.navigationGroup).toBe('SECTIONS');
+      expect(archive.navigationGroup).toBe('ARCHIVES');
+      expect(events.displayOrder).toBe(club.displayOrder + 1);
+      const article = await publishedArticle('Article à conserver dans les archives');
+      await prisma.articleVersion.updateMany({ where: { articleId: article.id }, data: { editorialDate: new Date('2024-01-15') } });
+      const version = await prisma.articleVersion.findFirstOrThrow({ where: { articleId: article.id } });
+      await prisma.articleCategory.create({ data: { versionId: version.id, categoryId: section.id } });
+      // L'instantané public a déjà pu être mis en cache par d'autres scénarios.
+      const current = await snapshot();
+      const reordered = reverse(current, 'INDEPENDENT');
+      reordered.SECTIONS = reordered.SECTIONS.filter(id => id !== section.id);
+      reordered.ARCHIVES = [section.id, ...reordered.ARCHIVES];
+      await organize(reordered).expect(204);
+      const published = await api().get('/api/v1/content').expect(200);
+      expect(published.body).not.toHaveProperty('categoryOrganizationRevision');
+      expect(published.body.categories).toContainEqual(expect.objectContaining({ id: section.id, navigationGroup: 'ARCHIVES', displayOrder: 0 }));
+      const visible = (published.body.articles as { id: string }[]).find(row => row.id === article.id);
+      expect(visible).toMatchObject({ categorieIds: [section.id], publishedAt: '2024-01-15T00:00:00.000Z' });
+      const after = await snapshot();
+      expect(after.INDEPENDENT).toEqual(reordered.INDEPENDENT);
+      await as(api().patch(`${url}/categories/${archive.id}`), adminA).send({
+        nom: archive.nom, navigationGroup: 'SECTIONS', expectedNavigationRevision: after.expectedRevision,
+      }).expect(200);
+      expect((await snapshot()).SECTIONS.at(-1)).toBe(archive.id);
+      await as(api().delete(`${url}/categories/${section.id}`), adminA).send({ confirmed: false }).expect(400);
+      await as(api().delete(`${url}/categories/${section.id}`), adminA).send({ confirmed: true }).expect(204);
+      expect(await prisma.article.findUnique({ where: { id: article.id } })).toMatchObject({ status: 'PUBLISHED' });
+      expect(await prisma.articleCategory.count({ where: { categoryId: section.id } })).toBe(0);
+    });
+
+    it('rejette les organisations invalides, périmées et non administratives', async () => {
+      const current = await snapshot();
+      const id = current.SECTIONS[0];
+      await api().patch(`${url}/category-organization`).send(current).expect(401);
+      await organize(current, member).expect(403);
+      await organize({ ...current, EXTRA: [] }).expect(400);
+      await organize({ ...current, ARCHIVES: null }).expect(400);
+      await organize({ ...current, SECTIONS: ['invalide'] }).expect(400);
+      await organize({ ...current, SECTIONS: [...current.SECTIONS, id] }).expect(400);
+      await organize({ ...current, ARCHIVES: [...current.ARCHIVES, id] }).expect(400);
+      await organize({ ...current, SECTIONS: current.SECTIONS.slice(1) }).expect(400);
+      await organize({ ...current, SECTIONS: [randomUUID(), ...current.SECTIONS.slice(1)] }).expect(400);
+      await as(api().post(`${url}/categories`), adminA).send({ nom: 'Invalide', navigationGroup: 'AUTRE' }).expect(400);
+      expect(await snapshot()).toEqual(current);
+      await create();
+      await organize(current).expect(409);
+    });
+
+    it('sérialise deux organisations concurrentes et rejette la seconde révision', async () => {
+      const current = await snapshot();
+      const lock = await hold(`SELECT pg_advisory_xact_lock(${advisoryLocks.categoryNames})`);
+      const first = start(organize(reverse(current, 'SECTIONS')));
+      const second = start(organize(reverse(current, 'INDEPENDENT'), adminB));
+      try {
+        await waiters(2);
+      } finally {
+        await lock.release();
+      }
+      expect([(await first).status, (await second).status].sort((a, b) => a - b)).toEqual([204, 409]);
+    });
+
+    it.each(['create', 'delete'] as const)('invalide une organisation pendant une %s concurrente', async (operation) => {
+      const category = await create();
+      const current = await snapshot();
+      const lock = await hold(`SELECT pg_advisory_xact_lock(${advisoryLocks.categoryNames})`);
+      const write = operation === 'create'
+        ? create()
+        : start(as(api().delete(`${url}/categories/${category.id}`), adminA).send({ confirmed: true }).expect(204));
+      let save: Promise<request.Response> | undefined;
+      try {
+        await waiters(1);
+        save = start(organize(reverse(current, 'SECTIONS'), adminB));
+        await waiters(2);
+      } finally {
+        await lock.release();
+      }
+      await write;
+      expect((await save)?.status).toBe(409);
+    });
+
+    it('annule tous les déplacements si une mise à jour intermédiaire échoue', async () => {
+      const current = await snapshot();
+      const reordered = reverse(current, 'SECTIONS');
+      await withFault('acid_category', 'categories', `NEW.id = ${quoted(reordered.SECTIONS.at(-1)!)}`, async () => {
+        await organize(reordered).expect(500);
+      });
+      expect(await snapshot()).toEqual(current);
     });
   });
 

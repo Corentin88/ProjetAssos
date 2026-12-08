@@ -11,6 +11,7 @@ export type ContentSnapshot = {
   articles: Article[]
   trashCount?: number
   categories: Category[]
+  categoryOrganizationRevision?: string
   tags: Tag[]
   medias: Media[]
   defaultArticleCoverId: string | null
@@ -18,7 +19,7 @@ export type ContentSnapshot = {
 }
 
 const emptyContent = (): ContentSnapshot => ({
-  articles: [], trashCount: 0, categories: [], tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
+  articles: [], trashCount: 0, categories: [], categoryOrganizationRevision: undefined, tags: [], medias: [], defaultArticleCoverId: null, featuredSeconds: defaultFeaturedSeconds,
 })
 
 /** Contenu public (instantané anonyme), utilisé par les pages publiques même pour un administrateur. */

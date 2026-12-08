@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
-import type { Article, Block, Category, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
+import type { Article, Block, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
+import type { CategoryArrangement } from './categoryOrganization'
 import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
 import { setContent, setContentError, useDbVersion } from './contentStore'
 import { clearProtectedImages } from './protectedImages'
@@ -10,7 +11,7 @@ import { useResource } from './community'
 
 type Scope = 'public' | 'admin'
 const requests = { public: 0, admin: 0 }
-const current: Record<Scope, Promise<void> | undefined> = { public: undefined, admin: undefined }
+const current: Record<Scope, Promise<ContentSnapshot | undefined> | undefined> = { public: undefined, admin: undefined }
 const loadedAt = { public: 0, admin: 0 }
 
 export function ensureContent(scope: Scope) {
@@ -31,6 +32,7 @@ export function loadContent(scope: Scope) {
       if (revision === requests[scope]) {
         loadedAt[scope] = Date.now()
         setContent(scope, data)
+        return data
       }
     } catch (error) {
       if (revision !== requests[scope]) return
@@ -136,10 +138,16 @@ export function articleAction(id: string, action: Action, options?: { at?: strin
 }
 
 export function saveClassification(kind: 'categories' | 'tags', nom: string, id?: string,
-  visual?: CategoryVisual | null, defaultCoverMediaId?: string | null) {
-  return mutate<Category>(`/classification/${kind}${id ? `/${id}` : ''}`, id ? 'PATCH' : 'POST', { nom, visual, defaultCoverMediaId })
+  visual?: CategoryVisual | null, defaultCoverMediaId?: string | null,
+  navigation?: { navigationGroup: CategoryNavigationGroup; expectedNavigationRevision?: string }) {
+  return mutate<Category>(`/classification/${kind}${id ? `/${id}` : ''}`, id ? 'PATCH' : 'POST', {
+    nom, visual, defaultCoverMediaId, ...navigation,
+  })
 }
 
+export function saveCategoryOrganization(arrangement: CategoryArrangement, expectedRevision: string) {
+  return mutate<void>('/classification/category-organization', 'PATCH', { ...arrangement, expectedRevision })
+}
 export function saveMediaClassification(id: string, categorieIds: string[], tagIds: string[]) {
   return mutate<void>(`/media/${id}/classification`, 'PATCH', { categorieIds, tagIds })
 }

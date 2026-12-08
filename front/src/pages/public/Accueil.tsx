@@ -127,7 +127,7 @@ export function Accueil() {
             Recherche avancée
           </Link>
         </form>
-        <ArticleCategories filters={criteres} />
+        <ArticleCategories filters={criteres} home />
       </div>
 
       {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}

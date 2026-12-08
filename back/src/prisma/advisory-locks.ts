@@ -26,7 +26,7 @@ export const advisoryLocks = {
    */
   homeBanner: 8476105n,
   /** Libellés de catégories : empêche deux catégories de même nom (comparaison insensible à la casse). */
-  categoryNames: 8476106n,
+  categoryNames: 8476106n, // Partagé avec le classement : toute écriture de catégorie passe par ce verrou.
   /** Libellés d'étiquettes : même règle que pour les catégories, indépendante d'elles. */
   tagNames: 8476107n,
   /** Programmations de décorations : deux périodes actives ne doivent jamais se chevaucher. */

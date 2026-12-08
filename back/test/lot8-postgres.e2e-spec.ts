@@ -326,8 +326,8 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
   });
 
   it('sélectionne quatre mini-cartes publiques par affinité et date sur un millier d’articles', async () => {
-    const related = await prisma.category.create({ data: { name: 'Affinité', slug: 'affinite-9e' } });
-    const extra = await prisma.category.create({ data: { name: 'Montagne proche', slug: 'montagne-proche-9e' } });
+    const related = (await category('Affinité').expect(201)).body as { id: string };
+    const extra = (await category('Montagne proche').expect(201)).body as { id: string };
     const tag = await prisma.tag.create({ data: { name: 'Sentier', slug: 'sentier-9e' } });
     const image = await addMedia();
     const records = await prisma.article.findMany({

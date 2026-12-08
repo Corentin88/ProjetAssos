@@ -48,11 +48,14 @@ export interface User {
 }
 
 export type CategoryVisual = { icon: string; mediaId?: never } | { mediaId: string; icon?: never }
+export type CategoryNavigationGroup = 'SECTIONS' | 'ARCHIVES' | 'INDEPENDENT'
 
 export interface Category {
   id: string
   nom: string
   slug: string
+  navigationGroup: CategoryNavigationGroup
+  displayOrder: number
   articleCount?: number
   mediaCount?: number
   visual?: CategoryVisual | null
