@@ -16,6 +16,8 @@ import {
 // Doivent rester alignés sur worker.mjs (constantes non exportées).
 const maxActive = 2;
 const maxWaiting = 16;
+const maxRefusing = 4;
+const refusalLingerMs = 1000;
 const statusName = Object.fromEntries(Object.entries(status).map(([name, code]) => [code, name]));
 const started = performance.now();
 let checks = 0;
@@ -323,6 +325,9 @@ async function sizeMismatch() {
 
 async function availability() {
   // Requêtes mêlées en parallèle : plus nombreuses que les conversions actives, servies malgré les échecs.
+  // Un échantillonnage de /proc vérifie qu'au plus maxActive outils poppler tournent en même temps.
+  let busiest = 0;
+  const sampler = setInterval(() => { busiest = Math.max(busiest, popplerProcesses().length); }, 2);
   const outcomes = await Promise.all([
     call(operation.page, 1, valid),
     call(operation.page, 1, Buffer.from('pas un PDF')),
@@ -335,8 +340,10 @@ async function availability() {
   ]);
   assert.deepEqual(outcomes.map(outcome => statusName[outcome.code]),
     ['ok', 'invalid', 'ok', 'invalid', 'ok', 'missingPage', 'unreadable', 'ok']);
+  clearInterval(sampler);
+  assert.ok(busiest >= 1 && busiest <= maxActive, `${busiest} processus poppler simultanés`);
   assertImage(decodePng(outcomes[7].data), pageSizes[2], renderDimension[operation.page], blue, 'page 3 après les échecs');
-  step('8 requêtes simultanées, valides et invalides : chacune reçoit sa réponse');
+  step(`8 requêtes simultanées, valides et invalides : chacune reçoit sa réponse, au plus ${busiest} conversion(s) simultanée(s)`);
 
   assertImage(await render(operation.page, 2, valid), pageSizes[1], renderDimension[operation.page], green, 'après échec');
   step('conversion valide réussie juste après un PDF invalide');
@@ -351,18 +358,68 @@ function openIdle() {
   });
 }
 
+/** Client qui lit le refus mais ne ferme jamais : il occupe une place de la marge jusqu'à la fermeture forcée. */
+function stubbornRefusal() {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ path: socketPath, allowHalfOpen: true });
+    const received = [];
+    socket.on('data', chunk => received.push(chunk));
+    socket.once('end', () => resolve({ socket, data: Buffer.concat(received) }));
+    socket.once('error', reject);
+    socket.once('connect', () => socket.write(frame(operation.info, 0, valid.length)));
+  });
+}
+
+/** Une écriture révèle si le worker a refermé la connexion (EPIPE ou ECONNRESET). */
+function closedByPeer(socket) {
+  return new Promise(resolve => {
+    socket.removeAllListeners('error');
+    socket.once('error', error => resolve(error.code));
+    socket.once('close', () => resolve('fermée'));
+    const probe = Buffer.alloc(64 * 1024);
+    socket.write(probe, first => first ? resolve(first.code) : socket.write(probe, second => resolve(second?.code ?? null)));
+  });
+}
+
 async function saturation() {
   // Connexions ouvertes sans en-tête : 2 occupent les conversions actives, 16 la file d'attente.
   const idle = [];
   for (let index = 0; index < maxActive + maxWaiting; index++) idle.push(await openIdle());
   await delay(300);
-  const refused = await exchange([frame(operation.info, 0, valid.length), valid], { timeoutMs: 5000 });
-  assert.ok(refused.seconds < 2, 'refus immédiat');
-  // Le plafond de connexions de Node ferme la connexion avant le code du worker : pas de trame.
-  // Une trame « unavailable » serait également conforme ; le client de l'API traduit les deux en 503.
-  if (refused.data.length) assert.equal(statusName[reply(refused).code], 'unavailable');
-  const mode = refused.data.length ? 'trame unavailable' : `connexion fermée sans réponse${refused.error ? ` (${refused.error})` : ''}`;
-  step(`${maxActive} actives + ${maxWaiting} en attente : la requête suivante est refusée (${mode})`);
+  // Requête excédentaire envoyant son PDF, comme le client de l'API : la trame arrive malgré l'envoi en cours.
+  for (let index = 0; index < 3; index++) {
+    const refused = await exchange([frame(operation.info, 0, valid.length), valid], { timeoutMs: 5000 });
+    assert.ok(refused.seconds < 2, 'refus immédiat');
+    assert.equal(statusName[reply(refused).code], 'unavailable', `trame unavailable attendue (${refused.error ?? 'sans erreur'})`);
+  }
+  step(`${maxActive} actives + ${maxWaiting} en attente : chaque requête suivante reçoit la trame unavailable`);
+
+  // Rafale : la répartition dépend de l'ordonnancement, jamais l'issue. Aucune requête n'est acceptée ni bloquée.
+  const burst = await Promise.all(Array.from({ length: maxRefusing * 3 }, () =>
+    exchange([frame(operation.info, 0, valid.length), valid], { timeoutMs: 5000 })));
+  const framed = burst.filter(result => result.data.length);
+  for (const result of framed) assert.equal(statusName[reply(result).code], 'unavailable');
+  assert.ok(burst.every(result => result.seconds < 3), 'aucune connexion bloquée');
+  step(`rafale de ${burst.length} requêtes : ${framed.length} trame(s) unavailable, `
+    + `${burst.length - framed.length} fermeture(s) sans réponse, aucune acceptée`);
+
+  // Limite absolue : 4 clients muets occupent la marge de refus ; la connexion suivante est fermée par Node.
+  const holders = await Promise.all(Array.from({ length: maxRefusing }, () => stubbornRefusal()));
+  for (const holder of holders) assert.equal(statusName[reply(holder).code], 'unavailable');
+  const dropped = await exchange([frame(operation.info, 0, valid.length), valid], { timeoutMs: 5000 });
+  assert.equal(dropped.data.length, 0, 'connexion au-delà de la limite absolue fermée sans réponse');
+  step(`limite absolue de ${maxActive + maxWaiting + maxRefusing} connexions : la suivante est fermée sans réponse (${dropped.error ?? 'fin de flux'})`);
+  // Le worker referme lui-même les refus restés ouverts, après refusalLingerMs.
+  await delay(refusalLingerMs + 300);
+  const outcomes = await Promise.all(holders.map(({ socket }) => closedByPeer(socket)));
+  assert.ok(outcomes.every(Boolean), `refus encore ouverts : ${outcomes}`);
+  for (const { socket } of holders) socket.destroy();
+  step(`refus non fermés par le client : fermés par le worker en moins de ${refusalLingerMs + 300} ms (${[...new Set(outcomes)]})`);
+  assert.equal(statusName[reply(await exchange([frame(operation.info, 0, valid.length), valid])).code], 'unavailable');
+  step('marge de refus libérée : nouvelle trame unavailable');
+
+  // Les connexions en attente n'ont pas été évincées par les refus.
+  assert.ok(idle.every(socket => !socket.destroyed), 'connexions en attente conservées');
   for (const socket of idle) socket.destroy();
   await expectClean('après libération de la file');
   assert.equal((await call(operation.info, 0, valid)).data.readUInt32BE(0), 3);

@@ -21,6 +21,11 @@ export const documentPreviewLabel: Record<DocumentPreviewStatus, string> = {
   FAILED: 'Prévisualisation indisponible',
 }
 
+// Cause d'échec exposée par l'API (dépassement de 200 pages) : relancer la conversion n'y changerait rien.
+type DocumentPreviewFailure = 'too-many-pages'
+const documentPageLimitMessage =
+  'Ce document dépasse la limite autorisée de 200 pages. Veuillez le raccourcir ou le diviser en plusieurs documents.'
+
 type TextPreview =
   | { kind: 'txt'; text: string; totalPages: number }
   | { kind: 'csv'; rows: string[][]; total: number; totalPages: number; firstRow: number }
@@ -59,12 +64,14 @@ function DocumentTextReader({ path }: { path: string }) {
 export function DocumentActions({ path, title, extension, blocked, onRetry }: {
   path: string; title: string; extension: string; blocked?: boolean; onRetry?: () => Promise<unknown>
 }) {
-  const { data, error, refresh } = useResource<{ status: DocumentPreviewStatus; originalName: string | null }>(blocked ? undefined : `${path}/status`, true)
+  const { data, error, refresh } = useResource<{ status: DocumentPreviewStatus; originalName: string | null; failure?: DocumentPreviewFailure }>(
+    blocked ? undefined : `${path}/status`, true)
   const [opened, setOpened] = useState(false)
   const viewButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const status = data?.status
+  const tooLong = status === 'FAILED' && data?.failure === 'too-many-pages'
   useEffect(() => {
     if (status !== 'PENDING' && status !== 'PROCESSING') return
     const timer = window.setTimeout(() => { void refresh() }, 5000)
@@ -100,9 +107,11 @@ export function DocumentActions({ path, title, extension, blocked, onRetry }: {
       <Button size="petit" variant="secondaire" disabled={busy} onClick={() => void act(download)} aria-label={`Télécharger ${title}`}>
         <Download className="size-4" aria-hidden="true" /> Télécharger
       </Button>
-      {status === 'FAILED' && onRetry && <Button size="petit" variant="secondaire" disabled={busy}
+      {status === 'FAILED' && onRetry && !tooLong && <Button size="petit" variant="secondaire" disabled={busy}
         onClick={() => void act(async () => { await onRetry(); await refresh() })}>Relancer la conversion</Button>}
     </div>
+    {/* onRetry n'est fourni que par la bibliothèque d'administration : le lecteur public garde le libellé neutre. */}
+    {tooLong && onRetry && <Alert kind="erreur" title="Aperçu impossible">{documentPageLimitMessage}</Alert>}
     {extension === 'csv' && <p className="text-sm text-mist">Un tableur peut exécuter les formules du CSV original. L’aperçu les affiche comme du texte.</p>}
     {actionError && <Alert kind="erreur" title="Action impossible">{actionError}</Alert>}
     {/* Ouverture directe du lecteur agrandi : pas d'aperçu réduit intermédiaire. */}

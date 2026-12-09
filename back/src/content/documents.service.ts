@@ -11,7 +11,7 @@ import { documentStorageDirectory, storedFilePath } from '../storage-paths.js';
 import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
 import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
 import { documentWorkerSocket } from '../config/runtime.module.js';
-import { DocumentRejectedError, documentSizeLimit, isDocumentExtension, isTextDocument, textPreview, validatedDocument } from './document-input.js';
+import { DocumentPageLimitError, DocumentRejectedError, documentSizeLimit, isDocumentExtension, isTextDocument, textPreview, validatedDocument } from './document-input.js';
 import type { DocumentUpload } from './document-input.js';
 import { inspectDocument } from './document-worker.js';
 import { pdfDisposition, pdfMime, validatePdfUpload } from './pdf-document.js';
@@ -41,6 +41,8 @@ export function documentListItem(media: Pick<Media, 'id' | 'name' | 'createdAt' 
 
 type DocumentReference = { articleId: string; blockId: string };
 const maxAttempts = 3;
+// Valeur de last_error (40 caractères au plus) exposée au client pour expliquer l'échec de l'aperçu.
+const documentPageLimitFailure = 'too-many-pages';
 // Supérieur à la somme des délais de conversion et des contrôles structurels du PDF.
 const leaseMs = 180_000;
 
@@ -127,7 +129,11 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
       include: { media: true },
     });
     if (!document) throw new NotFoundException();
-    if (mode === 'status') return { status: document.previewStatus, originalName: document.media.originalName };
+    // Seul le dépassement de pages est exposé : la cause, actionnable par l'administrateur, ne révèle rien d'interne.
+    if (mode === 'status') return {
+      status: document.previewStatus, originalName: document.media.originalName,
+      ...(document.previewStatus === 'FAILED' && document.lastError === documentPageLimitFailure && { failure: documentPageLimitFailure }),
+    };
     if (mode === 'file') {
       const { file, size } = await openStoredFile(resolveDocumentPath(document.media.path), documentSizeLimit(document.extension))
         .catch(() => { throw new NotFoundException(); });
@@ -201,18 +207,24 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
       });
       if (!saved.count) await unlink(resolveDocumentPath(path)).catch(() => {});
     } catch (error) {
-      const blocked = validatingOriginal && error instanceof DocumentRejectedError;
+      // Un refus du worker sur l'original le bloque ; un aperçu trop long laisse l'original disponible.
+      const tooLong = error instanceof DocumentPageLimitError;
+      const blocked = validatingOriginal && error instanceof DocumentRejectedError && !tooLong;
       if (path) {
         const key = path;
         const saved = await this.prisma.documentMedia.findUnique({ where: { previewPath: key }, select: { mediaId: true } }).catch(() => undefined);
         if (saved === null) await unlink(resolveDocumentPath(key)).catch(() => {});
         if (saved) return;
       }
-      this.logger.warn({ event: blocked ? 'document_bloque_apres_controle' : 'apercu_document_indisponible', mediaId: candidate.mediaId });
+      this.logger.warn({
+        event: tooLong ? 'apercu_document_trop_long' : blocked ? 'document_bloque_apres_controle' : 'apercu_document_indisponible',
+        mediaId: candidate.mediaId,
+      });
       await this.prisma.documentMedia.updateMany({
         where: ownsLease,
         data: {
-          previewStatus: 'FAILED', claimedAt: null, lastError: blocked ? 'unsafe-original' : 'preview-failed',
+          previewStatus: 'FAILED', claimedAt: null,
+          lastError: tooLong ? documentPageLimitFailure : blocked ? 'unsafe-original' : 'preview-failed',
           ...(blocked && { blockedAt: new Date() }),
         },
       });

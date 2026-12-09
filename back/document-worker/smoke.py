@@ -12,7 +12,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from validation import ACTIVE, CORRUPT, EMBEDDED, ENCRYPTED, LIMITS, STRUCTURE
+from validation import ACTIVE, CORRUPT, EMBEDDED, ENCRYPTED, LIMITS, PAGES, STRUCTURE
 from worker import HEADER, MAGIC, MAX_BYTES, MAX_PAGES, REPLY, SOCKET, read_exact
 
 
@@ -106,7 +106,7 @@ def failures(work, originals):
     assert healthy() and work_directories() == []
     print(f"interruption de l'envoi puis client muet : statut 2 après {seconds:.1f} s, service disponible", flush=True)
 
-    # Au-delà de MAX_PAGES pages, LibreOffice convertit puis l'aperçu produit est refusé (statut 2).
+    # Au-delà de MAX_PAGES pages, LibreOffice convertit puis l'aperçu est refusé avec le motif PAGES (statut 1).
     break_style = ('<style:style style:name="Saut" style:family="paragraph"><style:paragraph-properties '
                    'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:break-before="page"/></style:style>')
 
@@ -124,9 +124,9 @@ def failures(work, originals):
     beyond = long_document(MAX_PAGES + 1)
     assert request(1, "odt", beyond)[0] == 0, "validation du document long"
     start = time.monotonic()
-    assert request(2, "odt", beyond) == (2, b""), "aperçu de plus de 200 pages"
+    assert request(2, "odt", beyond) == (1, bytes([PAGES])), "aperçu de plus de 200 pages"
     assert work_directories() == [], work_directories()
-    print(f"aperçu de {MAX_PAGES} pages produit ; {MAX_PAGES + 1} pages refusé (statut 2) en "
+    print(f"aperçu de {MAX_PAGES} pages produit ; {MAX_PAGES + 1} pages refusé (motif {PAGES}) en "
           f"{time.monotonic() - start:.2f} s, /tmp nettoyé", flush=True)
 
     status, pdf = request(2, "docx", docx)

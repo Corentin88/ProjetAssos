@@ -8,6 +8,17 @@ export class DocumentRejectedError extends HttpException {
   }
 }
 
+/**
+ * Aperçu de plus de 200 pages : refus métier constaté après conversion. L'original reste sûr et téléchargeable,
+ * il n'est donc pas bloqué comme un document dangereux.
+ */
+export class DocumentPageLimitError extends DocumentRejectedError {
+  constructor() {
+    super('Ce document dépasse la limite autorisée de 200 pages. Veuillez le raccourcir ou le diviser en plusieurs documents.',
+      HttpStatus.UNPROCESSABLE_ENTITY);
+  }
+}
+
 export const documentMaxBytes = 20 * 1024 * 1024;
 // Les présentations embarquent souvent photos et vidéos : 50 Mio, accordés selon l'extension puis
 // confirmés par le worker, qui exige une vraie structure de présentation.

@@ -5,7 +5,7 @@ import type { Principal, SessionService } from '../auth/session.service.js';
 import type { PrismaService } from '../prisma/prisma.module.js';
 import { readStoredFile, writeStoredFileDurably } from '../stored-file.js';
 import { contentLog, lockAdmin } from './content.shared.js';
-import { DocumentRejectedError } from './document-input.js';
+import { DocumentPageLimitError, DocumentRejectedError } from './document-input.js';
 import { inspectDocument } from './document-worker.js';
 import { DocumentsService, resolveDocumentPath } from './documents.service.js';
 import { pdfPageCount } from './pdf-render.js';
@@ -186,6 +186,34 @@ describe('Gestion des documents et de leurs aperçus', () => {
     });
     expect(unlink).not.toHaveBeenCalled();
     expect(writeStoredFileDurably).not.toHaveBeenCalled();
+  });
+
+  it('signale un aperçu de plus de 200 pages sans bloquer l’original', async () => {
+    vi.mocked(inspectDocument).mockRejectedValue(new DocumentPageLimitError());
+    // Retourne l'espion déjà posé dans beforeEach.
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    context.service.onModuleInit();
+    await tick();
+    expect(context.documentMedia.updateMany).toHaveBeenLastCalledWith({
+      where: { mediaId: candidate.mediaId, previewStatus: 'PROCESSING', claimedAt: expect.any(Date) },
+      data: { previewStatus: 'FAILED', claimedAt: null, lastError: 'too-many-pages' },
+    });
+    expect(warn).toHaveBeenCalledWith({ event: 'apercu_document_trop_long', mediaId: candidate.mediaId });
+    expect(writeStoredFileDurably).not.toHaveBeenCalled();
+    expect(unlink).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['FAILED', 'too-many-pages', { failure: 'too-many-pages' }],
+    ['FAILED', 'preview-failed', {}],
+    ['FAILED', 'unsafe-original', {}],
+    ['PENDING', 'too-many-pages', {}],
+  ] as const)('expose seulement le dépassement de pages dans le statut (%s, %s)', async (previewStatus, lastError, extra) => {
+    context.documentMedia.findFirst.mockResolvedValueOnce({
+      ...candidate, previewStatus, lastError, media: { ...candidate.media, originalName: 'long.odt' },
+    });
+    await expect(context.service.access(candidate.mediaId, 'status', undefined))
+      .resolves.toStrictEqual({ status: previewStatus, originalName: 'long.odt', ...extra });
   });
 
   it('refuse un résultat invalide avant son stockage et conserve l’original', async () => {
