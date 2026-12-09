@@ -44,8 +44,9 @@ for (const [file, label] of requested.length ? reports.filter(([name]) => reques
     const executed = new Set(result.testResults
       .filter((suite) => suite.assertionResults.some((test) => test.status === 'passed'))
       .map((suite) => basename(suite.name)));
-    if (suites.length < 13 || passed < 102 || suites.some((suite) => !executed.has(suite))) {
-      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 13 suites et 102 tests réussis).');
+    // Minimum relevé au lot 6D.2 (135 tests réussis dans 13 suites) : un test retiré ou non exécuté est signalé.
+    if (suites.length < 13 || passed < 135 || suites.some((suite) => !executed.has(suite))) {
+      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 13 suites et 135 tests réussis).');
     }
   }
 }
@@ -56,14 +57,19 @@ if (!requested.length) {
   const summary = join(coverage, 'fusion', 'coverage-summary.json');
   if (existsSync(summary)) {
     const { total } = readJson(summary);
-    console.log('| Mesure | Couvertes / Total | Couverture |');
-    console.log('| --- | ---: | ---: |');
+    // Seuils anti-régression, quelques points sous la mesure du lot 6D.2 (lignes 64,7 %, branches 78,2 %,
+    // fonctions 64,8 %, instructions 63,5 %) : une baisse nette échoue, une variation ordinaire passe.
+    // Aucun fichier n'est exclu du périmètre `src/**/*.ts`.
+    const thresholds = { lines: 62, branches: 75, functions: 62, statements: 61 };
+    console.log('| Mesure | Couvertes / Total | Couverture | Seuil |');
+    console.log('| --- | ---: | ---: | ---: |');
     for (const [key, label] of [
       ['lines', 'Lignes'], ['branches', 'Branches'],
       ['functions', 'Fonctions'], ['statements', 'Instructions'],
     ]) {
       const { covered, total: count, pct } = total[key];
-      console.log(`| ${label} | ${covered} / ${count} | ${pct} % |`);
+      console.log(`| ${label} | ${covered} / ${count} | ${pct} % | ${thresholds[key]} % |`);
+      if (pct < thresholds[key]) errors.push(`Couverture ${label.toLowerCase()} ${pct} % sous le seuil de ${thresholds[key]} %.`);
     }
   } else {
     errors.push('La couverture cumulée est indisponible.');
