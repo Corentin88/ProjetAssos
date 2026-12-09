@@ -103,16 +103,25 @@ async function prepare() {
   const prisma = prismaClient();
   try {
     const passwordHash = await hashPassword(process.env.E2E_ACCOUNT_PASSWORD);
-    for (const account of Object.values(dataset.accounts)) {
+    for (const account of [...Object.values(dataset.accounts), ...dataset.paginationAccounts]) {
       await prisma.user.create({ data: {
         email: account.email, passwordHash, role: account.role,
         profile: { create: { firstName: account.firstName, lastName: account.lastName } },
       } });
     }
+    // Entrées de journal datées et identifiables : pagination et suppression filtrée sans toucher aux autres.
+    const { id: adminId } = await prisma.user.findUniqueOrThrow({ where: { email: dataset.accounts.admin.email } });
+    const { count, marker, month } = dataset.journalFixtures;
+    await prisma.activityLog.createMany({ data: Array.from({ length: count }, (_, index) => ({
+      userId: adminId, action: 'UPDATE', target: 'DECORATION',
+      description: `${marker} n° ${String(index + 1).padStart(2, '0')}.`,
+      createdAt: new Date(`${month}-${String(index + 1).padStart(2, '0')}T09:00:00Z`),
+    })) });
     const rows = dataset.traffic.flatMap(({ page, pageViews, visits }) =>
       pageViews.map((views, index) => ({ day: parisDay(index + 1), page, articleKey: '', pageViews: views, visits: visits[index] })));
     await prisma.trafficDaily.createMany({ data: rows });
-    console.log(`Comptes fictifs : ${Object.keys(dataset.accounts).length} ; fréquentation : ${rows.length} lignes.`);
+    console.log(`Comptes fictifs : ${Object.keys(dataset.accounts).length} + ${dataset.paginationAccounts.length} de pagination ;`
+      + ` journal : ${count} entrées datées ; fréquentation : ${rows.length} lignes.`);
   } finally {
     await prisma.$disconnect();
   }
@@ -254,6 +263,7 @@ async function content() {
   const member = await login(dataset.accounts.member);
   const root = await api('POST', `/articles/${created.trail.id}/comments`, { token: member, json: { contenu: dataset.comments.root } });
   await api('POST', `/articles/${created.assembly.id}/comments`, { token: member, json: { contenu: dataset.comments.assembly } });
+  await api('POST', `/articles/${created.assembly.id}/comments`, { token: member, json: { contenu: dataset.comments.moderation } });
   const replier = await login(dataset.accounts.replier);
   await api('POST', `/articles/${created.trail.id}/comments`, { token: replier, json: { contenu: dataset.comments.reply, parentId: root.id } });
 

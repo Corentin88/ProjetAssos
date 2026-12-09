@@ -9,6 +9,35 @@ export const accounts = {
   // Réservé aux scénarios de courriel (réinitialisation, liens) : jamais utilisé pour se connecter en parallèle.
   mail: { email: 'david.petit@projetassos.test', firstName: 'David', lastName: 'Petit', role: 'USER' },
   suspended: { email: 'emile.leroy@projetassos.test', firstName: 'Émile', lastName: 'Leroy', role: 'USER' },
+  // Comptes dédiés à un seul scénario fonctionnel : les modifications de l'un n'influencent jamais les autres.
+  resetter: { email: 'fanny.reinit@projetassos.test', firstName: 'Fanny', lastName: 'Reinit', role: 'USER' },
+  profile: { email: 'gabriel.profil@projetassos.test', firstName: 'Gabriel', lastName: 'Profil', role: 'USER' },
+  password: { email: 'helene.motdepasse@projetassos.test', firstName: 'Hélène', lastName: 'Motdepasse', role: 'USER' },
+  sessions: { email: 'ines.sessions@projetassos.test', firstName: 'Inès', lastName: 'Sessions', role: 'USER' },
+  author: { email: 'jules.auteur@projetassos.test', firstName: 'Jules', lastName: 'Auteur', role: 'USER' },
+  responder: { email: 'karine.reponse@projetassos.test', firstName: 'Karine', lastName: 'Reponse', role: 'USER' },
+  promoted: { email: 'louis.role@projetassos.test', firstName: 'Louis', lastName: 'Role', role: 'USER' },
+  toSuspend: { email: 'manon.suspension@projetassos.test', firstName: 'Manon', lastName: 'Suspension', role: 'USER' },
+  keyboard: { email: 'noe.clavier@projetassos.test', firstName: 'Noé', lastName: 'Clavier', role: 'USER' },
+};
+
+/** Comptes de remplissage pour la pagination de l'administration (jamais connectés). */
+export const paginationAccounts = Array.from({ length: 12 }, (_, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  return { email: `pagination.${number}@projetassos.test`, firstName: 'Pagination', lastName: `Membre ${number}`, role: 'USER' };
+});
+
+/** Invitation créée par l'administration pendant la recette (l'adresse n'existe pas dans le seed). */
+export const invitation = { email: 'nina.invitee@projetassos.test', firstName: 'Nina', lastName: 'Invitee' };
+
+/**
+ * Entrées de journal propres aux scénarios de pagination et de suppression filtrée : datées de janvier 2026,
+ * de type « Décoration », elles se distinguent de toutes les entrées produites par le seed et par les tests.
+ */
+export const journalFixtures = {
+  count: 25,
+  marker: 'Réglage de décoration de recette',
+  month: '2026-01',
 };
 
 export const association = {
@@ -49,6 +78,8 @@ export const articles = {
 
 export const comments = {
   root: 'Très belle sortie, le parcours était bien balisé.',
+  // Commentaire réservé au scénario de modération (modifié puis supprimé par l'administration).
+  moderation: 'Commentaire à modérer pendant la recette.',
   reply: 'Merci Bruno, rendez-vous à la prochaine sortie !',
   assembly: 'Merci pour ce compte rendu détaillé.',
 };

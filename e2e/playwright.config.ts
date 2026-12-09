@@ -36,8 +36,18 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'off',
   },
-  // Chromium seul pour l'instant ; Firefox, WebKit, mobiles et PWA s'ajouteront ici comme projets distincts.
+  // Chromium porte la recette complète ; les autres projets ne rejouent que des scénarios étiquetés.
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, grepInvert: /@mobile|@pwa|@navigateurs/ },
+    // Profil mobile émulé dans Chromium (viewport, tactile) : pas une validation sur un vrai téléphone.
+    { name: 'mobile-chromium', use: { ...devices['Pixel 7'] }, grep: /@mobile/ },
+    // Service worker autorisé uniquement ici ; il reste bloqué dans toutes les recettes fonctionnelles.
+    // Chromium refuse d'enregistrer un worker servi avec un certificat non reconnu (autorité locale de Caddy) :
+    // l'option ne concerne que ce navigateur de test, jamais l'application ni le serveur.
+    { name: 'pwa-chromium', use: { ...devices['Desktop Chrome'], serviceWorkers: 'allow',
+      launchOptions: { args: ['--ignore-certificate-errors'] } }, grep: /@pwa/ },
+    // Smoke multinavigateur ciblé (étiquette @navigateurs), lancé explicitement : npm run test:browsers.
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, grep: /@navigateurs/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, grep: /@navigateurs/ },
   ],
 });

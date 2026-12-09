@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { e2eProject, readState, statePath } from './state.mjs';
+import { resetPacing } from '../tests/support/quotas.mjs';
 
 const e2eDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(e2eDirectory, '..');
@@ -110,7 +111,11 @@ const commands = {
     await timed('Construction des images', () => compose(state, ['build', 'back', 'front', 'migrate', 'pdf-worker', 'document-worker']));
     await timed('Démarrage de PostgreSQL', () => compose(state, ['up', '-d', '--wait', '--wait-timeout', '120', 'db']));
     await timed('Migrations', () => compose(state, ['--profile', 'operations', 'run', '--rm', '--no-deps', 'migrate']));
-    await timed('Démarrage des services', () => compose(state, ['up', '-d', '--wait', '--wait-timeout', '180', ...services.filter(name => name !== 'db')]));
+    // Certificats Mailpit créés ou renouvelés (échéance proche) : Mailpit et le backend doivent être recréés.
+    const tls = compose(state, ['run', '--rm', '--no-deps', 'mail-tls'], { capture: true });
+    const renewed = tls.stdout.includes('[mail-tls]');
+    await timed('Démarrage des services', () => compose(state, ['up', '-d', '--wait', '--wait-timeout', '180',
+      ...(renewed ? ['--force-recreate'] : []), ...services.filter(name => name !== 'db')]));
     console.log(`[e2e] Application : https://${state.PUBLIC_DOMAIN}/  —  Mailpit : http://127.0.0.1:${state.E2E_MAILPIT_PORT}/`);
   },
 
@@ -122,6 +127,8 @@ const commands = {
       compose(state, ['--profile', 'e2e-tools', 'run', '--rm', '--no-deps', 'seed', 'prepare']);
     });
     await timed('Redémarrage du backend', () => compose(state, ['up', '-d', '--wait', '--wait-timeout', '120', 'back', 'front']));
+    // Backend redémarré : compteurs de quotas vides ; base remise à zéro : sessions enregistrées caduques.
+    resetPacing();
     await timed('Seed (API)', () => compose(state, ['--profile', 'e2e-tools', 'run', '--rm', '--no-deps', 'seed', 'content']));
   },
 
