@@ -74,7 +74,13 @@ jobs:
       - run: npm run build
         env:
           VITE_API_URL: /api/v1
-      - run: npm test
+      - name: Tests de logique pure (node --test)
+        run: npm test
+      - name: Vérifier TypeScript des tests de composants
+        run: npm run typecheck:tests
+      # Couverture informative, limitée à src/components et src/lib : aucun seuil bloquant.
+      - name: Tests de composants React (Vitest, jsdom)
+        run: npm run test:components:coverage
       - name: Audit npm (production et développement)
         run: npm audit --audit-level=high
 
@@ -185,7 +191,7 @@ jobs:
             --health-cmd 'PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtw -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null' \
             --health-interval 2s --health-timeout 3s --health-retries 25 \
             postgres:18.7-trixie
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             case "$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER")" in
               healthy)
                 binding=$(docker port "$PG_CONTAINER" 5432/tcp)
@@ -289,7 +295,8 @@ jobs:
     needs: routing
     if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Recette Playwright comprise : construction, smoke de production, puis E2E sur les mêmes couches en cache.
+    timeout-minutes: 60
     env:
       COMPOSE_PROJECT_NAME: projetassos-ci-smoke
       PUBLIC_DOMAIN: localhost
@@ -367,3 +374,81 @@ jobs:
             ${{ runner.temp }}/migrations.log
           retention-days: 7
           overwrite: true
+
+      # Recette Playwright dans le même job : les images ne sont pas partagées entre jobs, mais ce runner
+      # possède déjà le cache BuildKit du smoke ; la construction E2E réutilise ces couches au lieu de tout
+      # reconstruire sur un autre runner. Projet Compose distinct (projetassos-e2e), identifiants aléatoires
+      # générés par e2e/scripts/env.mjs, Mailpit comme seul relais SMTP, aucune sortie Internet du backend.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Installer les dépendances Playwright
+        working-directory: e2e
+        run: npm ci --no-audit
+      - name: Cache des navigateurs Playwright
+        id: navigateurs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Installer les navigateurs et leurs dépendances système
+        working-directory: e2e
+        timeout-minutes: 8
+        run: |
+          if [[ '${{ steps.navigateurs.outputs.cache-hit }}' == 'true' ]]; then
+            npm exec -- playwright install-deps chromium firefox webkit
+          else
+            npm exec -- playwright install --with-deps chromium firefox webkit
+          fi
+      - name: Démarrer l'environnement E2E isolé
+        working-directory: e2e
+        timeout-minutes: 15
+        env:
+          COMPOSE_PROJECT_NAME: projetassos-e2e
+        run: |
+          npm run env:up
+          # Mots de passe et secret JWT de l'état E2E masqués dans les journaux GitHub (jamais affichés).
+          while IFS='=' read -r name value; do
+            if [[ "$name" =~ (PASSWORD|SECRET)$ ]]; then printf '::add-mask::%s\n' "$value"; fi
+          done < .state/e2e.env
+      # Seed puis toutes les campagnes : Chromium (fonctionnel, accessibilité), mobile, PWA, Firefox et WebKit.
+      - name: Recette Playwright
+        working-directory: e2e
+        timeout-minutes: 25
+        env:
+          COMPOSE_PROJECT_NAME: projetassos-e2e
+        run: npm test
+      - name: Journaux de l'environnement E2E
+        if: failure()
+        working-directory: e2e
+        env:
+          COMPOSE_PROJECT_NAME: projetassos-e2e
+        run: npm run env:logs > "$RUNNER_TEMP/e2e-compose.log" 2>&1 || true
+      # Rapports conservés : comptes et mots de passe fictifs, propres à cette exécution et détruits ensuite.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('e2e/playwright-report/index.html') != '' }}
+        with:
+          name: rapport-playwright
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-e2e
+          path: ${{ runner.temp }}/e2e-compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+      - name: Nettoyer l'environnement E2E
+        if: always()
+        timeout-minutes: 3
+        working-directory: e2e
+        env:
+          COMPOSE_PROJECT_NAME: projetassos-e2e
+        run: |
+          if [[ -f .state/e2e.env ]]; then npm run env:clean; fi
