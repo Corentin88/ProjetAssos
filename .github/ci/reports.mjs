@@ -44,8 +44,8 @@ for (const [file, label] of requested.length ? reports.filter(([name]) => reques
     const executed = new Set(result.testResults
       .filter((suite) => suite.assertionResults.some((test) => test.status === 'passed'))
       .map((suite) => basename(suite.name)));
-    if (suites.length < 11 || passed < 102 || suites.some((suite) => !executed.has(suite))) {
-      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 11 suites et 102 tests réussis).');
+    if (suites.length < 13 || passed < 102 || suites.some((suite) => !executed.has(suite))) {
+      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 13 suites et 102 tests réussis).');
     }
   }
 }
