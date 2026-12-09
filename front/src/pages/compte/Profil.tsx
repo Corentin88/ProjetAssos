@@ -346,9 +346,14 @@ export function Profil() {
         </dl>
         <p className="mt-4 flex items-start gap-2 text-[0.9375rem] text-mist">
           <Info aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-          La gestion des appareils et des sessions actives n'est pas exposée aux utilisateurs. Un
-          avatar du site peut être retiré par un administrateur, qui ne choisit jamais une
-          identité à votre place.
+          <span>
+            Pour voir les appareils connectés à votre compte ou les déconnecter, ouvrez{' '}
+            <Link to="/mon-compte/securite" className="font-bold text-forest underline underline-offset-4">
+              Mes appareils et connexions
+            </Link>{' '}
+            dans Sécurité et connexion. Un avatar du site peut être retiré par un administrateur, qui ne
+            choisit jamais une identité à votre place.
+          </span>
         </p>
         {user.avatar.type === 'image' ? (
           <div className="mt-2 text-[0.9375rem]">
