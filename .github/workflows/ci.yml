@@ -121,6 +121,15 @@ jobs:
             --outputFile.json=coverage/rapports/simules.json --outputFile.blob=coverage/blobs/simules.json \
             --coverage --coverage.include='src/**/*.ts' --coverage.reporter=json \
             --coverage.reportsDirectory=coverage/brut/simules --coverage.reportOnFailure
+      # Sous Linux, aucun test n'a de raison d'être ignoré : un test ignoré fait échouer ce job,
+      # avec son nom, sans attendre la fusion des couvertures.
+      - name: Tester le contrôle des rapports Vitest
+        working-directory: .
+        run: node --test .github/ci/vitest-report.test.mjs
+      - name: Refuser les tests unitaires et simulés ignorés
+        if: '!cancelled()'
+        working-directory: .
+        run: node .github/ci/reports.mjs unitaires simules
       - name: Audit npm (production et développement)
         if: '!cancelled()'
         run: npm audit --audit-level=high
