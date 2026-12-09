@@ -200,7 +200,10 @@ export function MediaImport({ library, type = 'IMAGE', maxFiles, embedded = fals
             )
             onUploaded?.({ ...media, preview })
           } else if (entry.type === 'DOCUMENT') {
-            onUploaded?.(await uploadDocument(entry.file, entry.name.trim() || entry.file.name, destination || undefined))
+            // Envoi hors de l'appel optionnel : `onUploaded?.(await …)` n'évaluerait pas l'envoi sans rappel
+            // (cas de la médiathèque), et le document serait affiché « Accepté » sans avoir été importé.
+            const document = await uploadDocument(entry.file, entry.name.trim() || entry.file.name, destination || undefined)
+            onUploaded?.(document)
           } else if (entry.type === 'PDF') {
             const pdf = await uploadPdf(entry.file, entry.name.trim() || entry.file.name, destination || undefined)
             onUploaded?.(pdf)
