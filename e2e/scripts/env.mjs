@@ -35,6 +35,16 @@ function hex(bytes) {
   return randomBytes(bytes).toString('hex');
 }
 
+/**
+ * Mot de passe commun des comptes fictifs : 18 octets aléatoires encodés en base64url, soit 24 caractères
+ * et 144 bits d'entropie, sans aucune partie fixe. La politique ProjetAssos impose uniquement 12 à 128
+ * caractères ; l'alphabet base64url (A-Z, a-z, 0-9, « - », « _ ») reste sûr dans le fichier d'état lu par
+ * Docker Compose, le seed et Playwright (ni espace, ni guillemet, ni « $ »).
+ */
+function generateAccountPassword() {
+  return randomBytes(18).toString('base64url');
+}
+
 /** Crée l'état local (identifiants aléatoires propres aux E2E) s'il n'existe pas encore. */
 function ensureState() {
   if (existsSync(statePath)) return readState();
@@ -54,7 +64,7 @@ function ensureState() {
     MIGRATOR_DB_PASSWORD: hex(24),
     AUTH_JWT_SECRET: hex(32),
     // Mot de passe commun des comptes fictifs, jamais affiché : lu par le seed et par Playwright.
-    E2E_ACCOUNT_PASSWORD: `E2e-${hex(10)}-Aa1`,
+    E2E_ACCOUNT_PASSWORD: generateAccountPassword(),
   };
   writeFileSync(statePath, Object.entries(state).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o600 });
   console.log(`[e2e] État créé : ${statePath} (identifiants aléatoires, non versionnés).`);

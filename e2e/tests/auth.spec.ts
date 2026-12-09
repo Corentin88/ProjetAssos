@@ -5,6 +5,19 @@ import { accountNavigation, accounts, expect, login, secondContext, state, submi
 
 const refreshCookie = 'projetassos_refresh';
 
+/**
+ * Mot de passe aléatoire (Web Crypto, 128 bits, 32 caractères hexadécimaux) conforme à la longueur exigée
+ * (12 à 128 caractères) et garanti différent du mot de passe commun des comptes fictifs : un refus ne peut
+ * donc venir que de la valeur incorrecte, jamais d'une coïncidence ou d'une longueur invalide.
+ */
+function randomPasswordDifferentFromAccounts() {
+  let candidate: string;
+  do {
+    candidate = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  } while (candidate === state.E2E_ACCOUNT_PASSWORD);
+  return candidate;
+}
+
 async function logout(page: import('@playwright/test').Page) {
   await accountNavigation(page).getByRole('button', { name: 'Déconnexion' }).click();
   await expect(accountNavigation(page).getByRole('link', { name: 'Connexion' })).toBeVisible();
@@ -50,7 +63,8 @@ test.describe('Authentification', () => {
   });
 
   test('des identifiants incorrects sont refusés sans ouvrir de session', async ({ page, context }) => {
-    await submitLogin(page, accounts.member, { password: 'Mauvais-mot-de-passe-1' });
+    const wrongLoginPassword = randomPasswordDifferentFromAccounts();
+    await submitLogin(page, accounts.member, { password: wrongLoginPassword });
     await expect(page.getByRole('alert').filter({ hasText: 'Connexion impossible' })).toBeVisible();
     await expect(page.getByText('Vous êtes connecté.')).toHaveCount(0);
     expect((await context.cookies()).some(cookie => cookie.name === refreshCookie)).toBe(false);
@@ -163,9 +177,12 @@ test.describe('Mot de passe', () => {
     // Un mot de passe actuel erroné est refusé.
     await page.goto('/#/mon-compte/securite');
     const section = page.getByRole('region', { name: 'Mot de passe' });
-    await section.getByRole('textbox', { name: /^Mot de passe actuel/ }).fill('Pas-le-bon-mot-de-passe-1');
-    await section.getByRole('textbox', { name: /^Nouveau mot de passe/ }).fill('Nouveau-mot-de-passe-1');
-    await section.getByRole('textbox', { name: /^Confirmer le nouveau mot de passe/ }).fill('Nouveau-mot-de-passe-1');
+    const wrongCurrentPassword = randomPasswordDifferentFromAccounts();
+    // Nouveau mot de passe valide en longueur : le refus vient uniquement du mot de passe actuel erroné.
+    const rejectedNewPassword = randomPasswordDifferentFromAccounts();
+    await section.getByRole('textbox', { name: /^Mot de passe actuel/ }).fill(wrongCurrentPassword);
+    await section.getByRole('textbox', { name: /^Nouveau mot de passe/ }).fill(rejectedNewPassword);
+    await section.getByRole('textbox', { name: /^Confirmer le nouveau mot de passe/ }).fill(rejectedNewPassword);
     await section.getByRole('button', { name: 'Modifier mon mot de passe' }).click();
     await expect(page.getByRole('alert').or(page.getByText(/incorrect/i)).first()).toBeVisible();
     await expect(accountNavigation(page).getByRole('button', { name: 'Déconnexion' })).toBeVisible();
