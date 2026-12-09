@@ -1,0 +1,25 @@
+{
+  "name": "projetassos-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Recette E2E isolée de ProjetAssos (Playwright, Compose projetassos-e2e).",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "env:up": "node scripts/env.mjs up",
+    "env:seed": "node scripts/env.mjs seed",
+    "env:status": "node scripts/env.mjs status",
+    "env:logs": "node scripts/env.mjs logs",
+    "env:stop": "node scripts/env.mjs stop",
+    "env:reset": "node scripts/env.mjs reset",
+    "env:clean": "node scripts/env.mjs clean",
+    "test": "node scripts/env.mjs test",
+    "test:only": "node scripts/env.mjs test:only",
+    "report": "node scripts/env.mjs report",
+    "browsers:install": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}
