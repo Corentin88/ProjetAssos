@@ -10,10 +10,11 @@ import { useResource } from '../../lib/community'
 import { articleAuthorLabel, getCategory } from '../../lib/selectors'
 import { formatArticleDate } from '../../lib/article-date'
 import { formatDate, formatDateTime } from '../../lib/format'
-import { Pagination } from '../../components/ui/nav'
+import { PageSizeField, Pagination } from '../../components/ui/nav'
+import { readPageSize } from '../../lib/pagination'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
-import { buttonClasses, Button, Field, Input, Select } from '../../components/ui/form'
+import { buttonClasses, Button, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
@@ -27,7 +28,6 @@ const STATUT_PAR_ONGLET = {
   brouillons: 'DRAFT',
   corbeille: 'TRASHED',
 } as const
-const TAILLES = ['10', '20', '50', '100']
 
 /** Gestion des articles (§20, §21) : tableau lisible par statut, recherche,
  *  filtres, actions contextuelles, corbeille avec restauration au choix */
@@ -56,8 +56,7 @@ export function ArticlesAdmin() {
   }, [recherche])
 
   const filtreCategorie = db.categories.find(category => category.id === params.get('categorie'))?.id ?? ''
-  const taille = params.get('taille') ?? ''
-  const limit = TAILLES.includes(taille) ? Number(taille) : 20
+  const limit = readPageSize(params.get('taille'))
   const pageParam = params.get('page') ?? ''
   const page = /^[1-9]\d{0,6}$/.test(pageParam) ? Math.min(Number(pageParam), 1_000_000) : 1
   const query = new URLSearchParams({ status: STATUT_PAR_ONGLET[onglet], page: String(page), limit: String(limit) })
@@ -96,12 +95,13 @@ export function ArticlesAdmin() {
   const comptes = data?.totals ?? dernierePage?.totals
   const articles = data?.articles ?? []
 
-  function pagination(label: string) {
+  function pagination(label: string, position: 'haut' | 'bas') {
     const result = data ?? dernierePage
     if (!result?.total || error) return null
     const first = (result.page - 1) * result.limit + 1
     return <Pagination compact directAccess label={label} page={result.page} totalPages={result.pages}
       summary={`Articles ${first} à ${first + result.articles.length - 1} sur ${result.total}`}
+      anchorId={position === 'haut' ? 'articles-debut' : undefined} returnTo={position === 'bas' ? 'articles-debut' : undefined}
       onPageChange={number => {
         if (data && number !== data.page) changerParametre('page', number > 1 ? String(number) : '')
       }} />
@@ -255,7 +255,7 @@ export function ArticlesAdmin() {
     <>
       <AdminPageHead
         titre="Articles"
-        description="Créez, publiez, programmez et archivez les actualités de l'association. Un article publié modifié reste visible dans sa version publique jusqu'à la validation de la nouvelle version."
+        description="Créez, publiez, programmez et archivez les actualités de l'association. Quand vous modifiez un article publié, l'ancienne version reste en ligne jusqu'à la validation de la nouvelle."
       >
         <Button variant="secondaire" onClick={() => setCarrouselOuvert(true)}>
           Gérer la une
@@ -296,8 +296,8 @@ export function ArticlesAdmin() {
           ))}
         </div>
 
-        <div className="mt-5 grid gap-4 rounded-2xl border border-line bg-white p-5 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-          <Field label="Rechercher un article" htmlFor="admin-art-q">
+        <FilterBar label="Filtrer les articles" className="mt-5">
+          <FilterField label="Rechercher" htmlFor="admin-art-q">
             <div className="relative">
               <Input
                 id="admin-art-q"
@@ -305,15 +305,16 @@ export function ArticlesAdmin() {
                 value={recherche}
                 maxLength={255}
                 onChange={(e) => changerParametre('q', e.target.value)}
-                placeholder="Titre ou auteur…"
+                placeholder="Titre ou auteur"
+                className="pr-12"
               />
               <Search
                 aria-hidden="true"
                 className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mist"
               />
             </div>
-          </Field>
-          <Field label="Catégorie" htmlFor="admin-art-cat" className="min-w-0 max-w-64">
+          </FilterField>
+          <FilterField label="Catégorie" htmlFor="admin-art-cat">
             <Select
               id="admin-art-cat"
               value={filtreCategorie}
@@ -326,15 +327,11 @@ export function ArticlesAdmin() {
                 </option>
               ))}
             </Select>
-          </Field>
-          <Field label="Articles par page" htmlFor="admin-art-limit">
-            <Select id="admin-art-limit" value={limit} onChange={event => changerParametre('taille', event.target.value)}>
-              {TAILLES.map(size => <option key={size} value={size}>{size}</option>)}
-            </Select>
-          </Field>
-        </div>
+          </FilterField>
+          <PageSizeField id="admin-art-limit" label="Articles par page" value={limit} onChange={size => changerParametre('taille', size)} />
+        </FilterBar>
 
-        {pagination('Pagination des articles, en haut')}
+        {pagination('Pagination des articles, en haut', 'haut')}
         {error ? <div className="mt-6"><Alert kind="erreur" title="Impossible de charger les articles">
           <p>{error}</p>
           <Button size="petit" variant="secondaire" onClick={() => void refresh()}>Réessayer</Button>
@@ -471,7 +468,7 @@ export function ArticlesAdmin() {
             </ul>
           </>
         )}
-        {pagination('Pagination des articles, en bas')}
+        {pagination('Pagination des articles, en bas', 'bas')}
       </div>
 
       {/* Confirmation : article programmé → corbeille (§21 : confirmation obligatoire) */}
@@ -555,8 +552,7 @@ export function ArticlesAdmin() {
         <Alert kind="attention" title="Action définitive">
           <p>
             « {aSupprimer?.titre} » sera supprimé définitivement, ainsi que tous ses commentaires
-            associés. Les données associées qui ne sont plus nécessaires seront supprimées
-            conformément aux règles RGPD. Cette action ne peut pas être annulée.
+            associés. Cette action ne peut pas être annulée.
           </p>
         </Alert>
       </ConfirmDialog>
@@ -579,9 +575,7 @@ export function ArticlesAdmin() {
         confirmLabel="Retirer de la publication"
       >
         <p>
-          « {aRetirer?.titre} » ne sera plus visible publiquement et redeviendra un brouillon. Le
-          comportement précis des dates lors d'un retrait est un point à confirmer en phase
-          technique (le cahier des charges laisse ce comportement à préciser).
+          « {aRetirer?.titre} » ne sera plus visible publiquement et redeviendra un brouillon.
         </p>
       </ConfirmDialog>
     </>

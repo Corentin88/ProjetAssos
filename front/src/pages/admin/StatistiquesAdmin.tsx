@@ -15,7 +15,7 @@ function BarresRoles({ admins, utilisateurs }: { admins: number; utilisateurs: n
   ]
   return (
     <figure className="rounded-2xl border border-line bg-white p-6">
-      <figcaption className="text-xl text-forest">Répartition par rôle (§39)</figcaption>
+      <figcaption className="text-xl text-forest">Répartition par rôle</figcaption>
       <svg viewBox="0 0 400 120" className="mt-4 h-auto w-full" role="img" aria-label={`Répartition par rôle : ${admins} administrateurs, ${utilisateurs} utilisateurs`}>
         {data.map((d, i) => (
           <g key={d.nom} transform={`translate(0,${i * 50})`}>
@@ -68,7 +68,7 @@ export function StatistiquesAdmin() {
     <>
       <AdminPageHead
         titre="Statistiques"
-        description="Indicateurs de comptes, contenus, messages et fréquentation réservés aux administrateurs."
+        description="Suivez l'activité du site : comptes, contenus, messages et fréquentation."
       />
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
         {error ? <Alert kind="erreur" title="Statistiques indisponibles">{error}</Alert> : !data ? (

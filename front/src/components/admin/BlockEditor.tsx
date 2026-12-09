@@ -47,7 +47,7 @@ const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: strin
   carrousel: { nom: 'Carrousel', icone: Images, hint: 'Plusieurs images dans l’ordre de votre choix' },
   pdf: { nom: 'Document PDF', icone: FileText, hint: 'Consultation et téléchargement selon vos réglages' },
   document: { nom: 'Document / Fichier', icone: Paperclip, hint: 'Documents de la médiathèque réservés aux membres' },
-  video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube (§19)' },
+  video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube' },
   liste: { nom: 'Liste', icone: ListOrdered, hint: 'Un élément par ligne' },
   lien: { nom: 'Lien', icone: LinkIcon, hint: 'Lien interne (commence par /) ou externe' },
   citation: { nom: 'Citation', icone: Quote, hint: 'Citation mise en valeur' },

@@ -1,6 +1,6 @@
 import { revalidateSession, useCurrentUser } from '../../lib/auth'
 import { useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Ban,
@@ -14,7 +14,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { Role } from '../../types'
-import type { AdminAccount } from '../../lib/admin'
+import type { AccountPage, AdminAccount } from '../../lib/admin'
 import {
   accountDisplay, adminError, changeAccountRole, changeAccountStatus, deleteAccount, invitationError, inviteAccount,
   resendInvitation, resetAccountAvatar, updateAccount,
@@ -23,9 +23,11 @@ import { useResource } from '../../lib/community'
 import { fullName } from '../../lib/format'
 import { formatDate } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
+import { useDebouncedSearch, useListParams, usePagedResource } from '../../hooks/useAdminList'
+import { ListPagination, PageSizeField } from '../../components/ui/nav'
 import { Avatar } from '../../components/ui/misc'
 import { Badge, EmptyState } from '../../components/ui/feedback'
-import { Button, Field, Input, Select } from '../../components/ui/form'
+import { Button, Field, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
@@ -77,31 +79,32 @@ function StatutBadge({ user }: { user: Compte }) {
 
 /** Gestion des utilisateurs (§38) : liste, filtres, création, détail */
 export function UtilisateursAdmin() {
-  const { data, error, refresh } = useResource<AdminAccount[]>('/users', true)
+  const { params, setParam, page, limit, origin } = useListParams()
   const { toast } = useToast()
   const [envoi, setEnvoi] = useState(false)
 
-  const [recherche, setRecherche] = useState('')
-  const [filtreRole, setFiltreRole] = useState<FiltreRole>('')
-  const [filtreStatut, setFiltreStatut] = useState<FiltreStatut>('')
+  const recherche = (params.get('q') ?? '').slice(0, 255)
+  const role = params.get('role') ?? ''
+  const filtreRole: FiltreRole = role === 'utilisateur' || role === 'administrateur' ? role : ''
+  const statut = params.get('statut') ?? ''
+  const filtreStatut: FiltreStatut = statut === 'actif' || statut === 'suspendu' ? statut : ''
+  const rechercheAppliquee = useDebouncedSearch(recherche)
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) })
+  if (rechercheAppliquee.applied) query.set('q', rechercheAppliquee.applied)
+  if (filtreRole) query.set('role', apiRole(filtreRole))
+  if (filtreStatut) query.set('status', filtreStatut === 'actif' ? 'ACTIVE' : 'SUSPENDED')
+  const { data, shown, error, refresh } = usePagedResource<AccountPage>(
+    rechercheAppliquee.pending ? undefined : `/users?${query}`, page, setParam,
+  )
   const [creationOuverte, setCreationOuverte] = useState(false)
   const [nouveau, setNouveau] = useState({ prenom: '', nom: '', email: '', role: 'utilisateur' as Role })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
 
-  const utilisateurs = useMemo(() => {
-    let list = (data ?? []).map(accountDisplay)
-    const q = recherche.trim().toLowerCase()
-    if (q) {
-      list = list.filter(
-        (u) =>
-          `${u.prenom} ${u.nom}`.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q),
-      )
-    }
-    if (filtreRole) list = list.filter((u) => u.role === filtreRole)
-    if (filtreStatut) list = list.filter((u) => u.statut === filtreStatut)
-    return list.sort((a, b) => `${a.nom}`.localeCompare(`${b.nom}`, 'fr'))
-  }, [data, recherche, filtreRole, filtreStatut])
+  // Recherche, filtres et tri (nom, prénom) sont appliqués par l'API avant la pagination.
+  const utilisateurs = useMemo(() => (data?.accounts ?? []).map(accountDisplay), [data])
+  const pagination = (label: string, position: 'haut' | 'bas') => <ListPagination info={error ? undefined : shown}
+    count={shown?.accounts.length ?? 0} noun="Comptes" label={label} onPageChange={number => setParam('page', String(number))}
+    anchorId={position === 'haut' ? 'comptes-debut' : undefined} returnTo={position === 'bas' ? 'comptes-debut' : undefined} />
 
   const soumettreCreation = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -133,7 +136,7 @@ export function UtilisateursAdmin() {
     <>
       <AdminPageHead
         titre="Utilisateurs"
-        description="Gérez les comptes : rôles, suspension, réactivation et suppression. Le système garantit qu'il existe toujours au moins un administrateur."
+        description="Gérez les comptes : rôles, suspension, réactivation et suppression. Le site conserve toujours au moins un administrateur."
       >
         <Button onClick={() => setCreationOuverte(true)}>
           <UserPlus aria-hidden="true" className="h-5 w-5" />
@@ -142,46 +145,39 @@ export function UtilisateursAdmin() {
       </AdminPageHead>
 
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-        <form className="grid gap-4 rounded-2xl border border-line bg-white p-5 md:grid-cols-3" onSubmit={(e) => e.preventDefault()}>
-          <Field label="Rechercher (nom ou e-mail)" htmlFor="u-recherche">
+        <FilterBar label="Filtrer les comptes">
+          <FilterField label="Rechercher" htmlFor="u-recherche">
             <Input
               id="u-recherche"
               type="search"
+              maxLength={255}
               value={recherche}
-              onChange={(e) => setRecherche(e.target.value)}
+              placeholder="Nom ou adresse e-mail"
+              onChange={(e) => setParam('q', e.target.value)}
             />
-          </Field>
-          <Field label="Rôle" htmlFor="u-role">
-            <select
-              id="u-role"
-              value={filtreRole}
-              onChange={(e) => setFiltreRole(e.target.value as FiltreRole)}
-              className="min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-[1.0625rem]"
-            >
+          </FilterField>
+          <FilterField label="Rôle" htmlFor="u-role">
+            <Select id="u-role" value={filtreRole} onChange={(e) => setParam('role', e.target.value)}>
               <option value="">Tous les rôles</option>
               <option value="utilisateur">Utilisateur</option>
               <option value="administrateur">Administrateur</option>
-            </select>
-          </Field>
-          <Field label="Statut" htmlFor="u-statut">
-            <select
-              id="u-statut"
-              value={filtreStatut}
-              onChange={(e) => setFiltreStatut(e.target.value as FiltreStatut)}
-              className="min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-[1.0625rem]"
-            >
+            </Select>
+          </FilterField>
+          <FilterField label="Statut" htmlFor="u-statut">
+            <Select id="u-statut" value={filtreStatut} onChange={(e) => setParam('statut', e.target.value)}>
               <option value="">Tous les statuts</option>
               <option value="actif">Actif</option>
               <option value="suspendu">Suspendu</option>
-            </select>
-          </Field>
-        </form>
+            </Select>
+          </FilterField>
+          <PageSizeField id="u-taille" label="Comptes par page" value={limit} onChange={size => setParam('taille', size)} />
+        </FilterBar>
 
-        <p className="mt-4 text-mist" role="status">
-          {utilisateurs.length} utilisateur{utilisateurs.length > 1 ? 's' : ''} affiché
-          {utilisateurs.length > 1 ? 's' : ''} sur {data?.length ?? '—'}
+        <p className="mt-4 text-mist">
+          {shown ? `${shown.total} compte${shown.total > 1 ? 's' : ''} sur ${shown.totals.tous}` : ''}
         </p>
 
+        {pagination('Pagination des comptes, en haut', 'haut')}
         {error ? <Alert kind="erreur" title="Comptes indisponibles">{error}</Alert>
           : !data ? <p role="status">Chargement des comptes…</p>
           : utilisateurs.length === 0 ? (
@@ -226,6 +222,7 @@ export function UtilisateursAdmin() {
                       <td className="px-4 py-3">
                         <Link
                           to={`/admin/utilisateurs/${u.id}`}
+                          state={origin}
                           className="inline-flex min-h-[44px] items-center rounded-lg font-bold text-forest underline decoration-2 underline-offset-4 hover:bg-leaf-pale"
                         >
                           Ouvrir<span className="sr-only"> la fiche de {fullName(u)}</span>
@@ -269,6 +266,7 @@ export function UtilisateursAdmin() {
                   <p className="mt-3">
                     <Link
                       to={`/admin/utilisateurs/${u.id}`}
+                      state={origin}
                       className="inline-flex min-h-[44px] items-center rounded-lg font-bold text-forest underline decoration-2 underline-offset-4"
                     >
                       Ouvrir la fiche
@@ -279,6 +277,7 @@ export function UtilisateursAdmin() {
             </ul>
           </>
         )}
+        {data && utilisateurs.length > 0 && pagination('Pagination des comptes, en bas', 'bas')}
       </div>
 
       {/* Création de compte (§3.1) : l'admin ne définit jamais le mot de passe */}
@@ -338,6 +337,7 @@ export function UtilisateursAdmin() {
 export function UtilisateurDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const retour = listeOrigine(useLocation().state)
   const { toast } = useToast()
   const admin = useCurrentUser()
   const path = id ? `/users/${id}` : undefined
@@ -365,7 +365,7 @@ export function UtilisateurDetail() {
           <p>{error ?? 'Ce compte n’existe pas.'}</p>
         </Alert>
         <p className="mt-4">
-          <Link to="/admin/utilisateurs" className="inline-flex min-h-[48px] items-center rounded-xl bg-forest px-6 font-bold text-white">
+          <Link to={retour} className="inline-flex min-h-[48px] items-center rounded-xl bg-forest px-6 font-bold text-white">
             Retour à la liste
           </Link>
         </p>
@@ -391,7 +391,7 @@ export function UtilisateurDetail() {
   return (
     <>
       <AdminPageHead titre={`Fiche utilisateur : ${fullName(user)}`} description={`Compte créé le ${formatDate(user.createdAt)} — dernière activité le ${formatDate(user.lastActivityAt)}.`}>
-        <Link to="/admin/utilisateurs" className={buttonClasses()}>
+        <Link to={retour} className={buttonClasses()}>
           <ArrowLeft aria-hidden="true" className="h-5 w-5" />
           Retour à la liste
         </Link>
@@ -511,7 +511,7 @@ export function UtilisateurDetail() {
               <div className="mt-4">
                 <Alert kind="info" title="Compte suspendu">
                   <p>
-                    Les sessions actives ont été invalidées, l'utilisateur ne peut plus se connecter
+                    L'utilisateur a été déconnecté et ne peut plus se connecter
                     ni commenter. Les contenus publics du site restent accessibles comme pour un
                     visiteur, ses articles et commentaires existants sont conservés et son nom
                     continue d'apparaître sur ses commentaires.
@@ -582,7 +582,7 @@ export function UtilisateurDetail() {
             label="Adresse e-mail"
             htmlFor="ed-email"
             required
-            hint="La nouvelle adresse devra être validée par un courriel avant de devenir l'adresse principale (§8)."
+            hint="La nouvelle adresse devra être validée par un courriel avant de devenir l'adresse principale."
           >
             <Input id="ed-email" type="email" disabled={user.invitationPending} value={edition.email} onChange={(e) => setEdition({ ...edition, email: e.target.value })} />
           </Field>
@@ -624,14 +624,14 @@ export function UtilisateurDetail() {
         onClose={() => setASuspendre(false)}
         onConfirm={() => modifier(() => changeAccountStatus(user.id, 'SUSPENDED'), () => {
           setASuspendre(false)
-          toast('Compte suspendu. Les sessions ont été invalidées.')
+          toast("Compte suspendu. L'utilisateur a été déconnecté.")
         })}
         title="Suspendre ce compte ?"
         confirmLabel="Suspendre le compte"
       >
         <p>
           {fullName(user)} ne pourra plus se connecter, commenter ni utiliser les fonctionnalités
-          réservées aux membres. Les sessions actives seront invalidées. Les contenus publics du
+          réservées aux membres, et sera déconnecté immédiatement. Les contenus publics du
           site resteront accessibles comme pour un visiteur, et ses articles et commentaires
           existants seront conservés (son nom continuera d'apparaître sur ses commentaires).
           La réactivation est possible à tout moment.
@@ -662,7 +662,7 @@ export function UtilisateurDetail() {
         onConfirm={() => modifier(() => deleteAccount(user.id), () => {
           setASupprimer(false)
           toast('Compte supprimé. Ses commentaires sont conservés avec un auteur anonymisé.')
-          navigate('/admin/utilisateurs')
+          navigate(retour)
         }, undefined, false)}
         title="Supprimer définitivement ce compte ?"
         confirmLabel="Supprimer définitivement"
@@ -719,13 +719,18 @@ export function UtilisateurDetail() {
         destructive={false}
       >
         <p>
-          L'avatar actuel sera retiré et remplacé par l'avatar par défaut du site. Conformément au
-          cahier des charges, l'administrateur ne choisit pas à la place de l'utilisateur une
-          identité personnelle.
+          L'avatar actuel sera retiré et remplacé par l'avatar par défaut du site. L'utilisateur
+          pourra ensuite choisir lui-même un nouvel avatar.
         </p>
       </ConfirmDialog>
     </>
   )
+}
+
+/** Vue de la liste à retrouver (page, filtres), transmise par le lien d'ouverture de la fiche. */
+function listeOrigine(state: unknown) {
+  const from = (state as { from?: unknown } | null)?.from
+  return typeof from === 'string' && /^\/admin\/utilisateurs(\?|$)/.test(from) ? from : '/admin/utilisateurs'
 }
 
 function buttonClasses() {

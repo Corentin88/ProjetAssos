@@ -14,6 +14,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -23,7 +24,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { ModerationReason, Prisma } from '../../generated/prisma/client.js';
+import { CommentStatus, ModerationReason, Prisma } from '../../generated/prisma/client.js';
 import {
   AccessGuard,
   BrowserOriginGuard,
@@ -34,6 +35,7 @@ import {
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog } from '../content/content.shared.js';
+import { SearchPageQuery, containsText, pageWindow, searchTerms } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
 import { formatPublicName } from '../profiles/public-name.js';
@@ -76,8 +78,23 @@ const review = {
   edits: { orderBy: { editedAt: 'asc' } },
   moderation: { include: { user: author } },
 } satisfies Prisma.CommentInclude;
+const adminReview = {
+  ...review,
+  replies: { include: review, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+  parent: { include: review },
+} satisfies Prisma.CommentInclude;
 type Entry = Prisma.CommentGetPayload<{ include: typeof common }>;
 type AdminEntry = Prisma.CommentGetPayload<{ include: typeof review }>;
+
+class AdminCommentsQuery extends SearchPageQuery {
+  @ValidateIf((_query, value) => value !== undefined)
+  @IsEnum(CommentStatus)
+  status?: CommentStatus;
+
+  @ValidateIf((_query, value) => value !== undefined)
+  @IsUUID()
+  article?: string;
+}
 const motifs = {
   SPAM: 'Spam',
   INAPPROPRIATE: 'Insulte / comportement inapproprié',
@@ -85,9 +102,12 @@ const motifs = {
   ILLEGAL: 'Contenu illégal',
   OTHER: 'Autre',
 };
+// Libellés affichés à la place d'une identité absente ou masquée.
+const deletedUserLabel = 'Utilisateur supprimé';
+const hiddenAuthorLabel = 'Commentaire supprimé';
 function nom(person: Entry['user'], prive: boolean) {
   const profile = person?.profile;
-  if (!profile) return 'Utilisateur supprimé';
+  if (!profile) return deletedUserLabel;
   return prive
     ? `${profile.firstName} ${profile.lastName}`
     : `${profile.firstName} ${Array.from(profile.lastName)[0] ?? ''}.`;
@@ -126,6 +146,34 @@ function present(comment: Entry, privateView = false, authenticated = true, view
     deletedByAdmin: comment.status === 'DELETED_BY_ADMIN',
     articleTitre: publicArticle || privateView ? title : undefined,
     articleSlug: publicArticle ? comment.article.slug : undefined,
+  };
+}
+
+function presentAdmin(comment: AdminEntry, cutoff: Date) {
+  const dossier =
+    comment.moderation && comment.moderation.createdAt > cutoff
+      ? comment.moderation
+      : null;
+  const authorVisible =
+    comment.status !== 'DELETED_BY_ADMIN' || Boolean(dossier);
+  return {
+    ...present(comment, true),
+    ...(!authorVisible
+      ? { auteurId: null, auteurLabel: hiddenAuthorLabel }
+      : {}),
+    moderation: dossier
+      ? {
+          motif: motifs[dossier.reason],
+          precision: dossier.details ?? undefined,
+          at: dossier.createdAt,
+          adminId: dossier.userId,
+          adminLabel: nom(dossier.user, true),
+          contenuSupprime: dossier.content,
+        }
+      : null,
+    history: authorVisible
+      ? comment.edits.map((e) => ({ contenu: e.content, at: e.editedAt }))
+      : [],
   };
 }
 
@@ -171,42 +219,105 @@ export class CommentsService {
     ).map((comment) => present(comment));
   }
 
-  async admin() {
-    const [cutoff] = await this.prisma.$queryRaw<
-      { cutoff: Date }[]
-    >`SELECT now() - INTERVAL '6 months' AS cutoff`;
-    return (
-      await this.prisma.comment.findMany({
-        include: review,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      })
-    ).map((comment: AdminEntry) => {
-      const dossier =
-        comment.moderation && comment.moderation.createdAt > cutoff.cutoff
-          ? comment.moderation
-          : null;
-      const authorVisible =
-        comment.status !== 'DELETED_BY_ADMIN' || Boolean(dossier);
-      return {
-        ...present(comment, true),
-        ...(!authorVisible
-          ? { auteurId: null, auteurLabel: 'Commentaire supprimé' }
-          : {}),
-        moderation: dossier
-          ? {
-              motif: motifs[dossier.reason],
-              precision: dossier.details ?? undefined,
-              at: dossier.createdAt,
-              adminId: dossier.userId,
-              adminLabel: nom(dossier.user, true),
-              contenuSupprime: dossier.content,
-            }
-          : null,
-        history: authorVisible
-          ? comment.edits.map((e) => ({ contenu: e.content, at: e.editedAt }))
-          : [],
-      };
-    });
+  admin(query: AdminCommentsQuery) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const [{ cutoff }] = await tx.$queryRaw<
+          { cutoff: Date }[]
+        >`SELECT now() - INTERVAL '6 months' AS cutoff`;
+        // Même règle que l'affichage : passé le délai du dossier, l'auteur d'un commentaire modéré
+        // n'est plus montré, donc la recherche par nom ne doit plus le retrouver.
+        const authorVisible: Prisma.CommentWhereInput = {
+          OR: [
+            { status: { not: 'DELETED_BY_ADMIN' } },
+            { moderation: { createdAt: { gt: cutoff } } },
+          ],
+        };
+        const terms = searchTerms(query.q);
+        const text = query.q?.trim() ?? '';
+        // Libellés de remplacement affichés à l'administration : ils restent recherchables comme avant
+        // le passage à la pagination, sans consulter l'identité retirée (seuls statut et absence d'auteur comptent).
+        const labels = text.toLocaleLowerCase('fr');
+        const labelMatches: Prisma.CommentWhereInput[] = [
+          ...(hiddenAuthorLabel.toLocaleLowerCase('fr').includes(labels)
+            ? [{ NOT: authorVisible }]
+            : []),
+          ...(deletedUserLabel.toLocaleLowerCase('fr').includes(labels)
+            ? [{ AND: [authorVisible, { OR: [{ userId: null }, { user: { profile: { is: null } } }] }] }]
+            : []),
+        ];
+        const where: Prisma.CommentWhereInput = {
+          ...(query.status ? { status: query.status } : {}),
+          ...(query.article ? { articleId: query.article } : {}),
+          ...(terms.length
+            ? {
+                // Le texte est cherché tel quel ; le nom accepte « prénom nom » mot par mot.
+                OR: [
+                  { content: containsText(text) },
+                  {
+                    AND: [
+                      authorVisible,
+                      ...terms.map((term) => ({
+                        user: {
+                          profile: {
+                            OR: [
+                              { firstName: containsText(term) },
+                              { lastName: containsText(term) },
+                            ],
+                          },
+                        },
+                      })),
+                    ],
+                  },
+                  ...labelMatches,
+                ],
+              }
+            : {}),
+        };
+        // Requêtes successives dans la même transaction REPEATABLE READ : elles lisent un seul instantané.
+        const statuses = await tx.comment.groupBy({ by: ['status'], _count: { _all: true } });
+        const total = await tx.comment.count({ where });
+        const articles = await tx.article.findMany({
+          where: { comments: { some: {} } },
+          select: { id: true, versions: { select: { title: true, kind: true } } },
+        });
+        const { meta, skip, take } = pageWindow(total, query);
+        const comments = await tx.comment.findMany({
+          where,
+          include: adminReview,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip,
+          take,
+        });
+        const counts = Object.fromEntries(statuses.map((row) => [row.status, row._count._all]));
+        const show = (comment: AdminEntry) => presentAdmin(comment, cutoff);
+        return {
+          comments: comments.map((comment) => ({
+            ...show(comment),
+            // La page ne contient pas forcément le fil complet : réponses et parent sont joints à chaque ligne.
+            reponses: comment.replies.map(show),
+            parent: comment.parent ? show(comment.parent) : null,
+          })),
+          ...meta,
+          totals: {
+            tous: statuses.reduce((sum, row) => sum + row._count._all, 0),
+            visibles: counts.PUBLISHED ?? 0,
+            auteur: counts.DELETED_BY_AUTHOR ?? 0,
+            moderation: counts.DELETED_BY_ADMIN ?? 0,
+          },
+          articles: articles
+            .map((article) => ({
+              id: article.id,
+              titre:
+                article.versions.find((v) => v.kind === 'PUBLISHED')?.title ||
+                article.versions.find((v) => v.kind === 'WORKING')?.title ||
+                'Article indisponible',
+            }))
+            .sort((a, b) => a.titre.localeCompare(b.titre, 'fr') || a.id.localeCompare(b.id)),
+        };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
   }
 
   create(actor: Principal, articleId: string, dto: ReplyDto) {
@@ -458,8 +569,8 @@ export class AdminCommentsController {
   constructor(private readonly comments: CommentsService) {}
 
   @Get()
-  list() {
-    return this.comments.admin();
+  list(@Query() query: AdminCommentsQuery) {
+    return this.comments.admin(query);
   }
 
   @Patch(':id')

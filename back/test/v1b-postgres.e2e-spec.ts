@@ -3,7 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { TrafficService, trafficDay, trafficPeriodStart } from '../src/admin/traffic.js';
 import { SessionService } from '../src/auth/session.service.js';
@@ -35,7 +35,7 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue({
         databaseUrl: database, jwtSecret: randomBytes(32).toString('hex'),
-        frontOrigin: origin, apiOrigin: 'http://localhost:3000',
+        frontOrigin: origin, apiOrigin: 'http://localhost:3000', trustProxyIp: '127.0.0.1',
       }).compile();
     app = module.createNestApplication();
     configureHttp(app);
@@ -230,5 +230,343 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
     }
     expect(await count(expired)).toBe(0);
     expect(await count(retained)).toBe(1);
+  });
+
+  describe('Pagination des listes de l’administration', () => {
+    // La base jetable est réutilisée : chaque scénario isole ses lignes par un marqueur unique.
+    const marker = () => randomUUID().replaceAll('-', '').slice(0, 12);
+    const list = (path: string, token = adminToken) => api().get(`${apiPrefix}${path}`).auth(token, { type: 'bearer' });
+    const ids = (rows: { id: string }[]) => rows.map(row => row.id);
+
+    async function expectQueryValidation(path: string) {
+      for (const query of ['page=0', 'page=-1', 'page=1.5', 'page=abc', 'page=1000001', 'limit=0', 'limit=15', 'limit=101',
+        'limit=1000', 'inconnu=1']) {
+        await list(`${path}?${query}`).expect(400);
+      }
+      await api().get(`${apiPrefix}${path}`).expect(401);
+      await list(path, memberToken).expect(403);
+    }
+
+    it('comptes : filtres combinés avant pagination, tri stable, page ramenée dans les bornes', async () => {
+      const tag = marker();
+      const account = (lastName: string, firstName: string, role: 'ADMIN' | 'USER' = 'USER', status: 'ACTIVE' | 'SUSPENDED' = 'ACTIVE') =>
+        prisma.user.create({ data: {
+          email: `${randomUUID()}@example.test`, googleId: randomUUID(), role, status,
+          profile: { create: { firstName, lastName } },
+        } });
+      const bruno = await account(`${tag}a`, 'Bruno');
+      const anne = await account(`${tag}a`, 'Anne', 'ADMIN');
+      const chloe = await account(`${tag}b`, 'Chloé', 'USER', 'SUSPENDED');
+      const denis = await account(`${tag}c`, 'Denis');
+
+      const all = (await list(`/users?q=${tag}`).expect(200)).body;
+      expect(all).toMatchObject({ total: 4, page: 1, limit: 20, pages: 1, totals: { tous: await prisma.user.count() } });
+      expect(ids(all.accounts)).toEqual([anne.id, bruno.id, chloe.id, denis.id]);
+      expect(Object.keys(all.accounts[0])).not.toContain('passwordHash');
+      const combined = (await list(`/users?q=${tag}&role=USER&status=ACTIVE`).expect(200)).body;
+      expect(combined).toMatchObject({ total: 2, pages: 1 });
+      expect(ids(combined.accounts)).toEqual([bruno.id, denis.id]);
+      expect(ids((await list(`/users?q=bruno%20${tag.toUpperCase()}`).expect(200)).body.accounts)).toEqual([bruno.id]);
+      expect(ids((await list(`/users?q=${tag}&status=SUSPENDED`).expect(200)).body.accounts)).toEqual([chloe.id]);
+      // Les jokers SQL saisis sont cherchés littéralement.
+      expect((await list(`/users?q=${tag}%25`).expect(200)).body.total).toBe(0);
+      expect((await list(`/users?q=${tag}_`).expect(200)).body.total).toBe(0);
+
+      // Homonymes complets : l'identifiant départage, sans doublon ni oubli d'une page à l'autre.
+      const twins: string[] = [];
+      for (let index = 0; index < 12; index += 1) twins.push((await account(`${tag}z`, 'Même')).id);
+      const first = (await list(`/users?q=${tag}z&limit=10`).expect(200)).body;
+      const second = (await list(`/users?q=${tag}z&limit=10&page=2`).expect(200)).body;
+      expect(first).toMatchObject({ total: 12, page: 1, limit: 10, pages: 2 });
+      expect(second).toMatchObject({ total: 12, page: 2, pages: 2 });
+      expect(first.accounts).toHaveLength(10);
+      expect([...ids(first.accounts), ...ids(second.accounts)]).toEqual([...twins].sort());
+      const beyond = (await list(`/users?q=${tag}z&limit=10&page=9`).expect(200)).body;
+      expect(beyond).toMatchObject({ page: 2, pages: 2 });
+      expect(ids(beyond.accounts)).toEqual(ids(second.accounts));
+
+      const empty = (await list(`/users?q=${randomUUID()}&page=3`).expect(200)).body;
+      expect(empty).toMatchObject({ accounts: [], total: 0, page: 1, pages: 0, limit: 20 });
+      expect((await list('/users?limit=100').expect(200)).body.accounts.length).toBeLessThanOrEqual(100);
+      await list(`/users?q=${'x'.repeat(256)}`).expect(400);
+      await list('/users?role=ROOT').expect(400);
+      await expectQueryValidation('/users');
+    });
+
+    it('commentaires : statut, article et recherche filtrés en SQL, fil joint à chaque ligne', async () => {
+      const tag = marker();
+      const author = await prisma.user.create({ data: {
+        email: `${randomUUID()}@example.test`, googleId: randomUUID(),
+        profile: { create: { firstName: 'Auteur', lastName: tag } },
+      } });
+      const article = await makeArticle(`Article ${tag}`, 'PUBLISHED');
+      const at = (minutes: number) => new Date(Date.UTC(2026, 0, 1, 12, minutes));
+      const parent = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, content: `Premier avis ${tag}`, createdAt: at(1),
+      } });
+      const reply = await prisma.comment.create({ data: {
+        articleId: article.id, userId: memberId, parentId: parent.id, content: 'Réponse au premier avis', createdAt: at(2),
+      } });
+      const moderated = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, status: 'DELETED_BY_ADMIN', createdAt: at(3),
+        moderation: { create: { userId: adminId, reason: 'SPAM', content: 'Texte retiré' } },
+      } });
+      // Dossier expiré : l'auteur n'est plus affiché, la recherche par son nom ne doit plus le retrouver.
+      const expired = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, status: 'DELETED_BY_ADMIN', createdAt: at(4),
+        moderation: { create: { userId: adminId, reason: 'SPAM', content: 'Ancien texte', createdAt: new Date(Date.now() - 200 * 86_400_000) } },
+      } });
+      const byAuthor = await prisma.comment.create({ data: {
+        articleId: article.id, status: 'DELETED_BY_AUTHOR', createdAt: at(5),
+      } });
+
+      const all = (await list(`/admin/comments?article=${article.id}`).expect(200)).body;
+      expect(all).toMatchObject({ total: 5, page: 1, limit: 20, pages: 1 });
+      expect(ids(all.comments)).toEqual([byAuthor.id, expired.id, moderated.id, reply.id, parent.id]);
+      expect(all.articles).toContainEqual({ id: article.id, titre: `Article ${tag}` });
+      const counts = await prisma.comment.groupBy({ by: ['status'], _count: { _all: true } });
+      const count = (status: string) => counts.find(row => row.status === status)?._count._all ?? 0;
+      expect(all.totals).toEqual({
+        tous: await prisma.comment.count(), visibles: count('PUBLISHED'),
+        auteur: count('DELETED_BY_AUTHOR'), moderation: count('DELETED_BY_ADMIN'),
+      });
+
+      // Le parent seul sur sa page garde ses réponses, et la réponse son parent.
+      const visible = (await list(`/admin/comments?article=${article.id}&status=PUBLISHED&limit=10`).expect(200)).body;
+      expect(ids(visible.comments)).toEqual([reply.id, parent.id]);
+      expect(ids(visible.comments[1].reponses)).toEqual([reply.id]);
+      expect(visible.comments[0].parent).toMatchObject({ id: parent.id, contenu: `Premier avis ${tag}` });
+      expect(ids((await list(`/admin/comments?article=${article.id}&status=DELETED_BY_ADMIN`).expect(200)).body.comments))
+        .toEqual([expired.id, moderated.id]);
+
+      const named = (await list(`/admin/comments?q=auteur%20${tag}`).expect(200)).body;
+      expect(ids(named.comments)).toEqual([moderated.id, parent.id]);
+      expect(ids((await list(`/admin/comments?q=PREMIER%20AVIS%20${tag}`).expect(200)).body.comments)).toEqual([parent.id]);
+      expect((await list(`/admin/comments?q=${tag}&status=DELETED_BY_AUTHOR`).expect(200)).body.total).toBe(0);
+
+      const paged = (await list(`/admin/comments?article=${article.id}&limit=10&page=4`).expect(200)).body;
+      expect(paged).toMatchObject({ page: 1, pages: 1, total: 5 });
+      await list('/admin/comments?status=HIDDEN').expect(400);
+      await list('/admin/comments?article=abc').expect(400);
+      await expectQueryValidation('/admin/comments');
+    });
+
+    it('commentaires : « Utilisateur supprimé » et « Commentaire supprimé » restent recherchables sans révéler l’auteur', async () => {
+      const name = marker();
+      const author = await prisma.user.create({ data: {
+        email: `${randomUUID()}@example.test`, googleId: randomUUID(),
+        profile: { create: { firstName: 'Masqué', lastName: name } },
+      } });
+      const article = await makeArticle(`Libellés ${marker()}`, 'PUBLISHED');
+      const at = (minutes: number) => new Date(Date.UTC(2026, 0, 2, 12, minutes));
+      // Compte supprimé : le commentaire est conservé sans auteur (un compte a toujours un profil).
+      const anonymous = await prisma.comment.create({ data: { articleId: article.id, content: 'Texte conservé', createdAt: at(1) } });
+      // Dossier de modération expiré : l'auteur est masqué derrière « Commentaire supprimé ».
+      const hidden = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, status: 'DELETED_BY_ADMIN', createdAt: at(3),
+        moderation: { create: { userId: adminId, reason: 'SPAM', content: 'Ancien', createdAt: new Date(Date.now() - 200 * 86_400_000) } },
+      } });
+      const moderated = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, status: 'DELETED_BY_ADMIN', createdAt: at(4),
+        moderation: { create: { userId: adminId, reason: 'SPAM', content: 'Récent' } },
+      } });
+      const visible = await prisma.comment.create({ data: {
+        articleId: article.id, userId: author.id, content: 'Avis publié', createdAt: at(5),
+      } });
+      const search = async (q: string) =>
+        (await list(`/admin/comments?article=${article.id}&q=${encodeURIComponent(q)}`).expect(200)).body.comments as
+          { id: string; auteurId: string | null; auteurLabel: string }[];
+
+      expect(ids(await search('Utilisateur supprimé'))).toEqual([anonymous.id]);
+      expect(ids(await search('UTILISATEUR'))).toEqual([anonymous.id]);
+      const masked = await search('commentaire supprimé');
+      expect(ids(masked)).toEqual([hidden.id]);
+      expect(masked[0]).toMatchObject({ auteurId: null, auteurLabel: 'Commentaire supprimé', history: [], moderation: null });
+      expect(JSON.stringify(masked)).not.toContain(name);
+      expect(JSON.stringify(masked)).not.toContain(author.id);
+      expect(ids(await search('supprimé'))).toEqual([hidden.id, anonymous.id]);
+      // Le nom de l'auteur masqué ne retrouve que ses commentaires dont l'auteur est encore affiché.
+      expect(ids(await search(`masqué ${name}`))).toEqual([visible.id, moderated.id]);
+    });
+
+    it('messages : filtre lu / non lu avant pagination, compteur léger et ordre stable', async () => {
+      const at = new Date(Date.UTC(2000, 0, 1));
+      const created: { id: string }[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        created.push(await prisma.contactMessage.create({ data: {
+          firstName: 'Léa', lastName: 'Test', email: 'lea@example.test', subject: `Sujet ${index}`,
+          message: 'Message suffisamment long pour le test.', isRead: index === 0, createdAt: at,
+        } }));
+      }
+      const [total, unread] = await Promise.all([
+        prisma.contactMessage.count(), prisma.contactMessage.count({ where: { isRead: false } }),
+      ]);
+      const all = (await list('/admin/contact?limit=10').expect(200)).body;
+      expect(all).toMatchObject({ total, page: 1, limit: 10, pages: Math.ceil(total / 10), totals: { tous: total, nonLus: unread } });
+      expect((await list('/admin/contact?status=unread&limit=10').expect(200)).body.total).toBe(unread);
+      expect((await list('/admin/contact?status=read&limit=10').expect(200)).body.total).toBe(total - unread);
+      expect((await list('/admin/contact/unread').expect(200)).body).toEqual({ count: unread });
+
+      const last = (await list('/admin/contact?limit=10&page=1000000').expect(200)).body;
+      expect(last.page).toBe(Math.ceil(total / 10));
+      // Parcours complet : ordre décroissant par date puis par identifiant, sans doublon ni oubli.
+      const seen: { id: string; at: string }[] = [];
+      for (let page = 1; page <= Math.ceil(total / 100); page += 1) {
+        seen.push(...(await list(`/admin/contact?limit=100&page=${page}`).expect(200)).body.messages);
+      }
+      expect(seen).toHaveLength(total);
+      expect(seen).toEqual([...seen].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)));
+      expect(ids(seen).filter(id => ids(created).includes(id))).toEqual(ids(created).sort().reverse());
+
+      await list('/admin/contact?status=archived').expect(400);
+      await list('/admin/contact/unread', memberToken).expect(403);
+      await expectQueryValidation('/admin/contact');
+    });
+
+    it('journal : total filtré, 20 entrées par défaut et ordre stable à horodatage égal', async () => {
+      const tag = marker();
+      const at = new Date();
+      const entries: string[] = [];
+      for (let index = 0; index < 23; index += 1) {
+        entries.push((await prisma.activityLog.create({ data: {
+          userId: adminId, action: 'UPDATE', target: 'COMMENT', description: `Entrée ${tag}`, createdAt: at,
+        } })).id);
+      }
+      const expected = [...entries].sort().reverse();
+      const first = (await list(`/admin/journal?element=${tag}`).expect(200)).body;
+      expect(first).toMatchObject({ total: 23, page: 1, limit: 20, pages: 2 });
+      expect(first).not.toHaveProperty('hasNext');
+      expect(ids(first.entries)).toEqual(expected.slice(0, 20));
+      const second = (await list(`/admin/journal?element=${tag}&page=2`).expect(200)).body;
+      expect(ids(second.entries)).toEqual(expected.slice(20));
+      const pages: string[] = [];
+      for (let page = 1; page <= 3; page += 1) {
+        pages.push(...ids((await list(`/admin/journal?element=${tag}&limit=10&page=${page}`).expect(200)).body.entries));
+      }
+      expect(pages).toEqual(expected);
+      expect((await list(`/admin/journal?element=${tag}&action=DELETE`).expect(200)).body)
+        .toMatchObject({ entries: [], total: 0, pages: 0, page: 1 });
+      expect((await list(`/admin/journal?element=${tag}&limit=50&page=7`).expect(200)).body).toMatchObject({ page: 1, pages: 1 });
+      expect((await list(`/admin/journal?element=${tag}&actor=${adminId}&target=COMMENT&limit=100`).expect(200)).body.total).toBe(23);
+      await expectQueryValidation('/admin/journal');
+    });
+    it('journal : total et entrées issus du même instantané pendant des écritures concurrentes', async () => {
+      const tag = marker();
+      const writes = (async () => {
+        for (let index = 0; index < 40; index += 1) {
+          await prisma.activityLog.create({ data: { userId: adminId, action: 'UPDATE', target: 'COMMENT', description: `Flux ${tag}` } });
+        }
+      })();
+      let previous = 0;
+      for (let read = 0; read < 15; read += 1) {
+        const body = (await list(`/admin/journal?element=${tag}&limit=100`).expect(200)).body;
+        // Un total lu hors de l'instantané des lignes ferait diverger ces deux valeurs.
+        expect(body.entries).toHaveLength(Math.min(body.total, 100));
+        expect(body.totals.tous).toBeGreaterThanOrEqual(body.total);
+        expect(body.total).toBeGreaterThanOrEqual(previous);
+        previous = body.total;
+      }
+      await writes;
+      expect((await list(`/admin/journal?element=${tag}`).expect(200)).body.total).toBe(40);
+    });
+  });
+
+  describe('Suppressions groupées du journal', () => {
+    // La base jetable est réutilisée : les scénarios filtrés isolent leurs entrées par un marqueur.
+    // Le quota des routes sensibles (30 requêtes par minute et par adresse, vérifié par la suite des comptes)
+    // est propre à chaque adresse : chaque scénario a la sienne et teste les refus métier, non la limite de débit.
+    let client = '';
+    let clients = 0;
+    beforeEach(() => { client = `198.51.100.${clients += 1}`; });
+    const marker = () => randomUUID().replaceAll('-', '').slice(0, 12);
+    const remove = (path: string, body: object, token = adminToken) =>
+      api().delete(`${apiPrefix}${path}`).set('X-Forwarded-For', client).auth(token, { type: 'bearer' }).send(body);
+    const journal = (path: string) => api().get(`${apiPrefix}/admin/journal${path}`).auth(adminToken, { type: 'bearer' });
+    const business = async () => ({
+      users: await prisma.user.count(), articles: await prisma.article.count(), comments: await prisma.comment.count(),
+      messages: await prisma.contactMessage.count(), media: await prisma.media.count(), categories: await prisma.category.count(),
+    });
+    const log = (description: string, action: 'UPDATE' | 'DELETE' = 'UPDATE') =>
+      prisma.activityLog.create({ data: { userId: adminId, action, target: 'COMMENT', description } });
+    const traces = (since: Date) => prisma.activityLog.findMany({
+      where: { target: 'ACTIVITY_LOG', action: 'DELETE', targetId: null, createdAt: { gte: since } }, orderBy: { createdAt: 'asc' },
+    });
+
+    it('supprime les entrées filtrées sur toutes les pages, conserve les autres et trace une seule fois', async () => {
+      const tag = marker();
+      const other = marker();
+      for (let index = 0; index < 25; index += 1) await log(`Groupe ${tag}`);
+      for (let index = 0; index < 3; index += 1) await log(`Groupe ${tag}`, 'DELETE');
+      for (let index = 0; index < 2; index += 1) await log(`Autre ${other}`);
+      const filters = `element=${tag}&action=UPDATE`;
+      expect((await journal(`?${filters}&limit=10`).expect(200)).body).toMatchObject({ total: 25, pages: 3 });
+      const before = await business();
+      const total = await prisma.activityLog.count();
+      const start = new Date();
+
+      // Refus : mot de confirmation absent ou erroné, aucun filtre, rôle ou session insuffisants.
+      await remove(`/admin/journal?${filters}`, {}).expect(400);
+      await remove(`/admin/journal?${filters}`, { confirmation: 'VIDER' }).expect(400);
+      await remove(`/admin/journal?${filters}`, { confirmation: 'supprimer' }).expect(400);
+      await remove('/admin/journal', { confirmation: 'SUPPRIMER' }).expect(400);
+      await remove('/admin/journal?element=%20%20', { confirmation: 'SUPPRIMER' }).expect(400);
+      await remove(`/admin/journal?${filters}&from=2026-02-01T00:00:00.000Z&before=2026-01-01T00:00:00.000Z`, { confirmation: 'SUPPRIMER' }).expect(400);
+      await remove(`/admin/journal?${filters}`, { confirmation: 'SUPPRIMER' }, memberToken).expect(403);
+      await api().delete(`${apiPrefix}/admin/journal?${filters}`).send({ confirmation: 'SUPPRIMER' }).expect(401);
+      expect(await prisma.activityLog.count()).toBe(total);
+
+      expect((await remove(`/admin/journal?${filters}`, { confirmation: 'SUPPRIMER' }).expect(200)).body).toEqual({ deleted: 25 });
+      expect(await prisma.activityLog.count()).toBe(total - 25 + 1);
+      expect((await journal(`?element=${tag}`).expect(200)).body.total).toBe(3);
+      expect((await journal(`?element=${other}`).expect(200)).body.total).toBe(2);
+      const [trace, ...extra] = await traces(start);
+      expect(extra).toEqual([]);
+      expect(trace).toMatchObject({
+        userId: adminId,
+        description: 'Suppression groupée de 25 entrées du journal (action : Modification, recherche sur l’élément concerné).',
+      });
+      // Le texte recherché n'est pas recopié dans la trace.
+      expect(trace.description).not.toContain(tag);
+      // La pagination se recalcule : l'ancienne page 3 est ramenée sur une liste vide.
+      expect((await journal(`?${filters}&limit=10&page=3`).expect(200)).body).toMatchObject({ entries: [], total: 0, page: 1, pages: 0 });
+      expect(await business()).toEqual(before);
+
+      // Aucun résultat : rien n'est supprimé, la tentative reste tracée avec le nombre réel.
+      expect((await remove(`/admin/journal?${filters}`, { confirmation: 'SUPPRIMER' }).expect(200)).body).toEqual({ deleted: 0 });
+      expect((await traces(start)).map(row => row.description)).toEqual([
+        trace.description, 'Suppression groupée de 0 entrée du journal (action : Modification, recherche sur l’élément concerné).',
+      ]);
+      // Filtre sur l'auteur : son nom n'est pas recopié.
+      const tagged = marker();
+      await log(`Auteur ${tagged}`);
+      expect((await remove(`/admin/journal?actor=${adminId}&element=${tagged}`, { confirmation: 'SUPPRIMER' }).expect(200)).body)
+        .toEqual({ deleted: 1 });
+      expect((await traces(start)).at(-1)?.description).toBe('Suppression groupée de 1 entrée du journal (auteur choisi, recherche sur l’élément concerné).');
+    });
+
+    // Dernier scénario du fichier : il vide le journal de la base jetable.
+    it('vide le journal : seule subsiste la trace, avec le nombre réel, sans toucher aux données métier', async () => {
+      await log(`Avant purge ${marker()}`);
+      const before = await business();
+      const total = await prisma.activityLog.count();
+      await remove('/admin/journal/all', {}).expect(400);
+      await remove('/admin/journal/all', { confirmation: 'SUPPRIMER' }).expect(400);
+      await remove('/admin/journal/all', { confirmation: 'VIDER' }, memberToken).expect(403);
+      expect(await prisma.activityLog.count()).toBe(total);
+
+      expect((await remove('/admin/journal/all', { confirmation: 'VIDER' }).expect(200)).body).toEqual({ deleted: total });
+      const [trace, ...extra] = await prisma.activityLog.findMany();
+      expect(extra).toEqual([]);
+      expect(trace).toMatchObject({
+        userId: adminId, action: 'DELETE', target: 'ACTIVITY_LOG', targetId: null,
+        description: `Journal vidé : ${total} entrées supprimées.`,
+      });
+      expect((await journal('').expect(200)).body).toMatchObject({ total: 1, page: 1, pages: 1, totals: { tous: 1 } });
+      expect(await business()).toEqual(before);
+
+      // Journal ne contenant que la trace précédente : elle est supprimée et remplacée.
+      expect((await remove('/admin/journal/all', { confirmation: 'VIDER' }).expect(200)).body).toEqual({ deleted: 1 });
+      expect(await prisma.activityLog.findMany()).toMatchObject([{ description: 'Journal vidé : 1 entrée supprimée.' }]);
+    });
   });
 });

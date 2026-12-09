@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { AccountsService } from './accounts.service.js';
@@ -22,6 +23,7 @@ import {
   Roles,
 } from '../auth/access.guard.js';
 import {
+  AccountListQuery,
   AdminProfileDto,
   ChangeRoleDto,
   ChangeStatusDto,
@@ -38,8 +40,8 @@ class UsersController {
 
   @Get()
   @Roles('ADMIN')
-  list() {
-    return this.accounts.list();
+  list(@Query() query: AccountListQuery) {
+    return this.accounts.list(query);
   }
 
   @Get(':id')

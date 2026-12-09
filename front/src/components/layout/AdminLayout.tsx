@@ -18,7 +18,6 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { ContactMessage } from '../../types'
 import { useResource } from '../../lib/community'
 import { db, useDb } from '../../lib/contentStore'
 import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
@@ -135,7 +134,8 @@ function AdminNav({ onNavigate, messagesNonLus }: { onNavigate?: () => void; mes
 
 /** Layout de l'administration : identité visuelle distincte du site public
  *  (colonne latérale sombre, fond instrumental) mais mêmes couleurs de marque. */
-export type AdminMessagesContext = ReturnType<typeof useResource<ContactMessage[]>>
+/** Les pages de messages actualisent le compteur de la navigation après chaque action. */
+export type AdminMessagesContext = { refreshUnread: () => Promise<void> }
 
 export function AdminLayout() {
   useDb()
@@ -145,9 +145,10 @@ export function AdminLayout() {
   const drawer = useRef<HTMLDialogElement>(null)
   const { navigationCompacte } = useAffichage()
   const sessionUser = useCurrentUser()
-  const messages = useResource<ContactMessage[]>(sessionUser?.role === 'administrateur' && sessionUser.statut === 'actif' ? '/admin/contact' : undefined, true)
-  const messagesNonLus = messages.data?.filter(m => !m.lu).length ?? 0
-  const refreshMessages = messages.refresh
+  // Seul le nombre de messages non lus est chargé ici : la liste elle-même est paginée par sa page.
+  const nonLus = useResource<{ count: number }>(sessionUser?.role === 'administrateur' && sessionUser.statut === 'actif' ? '/admin/contact/unread' : undefined, true)
+  const messagesNonLus = nonLus.data?.count ?? 0
+  const refreshMessages = nonLus.refresh
   useEffect(() => {
     const refresh = () => { void refreshMessages() }
     window.addEventListener('focus', refresh)
@@ -301,7 +302,7 @@ export function AdminLayout() {
         {/* Contenu */}
         <main id="contenu-admin" tabIndex={-1} className={`min-w-0 flex-1 scroll-mt-20 outline-none ${navigationCompacte ? '' : 'lg:scroll-mt-0'}`}>
           <Suspense fallback={<p className="p-6" role="status">Chargement de la page…</p>}>
-            <Outlet context={messages} />
+            <Outlet context={{ refreshUnread: refreshMessages } satisfies AdminMessagesContext} />
           </Suspense>
         </main>
       </div>

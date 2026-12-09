@@ -132,7 +132,7 @@ export function TrailEditor({ block, onChange, onBusy, onDurationError, errors }
         : previous?.details
       const { id, preview } = await load()
       if (!preview?.details || !preview.segments?.some(segment => segment.length >= 2))
-        throw new ApiError(502, 'Le serveur n’a pas renvoyé de tracé GPX exploitable. Réessayez.')
+        throw new ApiError(502, 'Le tracé GPX n’a pas pu être lu. Réessayez.')
       const nextTrail = prefillTrail(trail, preview.details, priorDetails, enrichAltitude)
       // L'enrichissement ne touche qu'aux altitudes. Seule une nouvelle extraction peut remplacer la durée.
       if (nextTrail.durationSeconds !== trail.durationSeconds) {

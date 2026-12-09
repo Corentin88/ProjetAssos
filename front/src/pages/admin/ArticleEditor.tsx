@@ -398,7 +398,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
           existant?.statut === 'publie'
             ? 'Article publié : la version publique reste visible en ligne. Vos modifications sont préparées comme une nouvelle version et ne deviendront publiques qu\'après validation.'
             : existant?.statut === 'programme'
-              ? `Article programmé : publication automatique le ${formatDateTime(existant.programmeAt)}. Le contenu peut être modifié directement ; la modification de la programmation est une action distincte.`
+              ? `Article programmé : publication automatique le ${formatDateTime(existant.programmeAt)}. Vous pouvez modifier son contenu ; la date de publication se change séparément.`
               : existant?.statut === 'corbeille'
                 ? 'Article dans la corbeille : non visible publiquement. Restaurez-le depuis la liste des articles.'
                 : 'Brouillon : non visible publiquement.'
@@ -817,7 +817,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
-                    <dt className="font-bold">Slug</dt>
+                    <dt className="font-bold">Adresse de la page</dt>
                     <dd className="break-all">/{existant.slug}</dd>
                   </div>
                 </dl>

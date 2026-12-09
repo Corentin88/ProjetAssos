@@ -2,8 +2,9 @@ import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
-import { paginationItems, parsePageNumber } from '../../lib/pagination'
-import { Button, Input } from './form'
+import { PAGE_SIZES, pageRange, paginationItems, parsePageNumber } from '../../lib/pagination'
+import type { PageInfo } from '../../lib/pagination'
+import { Button, FilterField, Input, Select } from './form'
 
 export function SkipLink({ cible }: { cible: string }) {
   return (
@@ -34,10 +35,31 @@ interface PaginationProps {
   compact?: boolean
   summary?: string
   directAccess?: boolean
+  /** Identifiant posé sur le résumé : la pagination du bas y ramène l'utilisateur. */
+  anchorId?: string
+  /** Après un changement de page, revient à cet élément (pagination placée sous la liste). */
+  returnTo?: string
 }
 
-export function Pagination({ page, totalPages, onPageChange, label = 'Pagination', compact = false, summary, directAccess }: PaginationProps) {
-  const resume = <p role="status" className="text-center font-bold text-forest">{summary && `${summary} — `}Page {page} sur {totalPages}</p>
+/**
+ * Ramène au début d'une liste après un changement de page depuis le bas. Le défilement est
+ * immédiat (aucune animation, donc compatible avec la réduction des mouvements) et le focus
+ * suit, pour que clavier et lecteur d'écran reprennent la lecture au début de la nouvelle page.
+ */
+export function revenirAuDebut(id: string) {
+  const cible = document.getElementById(id)
+  if (!cible) return
+  cible.scrollIntoView({ block: 'start', behavior: 'instant' })
+  cible.focus({ preventScroll: true })
+}
+
+export function Pagination({ page, totalPages, onPageChange, label = 'Pagination', compact = false, summary, directAccess, anchorId, returnTo }: PaginationProps) {
+  const change = (destination: number) => {
+    onPageChange(destination)
+    if (returnTo) revenirAuDebut(returnTo)
+  }
+  const resume = <p id={anchorId} tabIndex={anchorId ? -1 : undefined} role="status"
+    className="scroll-mt-28 text-center font-bold text-forest outline-none">{summary && `${summary} — `}Page {page} sur {totalPages}</p>
   if (totalPages <= 1) return <div className="mt-6">{resume}</div>
 
   const pages = paginationItems(page, totalPages, compact)
@@ -48,10 +70,10 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
     <nav aria-label={label} className={`flex flex-wrap items-center justify-center ${compact ? 'mt-4 gap-1' : 'mt-10 gap-2'}`}>
       <div className="basis-full">{resume}</div>
       {compact && <button type="button" className={control} disabled={page <= 1} aria-label="Première page" title="Première page"
-        onClick={() => onPageChange(1)}><ChevronsLeft aria-hidden="true" className="size-5" /></button>}
+        onClick={() => change(1)}><ChevronsLeft aria-hidden="true" className="size-5" /></button>}
       <button
         type="button"
-        onClick={() => onPageChange(page - 1)}
+        onClick={() => change(page - 1)}
         disabled={page <= 1}
         aria-label={compact ? 'Page précédente' : undefined}
         title={compact ? 'Page précédente' : undefined}
@@ -70,7 +92,7 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
             <li key={p}>
               <button
                 type="button"
-                onClick={() => onPageChange(p)}
+                onClick={() => change(p)}
                 aria-current={p === page ? 'page' : undefined}
                 aria-label={`Page ${p}${p === page ? ' (page courante)' : ''}`}
                 className={`inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border px-3 font-bold ${
@@ -87,7 +109,7 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
       </ul>
       <button
         type="button"
-        onClick={() => onPageChange(page + 1)}
+        onClick={() => change(page + 1)}
         disabled={page >= totalPages}
         aria-label={compact ? 'Page suivante' : undefined}
         title={compact ? 'Page suivante' : undefined}
@@ -97,10 +119,41 @@ export function Pagination({ page, totalPages, onPageChange, label = 'Pagination
         <ChevronRight aria-hidden="true" className="h-5 w-5" />
       </button>
       {compact && <button type="button" className={control} disabled={page >= totalPages} aria-label="Dernière page" title="Dernière page"
-        onClick={() => onPageChange(totalPages)}><ChevronsRight aria-hidden="true" className="size-5" /></button>}
-      {directAccess && <PageJump page={page} totalPages={totalPages} onPageChange={onPageChange} />}
+        onClick={() => change(totalPages)}><ChevronsRight aria-hidden="true" className="size-5" /></button>}
+      {directAccess && <PageJump page={page} totalPages={totalPages} onPageChange={change} />}
     </nav>
   )
+}
+
+/** Pagination d'une liste servie par l'API, avec la plage consultée (« Commentaires 21 à 40 sur 154 »). */
+export function ListPagination({ info, count, noun, label, onPageChange, anchorId, returnTo }: {
+  info?: PageInfo
+  count: number
+  noun: string
+  label: string
+  onPageChange: (page: number) => void
+  anchorId?: string
+  returnTo?: string
+}) {
+  if (!info?.total) return null
+  const { first, last } = pageRange(info, count)
+  return <Pagination compact directAccess label={label} page={info.page} totalPages={info.pages}
+    summary={`${noun} ${first} à ${last} sur ${info.total}`} anchorId={anchorId} returnTo={returnTo}
+    onPageChange={number => { if (number !== info.page) onPageChange(number) }} />
+}
+
+/** Choix du nombre de résultats par page, commun aux listes de l'administration. */
+export function PageSizeField({ id, label, value, onChange }: {
+  id: string
+  label: string
+  value: number
+  onChange: (size: string) => void
+}) {
+  return <FilterField label={label} htmlFor={id}>
+    <Select id={id} value={value} onChange={event => onChange(event.target.value)}>
+      {PAGE_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
+    </Select>
+  </FilterField>
 }
 
 function PageJump({ page, totalPages, onPageChange }: Pick<PaginationProps, 'page' | 'totalPages' | 'onPageChange'>) {

@@ -4,14 +4,17 @@ import {
 } from '../../lib/admin'
 import { useOutletContext } from 'react-router-dom'
 import type { AdminMessagesContext } from '../../components/layout/AdminLayout'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { CheckCheck, Mail, MailOpen, Reply, Trash2 } from 'lucide-react'
 import type { ContactMessage, ContactReply } from '../../types'
+import type { ContactPage } from '../../lib/admin'
+import { useListParams, usePagedResource } from '../../hooks/useAdminList'
+import { ListPagination, PageSizeField } from '../../components/ui/nav'
 import { formatDateTime } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Avatar } from '../../components/ui/misc'
 import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
-import { Button, Field, Textarea } from '../../components/ui/form'
+import { Button, Field, FilterBar, FilterField, Select, Textarea } from '../../components/ui/form'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
 
@@ -22,35 +25,44 @@ const libelles = {
   UNCERTAIN: 'Résultat incertain',
 }
 const estEnAttente = (reply: ContactReply) => reply.status === 'PENDING' || reply.status === 'UNCERTAIN'
+const FILTRES = { tous: undefined, 'non-lus': 'unread', lus: 'read' } as const
+type Filtre = keyof typeof FILTRES
 
 /** Messages reçus via le formulaire de contact (§35) : consultation,
  *  statut lu/non lu, réponse par courriel, suppression */
 export function MessagesAdmin() {
-  const { data, error, refresh } = useOutletContext<AdminMessagesContext>()
+  const { refreshUnread } = useOutletContext<AdminMessagesContext>()
+  const { params, setParam, page, limit } = useListParams()
+  const valeurFiltre = params.get('filtre') ?? ''
+  const filtre: Filtre = valeurFiltre === 'non-lus' || valeurFiltre === 'lus' ? valeurFiltre : 'tous'
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) })
+  if (FILTRES[filtre]) query.set('status', FILTRES[filtre])
+  const liste = usePagedResource<ContactPage>(`/admin/contact?${query}`, page, setParam)
+  const { data, shown, error } = liste
+  const actualiserListe = liste.refresh
+  // Chaque action modifie à la fois la page affichée et le compteur de la navigation.
+  const refresh = useCallback(async () => { await Promise.all([actualiserListe(), refreshUnread()]) }, [actualiserListe, refreshUnread])
   const { toast } = useToast()
   const [envoiEnCours, setEnvoiEnCours] = useState(false)
   const operationEnCours = useRef(false)
   const tentative = useRef<{ operationId: string; message: string }>()
   const declencheurResolution = useRef<HTMLButtonElement>()
 
-  const [filtre, setFiltre] = useState<'tous' | 'non-lus' | 'lus'>('tous')
   const [ouvert, setOuvert] = useState<ContactMessage | null>(null)
   const [reponse, setReponse] = useState('')
   const [erreurReponse, setErreurReponse] = useState('')
   const [aSupprimer, setASupprimer] = useState<ContactMessage | null>(null)
   const [resolution, setResolution] = useState<{ reply: ContactReply; status: 'SENT' | 'FAILED' }>()
-  const messageCourant = data?.find(message => message.id === ouvert?.id) ?? ouvert
+  const messageCourant = data?.messages.find(message => message.id === ouvert?.id) ?? ouvert
   const reponses = messageCourant?.replies ?? []
   const blocage = reponses.find(estEnAttente)
 
-  const messages = useMemo(() => {
-    let list = [...(data ?? [])].sort((a, b) => b.at.localeCompare(a.at))
-    if (filtre === 'non-lus') list = list.filter((m) => !m.lu)
-    if (filtre === 'lus') list = list.filter((m) => m.lu)
-    return list
-  }, [data, filtre])
-
-  const nonLus = data?.filter((m) => !m.lu).length ?? 0
+  // Filtre et tri (du plus récent au plus ancien) sont appliqués par l'API avant la pagination.
+  const messages = data?.messages ?? []
+  const nonLus = shown?.totals.nonLus ?? 0
+  const pagination = (label: string, position: 'haut' | 'bas') => <ListPagination info={error ? undefined : shown}
+    count={shown?.messages.length ?? 0} noun="Messages" label={label} onPageChange={number => setParam('page', String(number))}
+    anchorId={position === 'haut' ? 'messages-debut' : undefined} returnTo={position === 'bas' ? 'messages-debut' : undefined} />
   const markMessage = async (id: string, lu: boolean) => {
     try { await markContactMessage(id, lu); await refresh() }
     catch (error) { toast(authErrorMessage(error), 'erreur') }
@@ -79,11 +91,11 @@ export function MessagesAdmin() {
       await refresh()
       if (suivi.status === 'SENT') {
         tentative.current = undefined
-        toast('Réponse acceptée par le relais SMTP.')
+        toast('Réponse envoyée.')
         setOuvert(null)
       } else if (suivi.status === 'FAILED') {
         tentative.current = undefined
-        setErreurReponse('L’envoi a échoué avant acceptation. Vous pouvez lancer une nouvelle tentative.')
+        setErreurReponse('L’envoi a échoué. Vous pouvez réessayer.')
       } else {
         setErreurReponse('Vérifiez le suivi de cette tentative avant tout nouvel envoi.')
       }
@@ -127,7 +139,7 @@ export function MessagesAdmin() {
     <>
       <AdminPageHead
         titre="Messages de contact"
-        description="Les messages envoyés depuis le formulaire de contact sont enregistrés ici. Une réponse est transmise par courriel au demandeur."
+        description="Retrouvez les messages envoyés depuis le formulaire de contact et répondez-y par courriel."
       >
         <Button
           variant="secondaire"
@@ -144,28 +156,19 @@ export function MessagesAdmin() {
       </AdminPageHead>
 
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-        <div role="tablist" aria-label="Filtrer les messages" className="flex flex-wrap gap-2">
-          {(
-            [
-              { id: 'tous', label: 'Tous' },
-              { id: 'non-lus', label: `Non lus (${nonLus})` },
-              { id: 'lus', label: 'Lus' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={filtre === t.id}
-              onClick={() => setFiltre(t.id)}
-              className={`inline-flex min-h-[48px] items-center rounded-xl px-5 font-bold ${
-                filtre === t.id ? 'bg-forest text-white' : 'border border-line bg-white text-forest hover:bg-leaf-pale'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <FilterBar label="Filtrer les messages">
+          <FilterField label="Afficher" htmlFor="msg-filtre">
+            <Select id="msg-filtre" value={filtre} onChange={(e) => setParam('filtre', e.target.value === 'tous' ? '' : e.target.value)}>
+              <option value="tous">Tous les messages</option>
+              <option value="non-lus">Non lus ({nonLus})</option>
+              <option value="lus">Lus</option>
+            </Select>
+          </FilterField>
+          <PageSizeField id="msg-taille" label="Messages par page" value={limit} onChange={size => setParam('taille', size)} />
+        </FilterBar>
+        {shown && <p className="mt-4 text-mist">{shown.total} message{shown.total > 1 ? 's' : ''} sur {shown.totals.tous}</p>}
 
+        {pagination('Pagination des messages, en haut', 'haut')}
         {error ? <Alert kind="erreur" title="Messages indisponibles">{error}</Alert> : !data ? <p role="status">Chargement…</p> : messages.length === 0 ? (
           <div className="mt-6">
             <EmptyState
@@ -245,6 +248,7 @@ export function MessagesAdmin() {
             })}
           </ul>
         )}
+        {messages.length > 0 && pagination('Pagination des messages, en bas', 'bas')}
       </div>
 
       {/* Lecture + réponse (modale accessible) */}
@@ -290,33 +294,33 @@ export function MessagesAdmin() {
               <ul className="mt-2 space-y-2">
                 {reponses.map(reply => <li key={reply.id} className="rounded-xl bg-sand p-3">
                   <strong>{libelles[reply.status]}</strong> · <time dateTime={reply.createdAt}>{formatDateTime(reply.createdAt)}</time>
-                  {estEnAttente(reply) && <p className="break-all text-sm">Référence SMTP {reply.smtpMessageId}</p>}
+                  {estEnAttente(reply) && <p className="break-all text-sm">Référence d’envoi : {reply.smtpMessageId}</p>}
                 </li>)}
               </ul>
             </section>}
             {blocage?.status === 'PENDING' && <Alert kind="info" title="Envoi en cours">
-              Actualisez le suivi. Une tentative interrompue passe en résultat incertain après deux minutes.
+              Actualisez le suivi. Sans confirmation après deux minutes, le résultat est indiqué comme incertain.
             </Alert>}
-            {blocage?.status === 'UNCERTAIN' && <Alert kind="attention" title="Vérification du relais nécessaire">
-              <p>Recherchez la référence SMTP dans le relais. Indiquez un résultat uniquement si l’acceptation ou le refus est confirmé.</p>
+            {blocage?.status === 'UNCERTAIN' && <Alert kind="attention" title="Vérification nécessaire">
+              <p>Recherchez la référence d’envoi dans la messagerie utilisée par le site. Indiquez un résultat seulement si l’envoi ou l’échec est confirmé.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button variant="secondaire" size="petit" disabled={envoiEnCours} onClick={event => {
                   declencheurResolution.current = event.currentTarget
                   setResolution({ reply: blocage, status: 'SENT' })
-                }}>Indiquer l’acceptation</Button>
+                }}>Indiquer l’envoi réussi</Button>
                 <Button variant="secondaire" size="petit" disabled={envoiEnCours} onClick={event => {
                   declencheurResolution.current = event.currentTarget
                   setResolution({ reply: blocage, status: 'FAILED' })
-                }}>Indiquer le refus</Button>
+                }}>Indiquer l’échec</Button>
               </div>
-              {resolution?.reply.id === blocage.id && <div role="group" aria-label="Confirmer le résultat SMTP"
+              {resolution?.reply.id === blocage.id && <div role="group" aria-label="Confirmer le résultat de l’envoi"
                 className="mt-3 rounded-lg border border-line p-3" onKeyDown={event => {
                   if (event.key !== 'Escape') return
                   event.preventDefault()
                   annulerResolution()
                 }}>
-                <p>{resolution.status === 'SENT' ? 'Confirmez que le relais a accepté ce courriel.'
-                  : 'Confirmez que le relais a explicitement refusé ce courriel.'}</p>
+                <p>{resolution.status === 'SENT' ? 'Confirmez que ce courriel a bien été envoyé.'
+                  : 'Confirmez que l’envoi de ce courriel a échoué.'}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button variant="secondaire" size="petit" autoFocus onClick={annulerResolution}>Annuler</Button>
                   <Button size="petit" onClick={() => void qualifier()}>Enregistrer le résultat</Button>
@@ -365,7 +369,7 @@ export function MessagesAdmin() {
       >
         <p>
           Le message « {aSupprimer?.sujet} » de {aSupprimer?.prenom} {aSupprimer?.nom} sera
-          supprimé de la base de données. Cette action est définitive.
+          supprimé définitivement.
         </p>
       </ConfirmDialog>
     </>

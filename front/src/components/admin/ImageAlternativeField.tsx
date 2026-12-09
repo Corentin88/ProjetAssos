@@ -22,7 +22,7 @@ export function ImageAlternativeField({ id, alt, decorative, onAltChange, onDeco
       onChange={event => onDecorativeChange(event.target.checked)} />
     <p id={`${id}-decorative-hint`} className="text-sm text-mist">À cocher si l’image n’apporte aucune information au contenu.</p>
     <Field label="Texte alternatif" htmlFor={id} required={!decorative} error={decorative ? undefined : error}
-      hint={decorative ? 'L’image aura une alternative vide.' : 'Vérifiez la proposition issue du nom du fichier et décrivez le contenu utile de l’image.'}>
+      hint={decorative ? 'L’image sera ignorée par les lecteurs d’écran.' : 'Vérifiez la proposition issue du nom du fichier et décrivez le contenu utile de l’image.'}>
       {multiline ? <Textarea {...control} rows={2} /> : <Input {...control} />}
     </Field>
   </div>

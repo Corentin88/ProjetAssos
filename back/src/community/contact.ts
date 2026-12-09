@@ -12,6 +12,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -23,6 +24,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import type { ContactMessage, ContactReply, ContactReplyStatus, Prisma } from '../../generated/prisma/client.js';
 import {
@@ -38,6 +40,7 @@ import type { ContactDelivery } from '../auth/account-links.service.js';
 import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
+import { PageQuery, pageWindow } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 
 class ContactDto {
@@ -58,6 +61,11 @@ class ContactReplyDto {
 }
 class ResolveContactReplyDto {
   @IsIn(['SENT', 'FAILED']) status: 'SENT' | 'FAILED';
+}
+class ContactListQuery extends PageQuery {
+  @ValidateIf((_query, value) => value !== undefined)
+  @IsIn(['read', 'unread'])
+  status?: 'read' | 'unread';
 }
 
 const unresolved: ContactReplyStatus[] = ['PENDING', 'UNCERTAIN'];
@@ -140,13 +148,29 @@ export class AdminContactController {
   ) {}
 
   @Get()
-  async list() {
-    return (
-      await this.prisma.contactMessage.findMany({
+  list(@Query() query: ContactListQuery) {
+    const where = query.status ? { isRead: query.status === 'read' } : {};
+    return this.prisma.$transaction(async tx => {
+      // Requêtes successives dans la même transaction REPEATABLE READ : compteurs et page lisent un seul instantané.
+      const overall = await tx.contactMessage.count();
+      const unread = await tx.contactMessage.count({ where: { isRead: false } });
+      const total = await tx.contactMessage.count({ where });
+      const { meta, skip, take } = pageWindow(total, query);
+      const messages = await tx.contactMessage.findMany({
+        where,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: { replies: { select: replyFields, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] } },
-      })
-    ).map(present);
+        skip,
+        take,
+      });
+      return { messages: messages.map(present), ...meta, totals: { tous: overall, nonLus: unread } };
+    }, { isolationLevel: 'RepeatableRead' });
+  }
+
+  /** Compteur léger de la navigation : il ne charge aucun message. */
+  @Get('unread')
+  async unread() {
+    return { count: await this.prisma.contactMessage.count({ where: { isRead: false } }) };
   }
 
   @Patch('read')
