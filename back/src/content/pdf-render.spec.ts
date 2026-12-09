@@ -47,6 +47,17 @@ describe('Client du convertisseur PDF', () => {
     await expect(pdfPageCount(input)).rejects.toMatchObject({ status: 503 });
   });
 
+  it.each([
+    ['unavailable (saturation)', status.unavailable, 503],
+    ['invalid', status.invalid, 400],
+    ['unreadable', status.unreadable, 400],
+    ['tooManyPages', status.tooManyPages, 400],
+    ['missingPage', status.missingPage, 404],
+  ] as const)('traduit la trame %s du worker en HTTP %i', async (_label, code, httpStatus) => {
+    await reply(frame(code, 0, 0));
+    await expect(pdfPageCount(input)).rejects.toMatchObject({ status: httpStatus });
+  });
+
   it('contrôle la taille et la structure des réponses', async () => {
     await reply(frame(status.ok, 0, maxPngBytes + 1));
     await expect(renderPdfPage(input, 2)).rejects.toMatchObject({ status: 503 });

@@ -1,22 +1,31 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { summarizeVitestReport } from './vitest-report.mjs';
 
-const postgresOnly = process.argv[2] === 'postgres';
-const checkout = '.';
-const coverage = join(checkout, 'back', 'coverage');
-const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+// Sans argument : tous les groupes et la couverture fusionnée (job « Couverture »).
+// Avec des noms de groupes (ex. `unitaires simules`, `postgres`) : ces rapports seulement,
+// pour faire échouer au plus tôt le job qui les a produits.
 const reports = [
   ['unitaires', 'Unitaires'],
   ['simules', 'E2E simulés'],
   ['postgres', 'E2E PostgreSQL'],
 ];
+const requested = process.argv.slice(2);
+const unknown = requested.filter((name) => !reports.some(([file]) => file === name));
+if (unknown.length) {
+  console.error(`Groupe(s) Vitest inconnu(s) : ${unknown.join(', ')}.`);
+  process.exit(2);
+}
+const checkout = '.';
+const coverage = join(checkout, 'back', 'coverage');
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
 console.log('## Tests Vitest\n');
 console.log('| Groupe | Exécutés | Réussis | Échecs | Ignorés |');
 console.log('| --- | ---: | ---: | ---: | ---: |');
 const totals = [0, 0, 0, 0];
 const errors = [];
-for (const [file, label] of postgresOnly ? reports.slice(-1) : reports) {
+for (const [file, label] of requested.length ? reports.filter(([name]) => requested.includes(name)) : reports) {
   const path = join(coverage, 'rapports', `${file}.json`);
   if (!existsSync(path)) {
     console.log(`| ${label} | — | — | — | — |`);
@@ -24,39 +33,43 @@ for (const [file, label] of postgresOnly ? reports.slice(-1) : reports) {
     continue;
   }
   const result = readJson(path);
-  const { numPassedTests: passed, numFailedTests: failed, numPendingTests, numTodoTests } = result;
-  const counts = [passed + failed, passed, failed, numPendingTests + numTodoTests];
+  const { counts, errors: anomalies } = summarizeVitestReport(result, label);
   counts.forEach((value, index) => { totals[index] += value; });
   console.log(`| ${label} | ${counts.join(' | ')} |`);
-  if (!result.success || !counts[0] || counts[3] || counts[0] !== result.numTotalTests) {
-    errors.push(`${label} contient des échecs ou des tests non exécutés.`);
-  }
+  errors.push(...anomalies);
   if (file === 'postgres') {
+    const { numPassedTests: passed } = result;
     const suites = readdirSync(join(checkout, 'back', 'test'))
       .filter((name) => name.endsWith('-postgres.e2e-spec.ts'));
     const executed = new Set(result.testResults
       .filter((suite) => suite.assertionResults.some((test) => test.status === 'passed'))
       .map((suite) => basename(suite.name)));
-    if (suites.length < 11 || passed < 102 || suites.some((suite) => !executed.has(suite))) {
-      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 11 suites et 102 tests réussis).');
+    // Minimum relevé au lot 6D.2 (135 tests réussis dans 13 suites) : un test retiré ou non exécuté est signalé.
+    if (suites.length < 13 || passed < 135 || suites.some((suite) => !executed.has(suite))) {
+      errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 13 suites et 135 tests réussis).');
     }
   }
 }
 console.log(`| **Total disponible** | ${totals.join(' | ')} |`);
 
-if (!postgresOnly) {
+if (!requested.length) {
   console.log('\n## Couverture backend cumulée\n');
   const summary = join(coverage, 'fusion', 'coverage-summary.json');
   if (existsSync(summary)) {
     const { total } = readJson(summary);
-    console.log('| Mesure | Couvertes / Total | Couverture |');
-    console.log('| --- | ---: | ---: |');
+    // Seuils anti-régression, quelques points sous la mesure du lot 6D.2 (lignes 64,7 %, branches 78,2 %,
+    // fonctions 64,8 %, instructions 63,5 %) : une baisse nette échoue, une variation ordinaire passe.
+    // Aucun fichier n'est exclu du périmètre `src/**/*.ts`.
+    const thresholds = { lines: 62, branches: 75, functions: 62, statements: 61 };
+    console.log('| Mesure | Couvertes / Total | Couverture | Seuil |');
+    console.log('| --- | ---: | ---: | ---: |');
     for (const [key, label] of [
       ['lines', 'Lignes'], ['branches', 'Branches'],
       ['functions', 'Fonctions'], ['statements', 'Instructions'],
     ]) {
       const { covered, total: count, pct } = total[key];
-      console.log(`| ${label} | ${covered} / ${count} | ${pct} % |`);
+      console.log(`| ${label} | ${covered} / ${count} | ${pct} % | ${thresholds[key]} % |`);
+      if (pct < thresholds[key]) errors.push(`Couverture ${label.toLowerCase()} ${pct} % sous le seuil de ${thresholds[key]} %.`);
     }
   } else {
     errors.push('La couverture cumulée est indisponible.');

@@ -66,11 +66,13 @@ SQL
   suites+=("test/$suite.e2e-spec.ts")
 done 3<<'BASES'
 account-transitions-postgres 2B3 projetassos_2b3_test
+admin-statistics-postgres STATISTICS projetassos_statistics_test
 acid-postgres ACID projetassos_acid_test
 contact-reply-postgres R02 projetassos_r02_diagnostic
 decorations-postgres DECORATIONS projetassos_decorations_test
 media-names-postgres MEDIA_NAMES projetassos_media_names_test
 lot8-postgres LOT8 projetassos_lot8_test
+notifications-postgres NOTIFICATIONS projetassos_notifications_test
 password-reset-postgres 2B1 projetassos_2b1_test
 pdf-postgres PDF projetassos_pdf_diagnostic
 session-policy-postgres SESSION_POLICY projetassos_session_policy_test

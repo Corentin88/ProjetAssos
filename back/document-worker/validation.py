@@ -48,6 +48,8 @@ def is_presentation_media(body):
 
 # Motifs de refus transmis au serveur, qui les traduit en messages pour l'administrateur.
 CORRUPT, STRUCTURE, ENCRYPTED, ACTIVE, EMBEDDED, LIMITS = range(1, 7)
+# Aperçu produit au-delà de 200 pages : limite métier connue seulement après conversion, sans danger pour l'original.
+PAGES = 7
 EMBEDDED_PART = re.compile(r"embeddings|oleobject", re.I)
 
 

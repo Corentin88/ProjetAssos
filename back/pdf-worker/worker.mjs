@@ -13,6 +13,10 @@ import {
 const exec = promisify(execFile);
 const maxActive = 2;
 const maxWaiting = 16;
+// Connexions excédentaires admises seulement pour recevoir la trame « unavailable » (12 octets), puis fermées.
+// Au-delà de maxActive + maxWaiting + maxRefusing, Node ferme la connexion sans réponse : protection absolue.
+const maxRefusing = 4;
+const refusalLingerMs = 1000;
 const waiting = [];
 const connections = new Set();
 let active = 0;
@@ -58,6 +62,16 @@ function respond(socket, code, data = Buffer.alloc(0)) {
       resolve();
     });
   });
+}
+
+// Refus d'une connexion excédentaire. Détruire aussitôt une connexion dont la requête n'est pas lue fait échouer
+// l'écriture du client (EPIPE), qui peut perdre la trame avant de la lire. La trame part donc immédiatement,
+// puis la requête est lue et ignorée jusqu'à la fermeture par le client, pendant refusalLingerMs au plus.
+function refuse(socket) {
+  const timer = setTimeout(() => socket.destroy(), refusalLingerMs);
+  socket.once('close', () => clearTimeout(timer));
+  socket.resume();
+  socket.end(frame(status.unavailable, 0, 0));
 }
 
 async function handle(socket, controller) {
@@ -107,7 +121,7 @@ function startWaiting() {
 const server = createServer(socket => {
   socket.on('error', () => socket.destroy());
   if (stopping || waiting.length >= maxWaiting) {
-    void respond(socket, status.unavailable);
+    refuse(socket);
     return;
   }
   const controller = new AbortController();
@@ -124,7 +138,7 @@ const server = createServer(socket => {
   waiting.push(pending);
   startWaiting();
 });
-server.maxConnections = maxActive + maxWaiting;
+server.maxConnections = maxActive + maxWaiting + maxRefusing;
 
 async function clearStaleSocket() {
   const existing = await lstat(socketPath).catch(error => {

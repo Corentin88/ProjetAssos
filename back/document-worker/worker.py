@@ -16,7 +16,7 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree
 
-from validation import (CORRUPT, LIMITS, OOXML, PACKAGE_TYPES, PRESENTATION_MEDIA, STRUCTURE, InvalidDocument,
+from validation import (CORRUPT, LIMITS, OOXML, PACKAGE_TYPES, PAGES, PRESENTATION_MEDIA, STRUCTURE, InvalidDocument,
                         read_xml, require, validate_document)
 
 SOCKET = "/run/document-worker/convert.sock"
@@ -128,7 +128,8 @@ def inspect_pdf(path):
         require(info.tell() <= 8 * 1024 * 1024)
         info.seek(0)
         pdf = json.load(info)
-    require(not pdf["encrypt"]["encrypted"] and 0 < len(pdf["pages"]) <= MAX_PAGES)
+    require(not pdf["encrypt"]["encrypted"] and len(pdf["pages"]) > 0)
+    require(len(pdf["pages"]) <= MAX_PAGES, PAGES)
     require(sum(len(group) for group in pdf["qpdf"]) <= 4096)
     return pdf
 
@@ -192,6 +193,12 @@ class Handler(socketserver.BaseRequestHandler):
                 if operation == 2:
                     try:
                         response = convert(data, extension)
+                    except InvalidDocument as error:
+                        # Seul le nombre de pages est un refus métier ; les autres anomalies de l'aperçu
+                        # restent des échecs techniques (statut 2), sans motif transmis.
+                        if error.reason != PAGES:
+                            raise OSError("Aperçu refusé.") from error
+                        raise
                     except (ValueError, KeyError) as error:
                         raise OSError("Aperçu refusé.") from error
             status = 0

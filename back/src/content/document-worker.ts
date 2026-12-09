@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { DocumentRejectedError, documentPreviewMaxBytes } from './document-input.js';
+import { DocumentPageLimitError, DocumentRejectedError, documentPreviewMaxBytes } from './document-input.js';
 import type { DocumentExtension } from './document-input.js';
 import { PdfFrameReader } from './pdf-wire.js';
 import { documentWorkerSocket } from '../config/runtime.module.js';
@@ -16,6 +16,8 @@ const refusals: Record<number, string> = {
   5: 'Le document contient un élément incorporé non pris en charge (objet OLE, fichier joint ou format d’image inhabituel).',
   6: 'Le contenu décompressé du document dépasse les limites autorisées.',
 };
+// Motif 7 (validation.PAGES) : aperçu de plus de 200 pages, refus métier distinct des motifs de sécurité.
+const pageLimit = 7;
 
 export async function inspectDocument(data: Buffer, extension: DocumentExtension, convert = false) {
   const unavailable = () => new ServiceUnavailableException('Le traitement documentaire est indisponible.');
@@ -39,6 +41,7 @@ export async function inspectDocument(data: Buffer, extension: DocumentExtension
         throw unavailable();
       const result = await reader.bytes(length);
       if (!(await reader.atEnd())) throw unavailable();
+      if (status === 1 && result[0] === pageLimit) throw new DocumentPageLimitError();
       if (status === 1) throw new DocumentRejectedError(refusals[result[0]] ?? refusals[2]);
       if (status !== 0) throw unavailable();
       return result;

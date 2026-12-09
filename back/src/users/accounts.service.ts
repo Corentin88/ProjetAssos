@@ -563,12 +563,20 @@ export class AccountsService {
   private async deliverInvitation(principal: Principal | null, userId: string, email: string, token: string) {
     try {
       const context = await this.prisma.$transaction(async (tx) => {
-        const [profile, association] = await Promise.all([
-          tx.profile.findUnique({ where: { userId }, select: { firstName: true } }),
-          tx.association.findFirst({ select: { name: true }, orderBy: { createdAt: 'asc' } }),
-        ]);
+        // Lectures séquentielles : une transaction interactive s'exécute sur une seule connexion pg.
+        // Un Promise.all y empilerait deux client.query() simultanés, mode déprécié qui disparaît
+        // avec pg@9. La transaction est conservée pour ne rien changer à la cohérence des lectures.
+        const profile = await tx.profile.findUnique({ where: { userId }, select: { firstName: true } });
+        const association = await tx.association.findFirst({ select: { name: true }, orderBy: { createdAt: 'asc' } });
         return { firstName: profile?.firstName, association: association?.name };
-      }).catch(() => ({}));
+      }).catch((error: unknown) => {
+        // La personnalisation est facultative : l'invitation part quand même, sans prénom ni nom
+        // d'association. On trace l'incident sans adresse, identifiant ni message d'erreur
+        // (susceptibles de contenir des données personnelles) ; seul le code Prisma est utile.
+        const code = error instanceof Prisma.PrismaClientKnownRequestError ? ` (${error.code})` : '';
+        this.logger.warn(`Invitation envoyée sans personnalisation : contexte indisponible${code}.`);
+        return {};
+      });
       await this.mail.send(email, 'INVITATION', token, context);
     } catch (error) {
       if (!(error instanceof ServiceUnavailableException)) throw error;

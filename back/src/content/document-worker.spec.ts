@@ -1,7 +1,7 @@
 import { Duplex } from 'node:stream';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DocumentRejectedError, documentPreviewMaxBytes } from './document-input.js';
+import { DocumentPageLimitError, DocumentRejectedError, documentPreviewMaxBytes } from './document-input.js';
 import { inspectDocument } from './document-worker.js';
 
 const worker = vi.hoisted(() => ({ connect: vi.fn(), socketPath: '/run/document-worker/validation.sock' as string | undefined }));
@@ -64,6 +64,30 @@ describe('Client du worker documentaire', () => {
     await expect(pending).rejects.toThrow('protégé par mot de passe');
     expect(socket.destroyed).toBe(true);
   });
+
+  it('traduit le dépassement de 200 pages en refus 422 distinct des refus de sécurité', async () => {
+    const pending = inspectDocument(original, 'odt', true);
+    socket.push(reply(1, Buffer.from([7])));
+    socket.push(null);
+    await expect(pending).rejects.toBeInstanceOf(DocumentPageLimitError);
+    await expect(pending).rejects.toMatchObject({
+      status: 422,
+      message: 'Ce document dépasse la limite autorisée de 200 pages. Veuillez le raccourcir ou le diviser en plusieurs documents.',
+    });
+    expect(socket.destroyed).toBe(true);
+  });
+
+  it.each([[1, 'corrompu'], [6, 'dépasse les limites'], [9, 'structure du document']] as const)(
+    'conserve les autres motifs de refus en 415 (motif %i)', async (reason, message) => {
+      const pending = inspectDocument(original, 'docx');
+      socket.push(reply(1, Buffer.from([reason])));
+      socket.push(null);
+      const error = await pending.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(DocumentRejectedError);
+      expect(error).not.toBeInstanceOf(DocumentPageLimitError);
+      expect(error).toMatchObject({ status: 415 });
+      expect((error as Error).message).toContain(message);
+    });
 
   it.each([
     ['identifiant invalide', Buffer.alloc(9)],

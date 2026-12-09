@@ -1,0 +1,130 @@
+# Environnement E2E isolé (lot 6D.2D), superposé à compose.production.yaml : mêmes images, mêmes protections.
+# Ne jamais l'utiliser directement : passer par `npm run env:*` dans e2e/ (e2e/scripts/env.mjs), qui impose
+# le projet « projetassos-e2e » et le fichier d'état e2e/.state/e2e.env (identifiants aléatoires propres aux E2E).
+#
+# Isolation :
+# - base projetassos_e2e, volumes préfixés projetassos-e2e_*, aucun montage du stockage de développement ;
+# - réseau `edge` interne : le backend n'a aucune sortie vers Internet (ni Gmail, ni Google, ni IGN) ;
+# - seuls Caddy (HTTPS) et Mailpit (interface et API) sont publiés, sur 127.0.0.1 uniquement ;
+# - Mailpit est le seul relais SMTP joignable, sans configuration de relais : aucun courriel ne sort.
+name: projetassos-e2e
+
+x-e2e-back-environment: &e2e-back-environment
+  DATABASE_URL: postgresql://projetassos_app:${APP_DB_PASSWORD:?Lancer npm run env:up}@db:5432/projetassos_e2e
+  SMTP_URL: smtp://mailpit:1025
+  MAIL_FROM: ProjetAssos E2E <ne-pas-repondre@projetassos.test>
+  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_SECRET: ""
+  # Autorité de test générée par le service mail-tls : STARTTLS reste exigé comme en production.
+  NODE_EXTRA_CA_CERTS: /run/e2e-tls/ca.pem
+
+services:
+  db:
+    environment:
+      POSTGRES_DB: projetassos_e2e
+      E2E_ENV_ID: ${E2E_ENV_ID:?Lancer npm run env:up}
+    volumes:
+      - ./e2e/docker/postgres-e2e-marker.sh:/docker-entrypoint-initdb.d/20-projetassos-e2e.sh:ro
+
+  migrate:
+    environment:
+      DATABASE_URL: postgresql://projetassos_migrator:${MIGRATOR_DB_PASSWORD:?Lancer npm run env:up}@db:5432/projetassos_e2e
+
+  back:
+    # Nom explicite : les services utilitaires réutilisent cette image sans la reconstruire.
+    image: projetassos-e2e-back:local
+    environment: *e2e-back-environment
+    volumes:
+      - mail_tls:/run/e2e-tls:ro
+    depends_on:
+      mailpit:
+        condition: service_healthy
+
+  front:
+    ports: !override
+      - "127.0.0.1:${E2E_HTTPS_PORT:?Lancer npm run env:up}:${E2E_HTTPS_PORT:?Lancer npm run env:up}"
+    networks: !override
+      edge:
+        ipv4_address: ${EDGE_IP:?Lancer npm run env:up}
+      published: {}
+
+  mail-tls:
+    image: projetassos-e2e-back:local
+    pull_policy: never
+    # Écrit dans un volume neuf appartenant à root ; aucune capacité Linux n'est conservée.
+    user: "0:0"
+    entrypoint: ["sh", "/e2e-docker/mail-tls.sh"]
+    volumes:
+      - ./e2e/docker:/e2e-docker:ro
+      - mail_tls:/run/e2e-tls
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    environment:
+      MP_SMTP_TLS_CERT: /run/e2e-tls/mailpit.pem
+      MP_SMTP_TLS_KEY: /run/e2e-tls/mailpit-key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_DISABLE_VERSION_CHECK: "true"
+      MP_BLOCK_REMOTE_CSS_AND_FONTS: "true"
+      MP_MAX_MESSAGES: "1000"
+    ports:
+      - "127.0.0.1:${E2E_MAILPIT_PORT:?Lancer npm run env:up}:8025"
+    volumes:
+      - mail_tls:/run/e2e-tls:ro
+    networks: [edge, published]
+    depends_on:
+      mail-tls:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp, /data]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Seed déterministe, lancé à la demande (`npm run env:seed`) avec l'image du backend et son code compilé.
+  seed:
+    profiles: [e2e-tools]
+    image: projetassos-e2e-back:local
+    pull_policy: never
+    working_dir: /app
+    entrypoint: ["node", "/seed/seed.mjs"]
+    environment:
+      <<: *e2e-back-environment
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Lancer npm run env:up}
+      API_ORIGIN: https://${PUBLIC_DOMAIN:?Lancer npm run env:up}
+      FRONT_ORIGIN: https://${PUBLIC_DOMAIN:?Lancer npm run env:up}
+      MIGRATOR_DATABASE_URL: postgresql://projetassos_migrator:${MIGRATOR_DB_PASSWORD:?Lancer npm run env:up}@db:5432/projetassos_e2e
+      E2E_ENVIRONMENT: projetassos-e2e
+      E2E_ENV_ID: ${E2E_ENV_ID:?Lancer npm run env:up}
+      E2E_ACCOUNT_PASSWORD: ${E2E_ACCOUNT_PASSWORD:?Lancer npm run env:up}
+      E2E_API_URL: http://back:3000/api/v1
+      # Le seed n'envoie aucun courriel : pas d'autorité SMTP de test à charger.
+      NODE_EXTRA_CA_CERTS: ""
+    volumes:
+      - ./e2e/seed:/seed:ro
+      - media_storage:/app/storage
+    networks: [edge, database]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  # Interne : le backend et les workers n'ont aucune route vers l'extérieur.
+  edge:
+    internal: true
+  # Seul réseau non interne, requis par Docker pour publier les ports de Caddy et de Mailpit.
+  published: {}
+
+volumes:
+  mail_tls:

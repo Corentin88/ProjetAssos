@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import re
 import socket
 import struct
@@ -11,8 +12,8 @@ import time
 import zipfile
 from pathlib import Path
 
-from validation import ACTIVE, CORRUPT, EMBEDDED, ENCRYPTED, LIMITS
-from worker import HEADER, MAGIC, MAX_BYTES, REPLY, SOCKET, read_exact
+from validation import ACTIVE, CORRUPT, EMBEDDED, ENCRYPTED, LIMITS, PAGES, STRUCTURE
+from worker import HEADER, MAGIC, MAX_BYTES, MAX_PAGES, REPLY, SOCKET, read_exact
 
 
 def request(operation, extension, data):
@@ -34,6 +35,103 @@ def announced(extension, size):
         sock.sendall(HEADER.pack(MAGIC, 1, extension.encode(), size))
         _, status, length = REPLY.unpack(read_exact(sock, REPLY.size))
         return status, read_exact(sock, length)
+
+
+def stalled(extension, size, sent):
+    """En-tête complet puis données incomplètes, client muet : le worker répond seul à l'expiration."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(30)
+        sock.connect(SOCKET)
+        sock.sendall(HEADER.pack(MAGIC, 2, extension.encode(), size) + sent)
+        start = time.monotonic()
+        magic, status, length = REPLY.unpack(read_exact(sock, REPLY.size))
+        assert magic == MAGIC
+        return status, read_exact(sock, length), time.monotonic() - start
+
+
+def interrupted(extension, size, sent):
+    """Le client disparaît au milieu de l'envoi, sans attendre de réponse."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(SOCKET)
+        sock.sendall(HEADER.pack(MAGIC, 2, extension.encode(), size) + sent)
+
+
+def healthy():
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(10)
+        sock.connect(SOCKET)
+        sock.sendall(HEADER.pack(MAGIC, 0, b"", 0))
+        return read_exact(sock, REPLY.size) == REPLY.pack(MAGIC, 0, 0)
+
+
+def work_directories():
+    """Répertoires de conversion du worker (tempfile, préfixe « document- ») restés dans /tmp."""
+    return sorted(name for name in os.listdir("/tmp") if name.startswith("document-"))
+
+
+def isolation():
+    """Protections observées depuis le conteneur pendant l'exécution, et non dans la configuration Compose."""
+    status = Path("/proc/self/status").read_text()
+    assert os.getuid() == 10001 and os.getgid() == 10001, "utilisateur non privilégié"
+    assert re.search(r"^NoNewPrivs:\s+1$", status, re.M) and re.search(r"^CapEff:\s+0+$", status, re.M)
+    assert os.listdir("/sys/class/net") == ["lo"], "aucune interface réseau hors boucle locale"
+    mounts = {fields[1]: fields for fields in (line.split() for line in Path("/proc/mounts").read_text().splitlines())}
+    assert "ro" in mounts["/"][3].split(","), "racine en lecture seule"
+    assert mounts["/tmp"][2] == "tmpfs" and {"noexec", "nosuid", "nodev"} <= set(mounts["/tmp"][3].split(","))
+    assert re.search(r"^Max open files\s+128\s+128", Path("/proc/1/limits").read_text(), re.M)
+    cgroup = {name: Path("/sys/fs/cgroup", name).read_text().strip() for name in ("pids.max", "memory.max", "memory.swap.max")}
+    assert cgroup == {"pids.max": "48", "memory.max": str(1280 * 1024 * 1024), "memory.swap.max": "0"}, cgroup
+    # Le service plafonne lui-même la taille des fichiers qu'il écrit (RLIMIT_FSIZE), hérité par LibreOffice.
+    service = [pid for pid in os.listdir("/proc") if pid.isdigit()
+               and Path("/proc", pid, "cmdline").read_bytes() == b"python3\0/app/worker.py\0"]
+    assert len(service) == 1, service
+    assert re.search(rf"^Max file size\s+{MAX_BYTES}\s+{MAX_BYTES}", Path("/proc", service[0], "limits").read_text(), re.M)
+    print("isolation : utilisateur 10001, sans capacité, no-new-privileges, réseau absent, racine en lecture seule, "
+          "/tmp noexec ; noyau : 48 processus, 1280 Mio sans swap, 128 fichiers, 50 Mio par fichier écrit", flush=True)
+
+
+def failures(work, originals):
+    """Erreurs de transport et d'aperçu, puis reprise : le worker traite une requête à la fois."""
+    docx = originals["docx"]
+    # Sans signature ZIP, le format est refusé ; une archive endommagée est signalée comme corrompue.
+    assert request(1, "docx", b"Ceci n'est pas une archive Office. " * 20) == (1, bytes([STRUCTURE])), "contenu non ZIP"
+    assert request(1, "odt", b"PK" + bytes(200)) == (1, bytes([CORRUPT])), "archive endommagée"
+    assert announced("docx", 0) == (1, bytes([STRUCTURE])), "fichier vide"
+    print("contenu non ZIP, archive endommagée et fichier vide refusés avec leur motif", flush=True)
+
+    interrupted("docx", len(docx), docx[: len(docx) // 2])
+    assert healthy(), "disponible après une interruption"
+    status, reason, seconds = stalled("docx", len(docx), docx[:10])
+    assert status == 2 and reason == b"" and 7 <= seconds <= 12, (status, reason, seconds)
+    assert healthy() and work_directories() == []
+    print(f"interruption de l'envoi puis client muet : statut 2 après {seconds:.1f} s, service disponible", flush=True)
+
+    # Au-delà de MAX_PAGES pages, LibreOffice convertit puis l'aperçu est refusé avec le motif PAGES (statut 1).
+    break_style = ('<style:style style:name="Saut" style:family="paragraph"><style:paragraph-properties '
+                   'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:break-before="page"/></style:style>')
+
+    def long_document(count):
+        pages = "".join(f'<text:p text:style-name="Saut">Page {number}</text:p>' for number in range(1, count + 1))
+        raw = flat_document(pages, "text").replace("<office:automatic-styles>", "<office:automatic-styles>" + break_style)
+        return from_libreoffice(work, raw, "fodt", "odt")
+
+    at_limit = long_document(MAX_PAGES)
+    status, pdf = request(2, "odt", at_limit)
+    assert status == 0, "aperçu de 200 pages"
+    (work / "limite.pdf").write_bytes(pdf)
+    info = json.loads(subprocess.check_output(["qpdf", "--json", "--json-key=pages", str(work / "limite.pdf")], timeout=10))
+    assert len(info["pages"]) == MAX_PAGES, len(info["pages"])
+    beyond = long_document(MAX_PAGES + 1)
+    assert request(1, "odt", beyond)[0] == 0, "validation du document long"
+    start = time.monotonic()
+    assert request(2, "odt", beyond) == (1, bytes([PAGES])), "aperçu de plus de 200 pages"
+    assert work_directories() == [], work_directories()
+    print(f"aperçu de {MAX_PAGES} pages produit ; {MAX_PAGES + 1} pages refusé (motif {PAGES}) en "
+          f"{time.monotonic() - start:.2f} s, /tmp nettoyé", flush=True)
+
+    status, pdf = request(2, "docx", docx)
+    assert status == 0 and pdf.startswith(b"%PDF-") and work_directories() == []
+    print("conversion réussie après les échecs, aucun répertoire de travail restant", flush=True)
 
 
 def flat_document(body, kind):
@@ -93,6 +191,9 @@ def replace_entry(original, name, data):
 
 
 def run():
+    started = time.monotonic()
+    isolation()
+    assert work_directories() == [], "/tmp doit être vide avant la recette"
     with tempfile.TemporaryDirectory(prefix="recette-document-") as directory:
         work = Path(directory)
         odt = flat_document("<text:p>Réunion de l’association</text:p>", "text")
@@ -200,6 +301,9 @@ def run():
         assert announced("docx", 20 * 1024 * 1024 + 1) == (1, bytes([LIMITS])), "document de plus de 20 Mio"
         assert announced("pptx", MAX_BYTES + 1) == (1, bytes([LIMITS])), "présentation de plus de 50 Mio"
         print("limites de taille vérifiées : 20 Mio par document, 50 Mio par présentation", flush=True)
+        assert work_directories() == [], work_directories()
+        failures(work, originals)
+    print(f"document-worker : recette terminée en {time.monotonic() - started:.1f} s", flush=True)
 
 
 run()

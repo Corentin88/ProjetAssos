@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense, useEffect, useId, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { SkipLink } from '../ui/nav'
 import { CommandesAffichage, useAffichage } from './Affichage'
@@ -91,12 +91,14 @@ function compteurLien(to: string, messagesNonLus: number): { valeur: number; urg
 }
 
 function AdminNav({ onNavigate, messagesNonLus }: { onNavigate?: () => void; messagesNonLus: number }) {
+  // La navigation est rendue deux fois (barre latérale et tiroir compact) : identifiants propres à chaque instance.
+  const prefixe = useId()
   return (
     <nav aria-label="Navigation de l'administration" className="flex flex-col gap-5">
-      {GROUPES.map((g) => (
-        <section key={g.titre} aria-labelledby={`admin-nav-${g.titre}`}>
+      {GROUPES.map((g, index) => (
+        <section key={g.titre} aria-labelledby={`${prefixe}-groupe-${index}`}>
           <h2
-            id={`admin-nav-${g.titre}`}
+            id={`${prefixe}-groupe-${index}`}
             className="mb-1 px-4 text-[0.8125rem] font-bold uppercase tracking-wide text-white/60"
           >
             {g.titre}
