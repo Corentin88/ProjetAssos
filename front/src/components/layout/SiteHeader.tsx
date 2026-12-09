@@ -1,6 +1,6 @@
 import { useEffect, useRef, type Ref } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, LogIn, LogOut, Menu, UserPlus, X } from 'lucide-react'
+import { Bell, LayoutDashboard, LogIn, LogOut, Menu, UserPlus, X } from 'lucide-react'
 import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { DecorationGarland, DecorationLogo } from '../../decorations/Decorations'
 import { useToast } from '../../hooks/useToast'
@@ -69,18 +69,32 @@ export function SiteHeader({ headerRef }: { headerRef?: Ref<HTMLElement> }) {
     utilisateur ? (
       <>
         {compteAccessible ? (
-          <NavLink to="/mon-compte" className={lienClasse} onClick={onNavigate}>
-            <Avatar user={utilisateur} size="sm" />
-            Mon compte
-            {unread > 0 ? (
-              <span className="rounded-full bg-ocre-pale px-2 text-sm font-bold text-ocre-dark">
-                <span aria-hidden="true">{unread}</span>
-                <span className="sr-only">
-                  {unread} {unread === 1 ? 'notification non lue' : 'notifications non lues'}
-                </span>
+          // Deux liens voisins, jamais imbriqués : la cloche mène directement à la section Notifications.
+          <span className="flex flex-wrap items-center gap-0.5">
+            <NavLink to="/mon-compte" className={lienClasse} onClick={onNavigate}>
+              <Avatar user={utilisateur} size="sm" />
+              Mon compte
+            </NavLink>
+            <NavLink
+              to="/mon-compte/notifications"
+              onClick={onNavigate}
+              title="Notifications"
+              aria-label={unread > 0
+                ? `Notifications : ${unread} ${unread === 1 ? 'non lue' : 'non lues'}`
+                : 'Notifications : aucune non lue'}
+              className={(etat) => `${lienClasse(etat)} min-w-11 justify-center`}
+            >
+              <span aria-hidden="true" className="relative inline-flex">
+                <Bell className="h-5 w-5 shrink-0" />
+                {unread > 0 ? (
+                  // Pastille superposée au coin de la cloche ; « 99+ » borne sa largeur, le libellé garde le nombre réel.
+                  <span className="absolute -top-2 -right-2.5 min-w-[1.25em] rounded-full bg-ocre-pale px-1 text-center text-xs leading-[1.25rem] font-bold text-ocre-dark no-underline">
+                    {unread > 99 ? '99+' : unread}
+                  </span>
+                ) : null}
               </span>
-            ) : null}
-          </NavLink>
+            </NavLink>
+          </span>
         ) : null}
         {compteAccessible && utilisateur.role === 'administrateur' ? (
           <NavLink to="/admin" className={lienClasse} onClick={onNavigate}>
