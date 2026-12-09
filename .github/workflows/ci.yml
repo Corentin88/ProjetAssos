@@ -326,7 +326,6 @@ jobs:
           compose run --rm --no-deps migrate 2>&1 \
             | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
           compose up -d --wait --wait-timeout 120 --no-build pdf-worker document-worker back front
-          compose exec -T document-worker python3 - < back/document-worker/smoke.py
           # Exerce le client du backend avec ses droits réels sur le socket, sans import en base.
           compose exec -T back node --input-type=module - <<'JS'
           import { inspectDocument } from './dist/src/content/document-worker.js';
@@ -336,6 +335,18 @@ jobs:
           console.log('Socket documentaire : conversion RTF réussie depuis le backend.');
           JS
           compose ps
+      - name: Recette réelle des convertisseurs
+        timeout-minutes: 4
+        run: |
+          # Les scripts ne sont pas copiés dans les images : ils sont lus sur l'entrée standard du conteneur.
+          # Chaque recette s'exécute avec l'utilisateur, les limites et le /tmp du worker de production.
+          compose() {
+            docker compose --env-file /dev/null -f compose.production.yaml --profile operations "$@"
+          }
+          compose exec -T document-worker python3 - < back/document-worker/smoke.py
+          # Pool de threads réduit : la recette partage la limite de 32 processus et threads du pdf-worker.
+          compose exec -T -e UV_THREADPOOL_SIZE=1 pdf-worker \
+            node --v8-pool-size=1 --disable-warning=ExperimentalWarning --input-type=module - < back/pdf-worker/smoke.mjs
       - name: Recueillir le diagnostic Compose
         if: failure() && steps.credentials.outcome == 'success'
         run: |
