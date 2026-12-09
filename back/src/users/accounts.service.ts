@@ -14,6 +14,7 @@ import type { AccountTokenPurpose, User } from '../../generated/prisma/client.js
 import { PrismaService } from '../prisma/prisma.module.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 import type {
+  AccountListQuery,
   AdminProfileDto,
   ChangeRoleDto,
   ChangeStatusDto,
@@ -35,6 +36,7 @@ import {
 } from '../profiles/avatar-files.js';
 
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
+import { containsText, pageWindow, searchTerms } from '../pagination.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
 import { RetryLaterError } from '../retry-later.error.js';
 
@@ -100,13 +102,38 @@ export class AccountsService {
     private readonly config: RuntimeConfig,
   ) {}
 
-  async list() {
-    return (
-      await this.prisma.user.findMany({
-        select: accountFields,
-        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      })
-    ).map(presentAccount);
+  list(query: AccountListQuery) {
+    // Chaque mot doit figurer dans le prénom, le nom ou l'adresse : « jean dup » retrouve Jean Dupont.
+    const where: Prisma.UserWhereInput = {
+      ...(query.role ? { role: query.role } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      AND: searchTerms(query.q).map((term) => ({
+        OR: [
+          { email: containsText(term) },
+          { profile: { firstName: containsText(term) } },
+          { profile: { lastName: containsText(term) } },
+        ],
+      })),
+    };
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Requêtes successives dans la même transaction REPEATABLE READ : un seul instantané pour
+        // le total, la page servie et ses lignes, même si des comptes changent entre-temps.
+        const overall = await tx.user.count();
+        const total = await tx.user.count({ where });
+        const { meta, skip, take } = pageWindow(total, query);
+        const accounts = await tx.user.findMany({
+          where,
+          select: accountFields,
+          // Ordre alphabétique de l'ancienne liste, départagé par l'identifiant pour une pagination stable.
+          orderBy: [{ profile: { lastName: 'asc' } }, { profile: { firstName: 'asc' } }, { id: 'asc' }],
+          skip,
+          take,
+        });
+        return { accounts: accounts.map(presentAccount), ...meta, totals: { tous: overall } };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
   }
 
   async detail(id: string) {

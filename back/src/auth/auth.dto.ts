@@ -20,6 +20,7 @@ import {
   UserRole,
   UserStatus,
 } from '../../generated/prisma/client.js';
+import { SearchPageQuery } from '../pagination.js';
 import { NewPasswordLength, PasswordMaxLength } from './password-validation.js';
 
 export function normalizeEmail(email: string) {
@@ -164,4 +165,15 @@ export class AvatarDto {
   @Min(0)
   @Max(5)
   preset?: number;
+}
+
+/** Filtres de la liste paginée des comptes (administration). */
+export class AccountListQuery extends SearchPageQuery {
+  @ValidateIf((_query, value) => value !== undefined)
+  @IsEnum(UserRole)
+  role?: UserRole;
+
+  @ValidateIf((_query, value) => value !== undefined)
+  @IsEnum(UserStatus)
+  status?: UserStatus;
 }

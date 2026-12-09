@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert } from '../../components/ui/feedback'
-import { Button, Field, Select } from '../../components/ui/form'
+import { Button, FilterField, Select } from '../../components/ui/form'
 import { useResource } from '../../lib/community'
 import { formatNombre } from '../../lib/format'
 
@@ -106,20 +106,20 @@ export function FrequentationAdmin() {
       <h2 id="titre-frequentation" className="text-xl text-forest">Fréquentation</h2>
       <p className="text-mist">Vues des pages publiques après accord. Une visite commence à la première vue dans un onglet ou après 30 minutes sans nouvelle vue. Un même lecteur peut effectuer plusieurs visites.</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Période" htmlFor="traffic-period">
+        <FilterField label="Période" htmlFor="traffic-period">
           <Select id="traffic-period" value={jours} onChange={event => setJours(event.target.value)}>
             <option value="7">7 derniers jours</option>
             <option value="30">30 derniers jours</option>
             <option value="90">90 derniers jours</option>
           </Select>
-        </Field>
-        <Field label="Regrouper par" htmlFor="traffic-group">
+        </FilterField>
+        <FilterField label="Regrouper par" htmlFor="traffic-group">
           <Select id="traffic-group" value={groupe} onChange={event => setGroupe(event.target.value as Groupe)}>
             <option value="jour">Jour</option>
             <option value="semaine">Semaine</option>
             <option value="mois">Mois</option>
           </Select>
-        </Field>
+        </FilterField>
       </div>
       {error ? <Alert kind="erreur" title="Fréquentation indisponible">
         <p>{error}</p>

@@ -109,7 +109,7 @@ export function MediasAdmin() {
     || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length || usage.categoryDefaultCovers?.length))
 
   return <>
-    <AdminPageHead titre="Médiathèque" description="Images, PDF, fichiers GPX et documents réutilisables.">
+    <AdminPageHead titre="Médiathèque" description="Rangez et réutilisez les images, PDF, traces GPX et documents du site.">
       <Button onClick={() => setOperation({ action: 'import' })}><Import aria-hidden="true" className="h-5 w-5" /> Importer</Button>
     </AdminPageHead>
     <div className="mx-auto grid max-w-6xl gap-5 px-4 pb-8 md:px-8">

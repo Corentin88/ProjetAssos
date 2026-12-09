@@ -1,138 +1,126 @@
 import { authErrorMessage } from '../../lib/auth'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { History, MessagesSquare, Pencil, Search, Trash2 } from 'lucide-react'
-import type { Comment } from '../../types'
-import { editComment, isDeletedComment, moderateComment, moderationReasons, useResource } from '../../lib/community'
+import type { AdminComment, CommentPage } from '../../lib/admin'
+import { editComment, isDeletedComment, moderateComment, moderationReasons } from '../../lib/community'
+import { useDebouncedSearch, useListParams, usePagedResource } from '../../hooks/useAdminList'
+import { ListPagination, PageSizeField } from '../../components/ui/nav'
 import { formatDateTime } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
-import { Button, Field, Input, Textarea } from '../../components/ui/form'
+import { Button, Field, FilterBar, FilterField, Input, Select, Textarea } from '../../components/ui/form'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
 
 const MOTIFS_MODERATION = Object.keys(moderationReasons) as (keyof typeof moderationReasons)[]
-const aucunCommentaire: Comment[] = []
-
-type FiltreStatut = 'tous' | 'visibles' | 'supprimes-auteur' | 'moderes'
+const STATUTS = { visibles: 'PUBLISHED', 'supprimes-auteur': 'DELETED_BY_AUTHOR', moderes: 'DELETED_BY_ADMIN' } as const
+type FiltreStatut = 'tous' | keyof typeof STATUTS
+/** Repère de retour au début de la liste après un changement de page depuis le bas. */
+const DEBUT = 'commentaires-debut'
 
 /** Modération des commentaires (§28 à §31) : consultation détaillée, modification,
  *  suppression avec motif obligatoire, historique des versions */
 export function CommentairesAdmin() {
-  const { data, error, refresh } = useResource<Comment[]>('/admin/comments', true)
-  const lignes = data ?? aucunCommentaire
+  const { params, setParam, page, limit } = useListParams()
   const { toast } = useToast()
 
-  const [recherche, setRecherche] = useState('')
-  const [filtreArticle, setFiltreArticle] = useState('')
-  const [filtreStatut, setFiltreStatut] = useState<FiltreStatut>('tous')
+  const recherche = (params.get('q') ?? '').slice(0, 255)
+  const filtreArticle = params.get('article') ?? ''
+  const statut = params.get('statut') ?? ''
+  const filtreStatut: FiltreStatut = Object.prototype.hasOwnProperty.call(STATUTS, statut) ? statut as FiltreStatut : 'tous'
+  const rechercheAppliquee = useDebouncedSearch(recherche)
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) })
+  if (rechercheAppliquee.applied) query.set('q', rechercheAppliquee.applied)
+  if (/^[0-9a-f-]{36}$/i.test(filtreArticle)) query.set('article', filtreArticle)
+  if (filtreStatut !== 'tous') query.set('status', STATUTS[filtreStatut])
+  const { data, shown, error, refresh } = usePagedResource<CommentPage>(
+    rechercheAppliquee.pending ? undefined : `/admin/comments?${query}`, page, setParam,
+  )
+  // Recherche, filtres et tri (du plus récent au plus ancien) sont appliqués par l'API avant la pagination.
+  const commentaires = data?.comments ?? []
+  const totaux = shown?.totals
+  const pagination = (label: string, position: 'haut' | 'bas') => <ListPagination info={error ? undefined : shown}
+    count={shown?.comments.length ?? 0} noun="Commentaires" label={label} onPageChange={number => setParam('page', String(number))}
+    anchorId={position === 'haut' ? DEBUT : undefined} returnTo={position === 'bas' ? DEBUT : undefined} />
 
-  const [aConsulter, setAConsulter] = useState<Comment | null>(null)
-  const [aModerer, setAModerer] = useState<Comment | null>(null)
+  const [aConsulter, setAConsulter] = useState<AdminComment | null>(null)
+  const [aModerer, setAModerer] = useState<AdminComment | null>(null)
   const [motif, setMotif] = useState<keyof typeof moderationReasons>(MOTIFS_MODERATION[0])
   const [precision, setPrecision] = useState('')
   const [erreurMotif, setErreurMotif] = useState('')
-  const [aEditer, setAEditer] = useState<Comment | null>(null)
+  const [aEditer, setAEditer] = useState<AdminComment | null>(null)
   const [contenuEdition, setContenuEdition] = useState('')
-  const [historique, setHistorique] = useState<Comment | null>(null)
+  const [historique, setHistorique] = useState<AdminComment | null>(null)
 
-  const articlesAvecCommentaires = Array.from(new Map(lignes.map(c => [c.articleId, { id: c.articleId, titre: c.articleTitre ?? 'Article indisponible' }])).values())
-
-  const commentaires = useMemo(() => {
-    let list = [...lignes].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    const q = recherche.trim().toLowerCase()
-    if (q) {
-      list = list.filter(
-        (c) => c.auteurLabel.toLowerCase().includes(q) || c.contenu.toLowerCase().includes(q),
-      )
-    }
-    if (filtreArticle) list = list.filter((c) => c.articleId === filtreArticle)
-    if (filtreStatut === 'visibles') list = list.filter((c) => !isDeletedComment(c))
-    if (filtreStatut === 'supprimes-auteur') list = list.filter((c) => c.deletedByAuthor)
-    if (filtreStatut === 'moderes') list = list.filter((c) => c.deletedByAdmin)
-    return list
-  }, [lignes, recherche, filtreArticle, filtreStatut])
-
-  const nbVisibles = lignes.filter((c) => !isDeletedComment(c)).length
-
-  /** Réponses associées à un commentaire (thread complet) */
-  const reponsesDe = (id: string) =>
-    lignes.filter((c) => c.parentId === id).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  const parentDe = (c: Comment) => (c.parentId ? lignes.find((x) => x.id === c.parentId) ?? null : null)
+  const articlesAvecCommentaires = shown?.articles ?? []
 
   return (
     <>
       <AdminPageHead
         titre="Commentaires"
-        description="Consultez tous les commentaires, ouvrez la vue détaillée, modifiez ou supprimez au besoin. Une suppression administrative exige un motif, est inscrite au journal d'activité et conserve les données 6 mois."
+        description="Consultez, modifiez ou supprimez les commentaires publiés sur les articles. Toute suppression par la modération demande un motif."
       />
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
         <dl className="grid gap-4 sm:grid-cols-3">
           <div className="carte p-5">
             <dt className="text-[0.9375rem] text-mist">Commentaires publics visibles</dt>
-            <dd className="text-2xl font-bold">{nbVisibles}</dd>
+            <dd className="text-2xl font-bold">{totaux?.visibles ?? '—'}</dd>
           </div>
           <div className="carte p-5">
             <dt className="text-[0.9375rem] text-mist">Supprimés par leur auteur</dt>
-            <dd className="text-2xl font-bold">
-              {lignes.filter((c) => c.deletedByAuthor).length}
-            </dd>
+            <dd className="text-2xl font-bold">{totaux?.auteur ?? '—'}</dd>
           </div>
           <div className="carte p-5">
             <dt className="text-[0.9375rem] text-mist">Supprimés par la modération</dt>
-            <dd className="text-2xl font-bold">
-              {lignes.filter((c) => c.deletedByAdmin).length}
-            </dd>
+            <dd className="text-2xl font-bold">{totaux?.moderation ?? '—'}</dd>
           </div>
         </dl>
 
-        <form className="mt-6 grid gap-4 rounded-2xl border border-line bg-white p-5 md:grid-cols-3" onSubmit={(e) => e.preventDefault()}>
-          <Field label="Rechercher" htmlFor="com-recherche">
+        <FilterBar label="Filtrer les commentaires" className="mt-6">
+          <FilterField label="Rechercher" htmlFor="com-recherche">
             <div className="relative">
               <Input
                 id="com-recherche"
                 type="search"
+                maxLength={255}
                 value={recherche}
-                onChange={(e) => setRecherche(e.target.value)}
-                placeholder="Auteur ou contenu…"
+                onChange={(e) => setParam('q', e.target.value)}
+                placeholder="Auteur ou contenu"
+                className="pr-12"
               />
               <Search aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mist" />
             </div>
-          </Field>
-          <Field label="Filtrer par article" htmlFor="com-article">
-            <select
-              id="com-article"
-              value={filtreArticle}
-              onChange={(e) => setFiltreArticle(e.target.value)}
-              className="min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-[1.0625rem]"
-            >
+          </FilterField>
+          <FilterField label="Article" htmlFor="com-article">
+            <Select id="com-article" value={filtreArticle} onChange={(e) => setParam('article', e.target.value)}>
               <option value="">Tous les articles</option>
+              {filtreArticle && !articlesAvecCommentaires.some(a => a.id === filtreArticle) &&
+                <option value={filtreArticle}>Article sélectionné</option>}
               {articlesAvecCommentaires.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.titre}
                 </option>
               ))}
-            </select>
-          </Field>
-          <Field label="Statut" htmlFor="com-statut">
-            <select
-              id="com-statut"
-              value={filtreStatut}
-              onChange={(e) => setFiltreStatut(e.target.value as FiltreStatut)}
-              className="min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-[1.0625rem]"
-            >
+            </Select>
+          </FilterField>
+          <FilterField label="Statut" htmlFor="com-statut">
+            <Select id="com-statut" value={filtreStatut}
+              onChange={(e) => setParam('statut', e.target.value === 'tous' ? '' : e.target.value)}>
               <option value="tous">Tous les statuts</option>
               <option value="visibles">Visibles publiquement</option>
               <option value="supprimes-auteur">Supprimés par l'auteur</option>
               <option value="moderes">Supprimés par la modération</option>
-            </select>
-          </Field>
-        </form>
+            </Select>
+          </FilterField>
+          <PageSizeField id="com-taille" label="Commentaires par page" value={limit} onChange={size => setParam('taille', size)} />
+        </FilterBar>
 
-        <p className="mt-4 text-mist" role="status">
-          {commentaires.length} commentaire{commentaires.length > 1 ? 's' : ''} affiché
-          {commentaires.length > 1 ? 's' : ''} sur {lignes.length}
+        <p className="mt-4 text-mist">
+          {shown ? `${shown.total} commentaire${shown.total > 1 ? 's' : ''} correspondant${shown.total > 1 ? 's' : ''} aux filtres sur ${shown.totals.tous}` : ''}
         </p>
+
+        {pagination('Pagination des commentaires, en haut', 'haut')}
 
         {error ? <Alert kind="erreur" title="Commentaires indisponibles">{error}</Alert> : !data ? <p role="status">Chargement…</p> : commentaires.length === 0 ? (
           <div className="mt-6">
@@ -147,7 +135,7 @@ export function CommentairesAdmin() {
             {commentaires.map((c) => {
               const article = c.articleSlug ? { slug: c.articleSlug, titre: c.articleTitre } : undefined
               const visible = !isDeletedComment(c)
-              const reponses = reponsesDe(c.id)
+              const reponses = c.reponses
               return (
                 <li key={c.id} className="carte p-5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -230,6 +218,7 @@ export function CommentairesAdmin() {
             })}
           </ul>
         )}
+        {commentaires.length > 0 && pagination('Pagination des commentaires, en bas', 'bas')}
       </div>
 
       {/* Consultation détaillée : contenu, contexte dans l'article, réponses,
@@ -249,8 +238,8 @@ export function CommentairesAdmin() {
           <div className="flex flex-col gap-5">
             {(() => {
               const article = aConsulter.articleSlug ? { slug: aConsulter.articleSlug, titre: aConsulter.articleTitre } : undefined
-              const parent = parentDe(aConsulter)
-              const reponses = reponsesDe(aConsulter.id)
+              const parent = aConsulter.parent
+              const reponses = aConsulter.reponses
               return (
                 <>
                   <div className="rounded-xl bg-sand p-4 text-[0.9375rem]">

@@ -98,10 +98,10 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     return { id: user.id, token: (await createTestSession(app, user.id)).accessToken };
   }
 
-  const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user', 'acid_category'] as const;
+  const faults = ['acid_comment', 'acid_media', 'acid_version', 'acid_user', 'acid_category', 'acid_journal'] as const;
   async function dropFaults() {
     for (const [name, table] of [['acid_comment', 'comments'], ['acid_media', 'media'], ['acid_version', 'article_versions'],
-      ['acid_user', 'users'], ['acid_category', 'categories']]) {
+      ['acid_user', 'users'], ['acid_category', 'categories'], ['acid_journal', 'activity_logs']]) {
       await fixture.query(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
       await fixture.query(`DROP FUNCTION IF EXISTS ${name}()`);
     }
@@ -252,7 +252,7 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       expect(await prisma.comment.findUnique({ where: { id } })).toMatchObject({ status: 'DELETED_BY_AUTHOR', content: null, userId: null });
       expect(await prisma.commentEdit.count({ where: { commentId: id } })).toBe(0);
       expect(await prisma.comment.findUnique({ where: { id: reply.body.id } })).toMatchObject({ status: 'PUBLISHED', content: 'Réponse', parentId: id });
-      const listing = (await as(api().get(`${admin}/comments`), adminA).expect(200)).body as { id: string; history: unknown[] }[];
+      const listing = (await as(api().get(`${admin}/comments?article=${article.id}`), adminA).expect(200)).body.comments as { id: string; history: unknown[] }[];
       const entry = listing.find(item => item.id === id);
       expect(entry?.history).toEqual([]);
       expect(JSON.stringify(entry)).not.toMatch(/Version [123]/);
@@ -743,6 +743,26 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       expect(await prisma.accountToken.findUniqueOrThrow({ where: { tokenHash: tokenHash(token) } })).toMatchObject({ consumedAt: null });
       expect(await prisma.session.count({ where: { userId: user.id, revokedAt: null } })).toBe(1);
       await reset(token).expect(204);
+    });
+  });
+  describe('Suppressions groupées du journal', () => {
+    it('sans trace écrite, aucune entrée n’est supprimée ; la reprise supprime le nombre exact', async () => {
+      const tag = randomUUID();
+      for (let index = 0; index < 3; index += 1) {
+        await prisma.activityLog.create({ data: { userId: adminA.id, action: 'UPDATE', target: 'COMMENT', description: `Panne ${tag}` } });
+      }
+      const total = await prisma.activityLog.count();
+      // La trace d'une suppression groupée échoue : la suppression déjà exécutée doit être annulée avec elle.
+      await withFault('acid_journal', 'activity_logs', `NEW.target = 'ACTIVITY_LOG' AND NEW.action = 'DELETE'`, async () => {
+        await as(api().delete(`${admin}/journal?element=${tag}`), adminA).send({ confirmation: 'SUPPRIMER' }).expect(500);
+        await as(api().delete(`${admin}/journal/all`), adminA).send({ confirmation: 'VIDER' }).expect(500);
+      });
+      expect(await prisma.activityLog.count()).toBe(total);
+      expect(await prisma.activityLog.count({ where: { description: `Panne ${tag}` } })).toBe(3);
+
+      expect((await as(api().delete(`${admin}/journal?element=${tag}`), adminA).send({ confirmation: 'SUPPRIMER' }).expect(200)).body)
+        .toEqual({ deleted: 3 });
+      expect(await prisma.activityLog.count()).toBe(total - 3 + 1);
     });
   });
 });

@@ -11,17 +11,14 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { Type } from 'class-transformer';
 import {
+  Equals,
   IsEnum,
   IsISO8601,
-  IsInt,
   IsOptional,
   IsString,
   IsUUID,
-  Max,
   MaxLength,
-  Min,
   ValidateIf,
 } from 'class-validator';
 import {
@@ -43,10 +40,11 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { contentLog, lockAdmin } from '../content/content.shared.js';
 import { libraryTypes } from '../content/media.service.js';
+import { PageQuery, pageWindow } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { AdminTrafficController, TrafficController, TrafficService } from './traffic.js';
 
-class JournalQuery {
+class JournalQuery extends PageQuery {
   @ValidateIf((_query, value) => value !== undefined && value !== 'none')
   @IsUUID()
   actor?: string;
@@ -71,12 +69,64 @@ class JournalQuery {
   @IsString()
   @MaxLength(255)
   element?: string;
+}
 
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(1000000)
-  page = 1;
+/** Confirmations renforcées : le mot exact doit être saisi par l'administrateur. */
+class ClearJournalDto {
+  @Equals('VIDER')
+  confirmation: 'VIDER';
+}
+class DeleteFilteredJournalDto {
+  @Equals('SUPPRIMER')
+  confirmation: 'SUPPRIMER';
+}
+
+// Libellés repris de l'interface : la trace d'une suppression groupée reste lisible par les responsables.
+const actionNames: Record<ActivityAction, string> = {
+  CREATE: 'Création', UPDATE: 'Modification', DELETE: 'Suppression', SUSPEND: 'Suspension',
+  REACTIVATE: 'Réactivation', CHANGE_ROLE: 'Changement de rôle', PUBLISH: 'Publication',
+  SCHEDULE: 'Programmation', CANCEL_SCHEDULE: 'Annulation de programmation', TRASH: 'Mise à la corbeille',
+  RESTORE: 'Restauration', UNPUBLISH: 'Retrait de publication',
+};
+const targetNames: Record<ActivityTarget, string> = {
+  HOME_BANNER: 'Bannière de la page d’accueil', ACCOUNT: 'Compte', ARTICLE: 'Article', CATEGORY: 'Catégorie',
+  TAG: 'Tag', COMMENT: 'Commentaire', MEDIA: 'Média', ASSOCIATION: 'Page Association',
+  CONTACT_MESSAGE: 'Message de contact', ACTIVITY_LOG: 'Entrée du journal', DECORATION: 'Décoration',
+};
+const parisDay = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short' });
+const entries = (count: number) => `${count} entrée${count > 1 ? 's' : ''}`;
+
+function assertPeriod(query: JournalQuery) {
+  const from = query.from ? Date.parse(query.from) : undefined;
+  const before = query.before ? Date.parse(query.before) : undefined;
+  if (
+    Number.isNaN(from) ||
+    Number.isNaN(before) ||
+    (from !== undefined && before !== undefined && from >= before)
+  ) {
+    throw new BadRequestException();
+  }
+}
+
+function hasFilter(query: JournalQuery) {
+  return Boolean(query.actor || query.action || query.target || query.from || query.before || query.element?.trim());
+}
+
+/**
+ * Critères d'une suppression filtrée, pour sa trace. Ni le nom de l'auteur filtré ni le texte recherché
+ * ne sont recopiés : le journal ne conserve pas de copie d'identité, et une recherche peut contenir un nom.
+ */
+function describeFilters(query: JournalQuery) {
+  const criteria: string[] = [];
+  if (query.actor === 'none') criteria.push('auteur : action automatique ou compte supprimé');
+  else if (query.actor) criteria.push('auteur choisi');
+  if (query.action) criteria.push(`action : ${actionNames[query.action]}`);
+  if (query.target) criteria.push(`type d’élément : ${targetNames[query.target]}`);
+  if (query.from) criteria.push(`à partir du ${parisDay.format(new Date(query.from))}`);
+  // La borne de fin est exclusive (minuit du lendemain) : la trace indique le dernier jour inclus.
+  if (query.before) criteria.push(`jusqu’au ${parisDay.format(new Date(Date.parse(query.before) - 1))}`);
+  if (query.element?.trim()) criteria.push('recherche sur l’élément concerné');
+  return criteria.join(', ');
 }
 
 type JournalEntry = {
@@ -90,15 +140,9 @@ type JournalEntry = {
   description: string;
   at: Date;
 };
-const pageSize = 50;
-
 // Les libellés viennent des éléments encore présents. Le journal ne conserve pas de copie d'identité.
-function journalRows(
-  db: Prisma.TransactionClient,
-  query: JournalQuery,
-  limit: number,
-  offset = 0,
-) {
+// La même source sert au comptage et à la lecture : le total correspond exactement aux filtres.
+function journalSource(query: JournalQuery) {
   const filters: Prisma.Sql[] = [];
   if (query.actor === 'none') filters.push(Prisma.sql`log.user_id IS NULL`);
   else if (query.actor)
@@ -115,8 +159,8 @@ function journalRows(
   const where = filters.length
     ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}`
     : Prisma.empty;
-  return db.$queryRaw<JournalEntry[]>`
-    SELECT * FROM (
+  return Prisma.sql`
+    FROM (
       SELECT log.id, log.user_id AS "actorId",
         NULLIF(concat_ws(' ', actor.first_name, actor.last_name), '') AS "actorLabel",
         log.action, log.target, log.target_id AS "targetId", log.description, log.created_at AS at,
@@ -134,9 +178,26 @@ function journalRows(
       ${where}
     ) AS entries
     ${element ? Prisma.sql`WHERE strpos(lower(concat_ws(' ', "targetLabel", "targetId", description)), ${element}) > 0` : Prisma.empty}
+  `;
+}
+
+function journalRows(
+  db: Prisma.TransactionClient,
+  query: JournalQuery,
+  limit: number,
+  offset = 0,
+) {
+  // L'identifiant départage les entrées de même horodatage : l'ordre reste stable d'une page à l'autre.
+  return db.$queryRaw<JournalEntry[]>`
+    SELECT * ${journalSource(query)}
     ORDER BY at DESC, id DESC
     LIMIT ${limit} OFFSET ${offset}
   `;
+}
+
+async function journalCount(db: Prisma.TransactionClient, query: JournalQuery) {
+  const [{ count }] = await db.$queryRaw<{ count: number }[]>`SELECT count(*)::int AS count ${journalSource(query)}`;
+  return count;
 }
 
 @Controller('admin')
@@ -176,7 +237,7 @@ class AdminController {
             versions: { where: { kind: 'WORKING' }, select: { title: true } },
           },
         }),
-        journalRows(this.prisma, { page: 1 }, 6),
+        journalRows(this.prisma, {}, 6),
       ],
       { isolationLevel: 'RepeatableRead' },
     );
@@ -210,36 +271,79 @@ class AdminController {
 
   @Get('journal')
   async journal(@Query() query: JournalQuery) {
-    const from = query.from ? Date.parse(query.from) : undefined;
-    const before = query.before ? Date.parse(query.before) : undefined;
-    if (
-      Number.isNaN(from) ||
-      Number.isNaN(before) ||
-      (from !== undefined && before !== undefined && from >= before)
-    ) {
-      throw new BadRequestException();
-    }
-    const [rows, people] = await Promise.all([
-      journalRows(
-        this.prisma,
-        query,
-        pageSize + 1,
-        (query.page - 1) * pageSize,
-      ),
-      this.prisma.profile.findMany({
-        where: { user: { activityLogs: { some: {} } } },
-        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { userId: 'asc' }],
-        select: { userId: true, firstName: true, lastName: true },
-      }),
-    ]);
+    assertPeriod(query);
+    // Instantané unique (REPEATABLE READ, requêtes successives) : le total, la page servie et ses
+    // entrées décrivent le même état du journal, même si des entrées sont ajoutées entre-temps.
+    const { rows, meta, overall, people } = await this.prisma.$transaction(
+      async (tx) => {
+        const overall = await tx.activityLog.count();
+        const { meta, skip, take } = pageWindow(await journalCount(tx, query), query);
+        return {
+          meta,
+          overall,
+          rows: meta.total ? await journalRows(tx, query, take, skip) : [],
+          people: await tx.profile.findMany({
+            where: { user: { activityLogs: { some: {} } } },
+            orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { userId: 'asc' }],
+            select: { userId: true, firstName: true, lastName: true },
+          }),
+        };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
     return {
-      entries: rows.slice(0, pageSize),
-      hasNext: rows.length > pageSize,
+      entries: rows,
+      ...meta,
+      totals: { tous: overall },
       actors: people.map((person) => ({
         id: person.userId,
         label: `${person.firstName} ${person.lastName}`,
       })),
     };
+  }
+
+  /** Vide tout le journal ; seule subsiste l'entrée qui retrace cette suppression. */
+  @Delete('journal/all')
+  @HttpCode(200)
+  @UseGuards(AuthRateGuard)
+  async removeAll(
+    @CurrentUser() actor: Principal,
+    @Body() _confirmation: ClearJournalDto,
+  ) {
+    return this.removeMany(actor, Prisma.sql`SELECT id FROM activity_logs`,
+      (deleted) => `Journal vidé : ${entries(deleted)} supprimée${deleted > 1 ? 's' : ''}.`);
+  }
+
+  /** Supprime toutes les entrées correspondant aux filtres, sur toutes les pages. */
+  @Delete('journal')
+  @HttpCode(200)
+  @UseGuards(AuthRateGuard)
+  async removeFiltered(
+    @CurrentUser() actor: Principal,
+    @Query() query: JournalQuery,
+    @Body() _confirmation: DeleteFilteredJournalDto,
+  ) {
+    assertPeriod(query);
+    // Sans filtre, la demande équivaudrait à vider le journal : cette action a sa propre route et sa propre confirmation.
+    if (!hasFilter(query)) throw new BadRequestException();
+    const criteria = describeFilters(query);
+    return this.removeMany(actor, Prisma.sql`SELECT id ${journalSource(query)}`,
+      (deleted) => `Suppression groupée de ${entries(deleted)} du journal (${criteria}).`);
+  }
+
+  /**
+   * Suppression et traçabilité dans la même transaction : si l'entrée de traçabilité ne peut pas
+   * être écrite, rien n'est supprimé. Le nombre est celui renvoyé par PostgreSQL, jamais celui
+   * annoncé par l'interface. Une seule requête DELETE, quel que soit le volume.
+   */
+  private async removeMany(actor: Principal, selection: Prisma.Sql, describe: (deleted: number) => string) {
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      await lockAdmin(tx, this.sessions, actor);
+      const count = await tx.$executeRaw`DELETE FROM activity_logs WHERE id IN (${selection})`;
+      await contentLog(tx, actor.userId, 'ACTIVITY_LOG', null, 'DELETE', describe(count));
+      return count;
+    });
+    return { deleted };
   }
 
   @Delete('journal/:id')

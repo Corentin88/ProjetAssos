@@ -6,7 +6,7 @@ import { useDb } from '../../lib/contentStore'
 import { formatTaille } from '../../lib/format'
 import { ContentImage } from '../content/ContentImage'
 import { Alert, EmptyState } from '../ui/feedback'
-import { Button, Field, Input, Select } from '../ui/form'
+import { Button, Field, FilterBar, FilterField, Input, Select } from '../ui/form'
 import { Pagination } from '../ui/nav'
 import { DocumentIcon, documentPreviewLabel } from '../content/DocumentActions'
 
@@ -186,19 +186,19 @@ function PickerLibrary({ library, activeId, selected, onOpen, itemDisabled }: Se
       </Button>
     </div>
     {showFilters && <div id={`${id}-filters`} className="grid items-end gap-3 rounded-xl border border-line p-3 sm:grid-cols-2 lg:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
-      {categories.length > 0 && <Field label="Catégorie" htmlFor={`${id}-category`}>
+      {categories.length > 0 && <Field showOptional={false} label="Catégorie" htmlFor={`${id}-category`}>
         <Select id={`${id}-category`} value={library.category} onChange={event => library.setCategory(event.target.value)}>
           <option value="">Toutes les catégories</option>
           {categories.map(item => <option key={item.id} value={item.id}>{item.nom}</option>)}
         </Select>
       </Field>}
-      {tags.length > 0 && <Field label="Tag" htmlFor={`${id}-tag`}>
+      {tags.length > 0 && <Field showOptional={false} label="Tag" htmlFor={`${id}-tag`}>
         <Select id={`${id}-tag`} value={library.tag} onChange={event => library.setTag(event.target.value)}>
           <option value="">Tous les tags</option>
           {tags.map(item => <option key={item.id} value={item.id}>{item.nom}</option>)}
         </Select>
       </Field>}
-      <Field label="Trier par" htmlFor={`${id}-tri`}>
+      <Field showOptional={false} label="Trier par" htmlFor={`${id}-tri`}>
         <Select id={`${id}-tri`} value={library.sort} onChange={event => library.setSort(event.target.value)}>
           <option value="date">Date (récents)</option><option value="name">Nom (A–Z)</option><option value="size">Taille (décroissante)</option>
         </Select>
@@ -259,43 +259,45 @@ export function MediaLibrary({ library, activeId, selected, onOpen, onToggle, it
   const { folder, results, setFolder } = library
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]">
-        <Field label="Rechercher" htmlFor={`${id}-search`}>
-          <Input id={`${id}-search`} type="search" maxLength={255} placeholder="Nom, texte alternatif ou classement"
+      <FilterBar label="Filtrer les médias">
+        <FilterField label="Rechercher" htmlFor={`${id}-search`}>
+          <Input id={`${id}-search`} type="search" maxLength={255} placeholder="Nom, texte ou classement"
             value={library.search} onChange={event => library.setSearch(event.target.value)} />
-        </Field>
-        {!library.fixedType && <Field label="Type de média" htmlFor={`${id}-type`}>
+        </FilterField>
+        {!library.fixedType && <FilterField label="Type de média" htmlFor={`${id}-type`}>
           <Select id={`${id}-type`} value={library.effectiveType} onChange={event => library.setType(event.target.value)}>
             <option value="">Tous les types</option><option value="IMAGE">Images</option><option value="PDF">PDF</option><option value="GPX">GPX</option><option value="DOCUMENT">Documents</option>
           </Select>
-        </Field>}
-        <Field label="Dossier" htmlFor={`${id}-dossier`}>
+        </FilterField>}
+        <FilterField label="Dossier" htmlFor={`${id}-dossier`}>
           <Select id={`${id}-dossier`} value={folder} onChange={event => setFolder(event.target.value)}>
             <option value="">Tous les médias</option><option value={root}>Non classés</option>
             <FolderOptions library={library} />
           </Select>
-        </Field>
-        <Field label="Trier par" htmlFor={`${id}-tri`}>
-          <Select id={`${id}-tri`} value={library.sort} onChange={event => library.setSort(event.target.value)}>
-            <option value="date">Date (récents)</option><option value="name">Nom (A–Z)</option><option value="size">Taille (décroissante)</option>
-          </Select>
-        </Field>
-        <Button variant="secondaire" onClick={library.reset}>Réinitialiser</Button>
-      </div>
-      {(categories.length > 0 || tags.length > 0) && <div className="grid gap-3 sm:grid-cols-2">
-        {categories.length > 0 && <Field label="Catégorie" htmlFor={`${id}-category`}>
+        </FilterField>
+        {categories.length > 0 && <FilterField label="Catégorie" htmlFor={`${id}-category`}>
           <Select id={`${id}-category`} value={library.category} onChange={event => library.setCategory(event.target.value)}>
             <option value="">Toutes les catégories</option>
             {categories.map(item => <option key={item.id} value={item.id}>{item.nom}</option>)}
           </Select>
-        </Field>}
-        {tags.length > 0 && <Field label="Tag" htmlFor={`${id}-tag`}>
+        </FilterField>}
+        {tags.length > 0 && <FilterField label="Tag" htmlFor={`${id}-tag`}>
           <Select id={`${id}-tag`} value={library.tag} onChange={event => library.setTag(event.target.value)}>
             <option value="">Tous les tags</option>
             {tags.map(item => <option key={item.id} value={item.id}>{item.nom}</option>)}
           </Select>
-        </Field>}
-      </div>}
+        </FilterField>}
+        <FilterField label="Trier par" htmlFor={`${id}-tri`}>
+          <Select id={`${id}-tri`} value={library.sort} onChange={event => library.setSort(event.target.value)}>
+            <option value="date">Date (récents)</option><option value="name">Nom (A–Z)</option><option value="size">Taille (décroissante)</option>
+          </Select>
+        </FilterField>
+        {/* Le bouton occupe la ligne des champs, sous une étiquette vide, pour rester aligné. */}
+        <div className="row-span-2 grid grid-rows-subgrid gap-2">
+          <span aria-hidden="true" />
+          <Button variant="secondaire" onClick={library.reset}>Réinitialiser</Button>
+        </div>
+      </FilterBar>
 
       <FolderNavigation library={library} />
 

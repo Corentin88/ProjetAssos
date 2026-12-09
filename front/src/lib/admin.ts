@@ -1,4 +1,5 @@
-import type { ApiAvatar, ContactReply, User } from '../types'
+import type { ApiAvatar, Comment, ContactMessage, ContactReply, User } from '../types'
+import type { PageInfo } from './pagination'
 import { ApiError, mapAvatar, authErrorMessage, protectedRequest } from './auth'
 import { useResource } from './community'
 
@@ -28,10 +29,33 @@ export interface JournalEntry {
   at: string
 }
 
-export interface JournalResult {
+export interface JournalResult extends PageInfo {
   entries: JournalEntry[]
   actors: { id: string; label: string }[]
-  hasNext: boolean
+  /** Nombre total d'entrées du journal, sans filtre. */
+  totals: { tous: number }
+}
+
+export interface AccountPage extends PageInfo {
+  accounts: AdminAccount[]
+  totals: { tous: number }
+}
+
+export interface ContactPage extends PageInfo {
+  messages: ContactMessage[]
+  totals: { tous: number; nonLus: number }
+}
+
+/** Commentaire de la modération : la page joint son fil (parent et réponses), absent de la liste paginée. */
+export interface AdminComment extends Comment {
+  reponses: Comment[]
+  parent: Comment | null
+}
+
+export interface CommentPage extends PageInfo {
+  comments: AdminComment[]
+  totals: { tous: number; visibles: number; auteur: number; moderation: number }
+  articles: { id: string; titre: string }[]
 }
 
 interface AdminOverview {

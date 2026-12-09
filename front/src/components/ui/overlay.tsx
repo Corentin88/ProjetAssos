@@ -101,6 +101,8 @@ interface ConfirmDialogProps {
   destructive?: boolean
   /** Action en cours : le bouton de confirmation est désactivé pour empêcher une double soumission. */
   busy?: boolean
+  /** Confirmation indisponible tant qu'une condition n'est pas remplie (par exemple un mot à saisir). */
+  confirmDisabled?: boolean
 }
 
 export function ConfirmDialog({
@@ -113,18 +115,20 @@ export function ConfirmDialog({
   cancelLabel = 'Annuler',
   destructive = true,
   busy = false,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={title}
+      preventClose={busy}
       footer={
         <>
-          <Button variant="blanc" onClick={onClose}>
+          <Button variant="blanc" onClick={onClose} disabled={busy}>
             {cancelLabel}
           </Button>
-          <Button variant={destructive ? 'danger' : 'primaire'} onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
+          <Button variant={destructive ? 'danger' : 'primaire'} onClick={onConfirm} disabled={busy || confirmDisabled} aria-busy={busy || undefined}>
             {confirmLabel}
           </Button>
         </>

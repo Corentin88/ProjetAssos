@@ -82,7 +82,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
     <>
       <AdminPageHead
         titre="Page « L'association »"
-        description="Le contenu et les coordonnées de la page publique sont administrables ici, sans modification du code. Les informations générales de l'association sont gérées depuis cette page (pas de section « Paramètres du site » distincte, §37)."
+        description="Gérez le contenu de la page de présentation de l'association, ses coordonnées et ses réseaux sociaux."
       >
         <Button onClick={enregistrer} disabled={enCours}>
           <Save aria-hidden="true" className="h-5 w-5" />
@@ -113,7 +113,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
               <section aria-labelledby="titre-coord" className="rounded-2xl border border-line bg-white p-6">
                 <h2 id="titre-coord" className="flex items-center gap-2 text-xl text-forest">
                   <MapPin aria-hidden="true" className="h-6 w-6" />
-                  Coordonnées (§34)
+                  Coordonnées
                 </h2>
                 <div className="mt-4 flex flex-col gap-5">
                   <Field label="Adresse" htmlFor="co-adresse">

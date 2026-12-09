@@ -144,7 +144,7 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
     expect(await prisma.contactMessage.findUnique({ where: { id: contact.id } }))
       .toMatchObject({ isRead: true, repliedAt: expect.any(Date) });
     expect(await prisma.activityLog.count({ where: { targetId: contact.id, action: 'UPDATE' } })).toBe(1);
-    const list = (await api().get(root).auth(token, { type: 'bearer' }).expect(200)).body;
+    const list = (await api().get(root).auth(token, { type: 'bearer' }).expect(200)).body.messages;
     expect(list.find((row: { id: string }) => row.id === legacy.id)).toMatchObject({ repliedAt: legacyDate.toISOString(), replies: [] });
     await post(contact.id, operationId).expect(200);
     await post(contact.id, operationId, 'Texte différent').expect(409);
@@ -227,7 +227,7 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
     });
     await app.close();
     await start();
-    const list = (await api().get(root).auth(token, { type: 'bearer' }).expect(200)).body;
+    const list = (await api().get(root).auth(token, { type: 'bearer' }).expect(200)).body.messages;
     expect(list.find((row: { id: string }) => row.id === contact.id).replies)
       .toMatchObject([{ id: operationId, status: 'UNCERTAIN' }]);
     await post(contact.id, operationId).expect(200).expect(response => expect(response.body.status).toBe('UNCERTAIN'));

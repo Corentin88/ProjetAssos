@@ -81,7 +81,7 @@ export function CategoriesTagsAdmin() {
     <>
       <AdminPageHead
         titre="Catégories et tags"
-        description="Organisez les articles. Lors de la suppression d'une catégorie ou d'un tag utilisé, le nombre d'articles concernés est affiché et une confirmation est demandée ; les articles sont automatiquement dissociés et conservés."
+        description="Classez les articles par catégories et par tags. Supprimer une catégorie ou un tag ne supprime aucun article."
       />
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-2">
         {/* Catégories */}
@@ -147,7 +147,7 @@ export function CategoriesTagsAdmin() {
                         })
                       }}
                     >
-                      <Field label="Nom de la catégorie" htmlFor={`cat-${c.id}`} className="flex-1">
+                      <Field label="Nom de la catégorie" htmlFor={`cat-${c.id}`} required className="flex-1">
                         <Input
                           id={`cat-${c.id}`}
                           value={editionCat.nom}
@@ -229,7 +229,7 @@ export function CategoriesTagsAdmin() {
               })
                       }}
                     >
-                      <Field label="Nom du tag" htmlFor={`tag-${t.id}`} className="flex-1">
+                      <Field label="Nom du tag" htmlFor={`tag-${t.id}`} required className="flex-1">
                         <Input
                           id={`tag-${t.id}`}
                           value={editionTag.nom}

@@ -13,6 +13,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { Media } from '../../generated/prisma/client.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
+import { containsText } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
 import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
@@ -131,8 +132,8 @@ export class MediaService {
 
   async browse(query: MediaLibraryQuery) {
     const page = query.page ?? 1;
-    const search = query.q?.trim().replace(/[\\%_]/g, '\\$&');
-    const matches = { contains: search, mode: 'insensitive' } as const;
+    const search = query.q?.trim();
+    const matches = containsText(search ?? '');
     const where: Prisma.MediaWhereInput = {
       AND: [
         {

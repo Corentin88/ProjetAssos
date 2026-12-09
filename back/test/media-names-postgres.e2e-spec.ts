@@ -354,4 +354,19 @@ describe.skipIf(!databaseUrl)('Noms uniques de la médiathèque sur PostgreSQL r
     // Un média déjà supprimé répond 404, motif « il n'existe plus » côté interface.
     await as(api().delete(`${admin}/media/${image.id}`)).expect(404);
   });
+  it('cherche littéralement %, _ et la barre oblique inverse dans la médiathèque', async () => {
+    const percent = await row(`remise 50% ${tag}.gpx`);
+    await row(`remise 500 ${tag}.gpx`);
+    const underscore = await row(`trace_a ${tag}.gpx`);
+    await row(`traceXa ${tag}.gpx`);
+    const backslash = await row(String.raw`dossier\b ${tag}.gpx`);
+    await row(`dossierb ${tag}.gpx`);
+    const search = async (q: string) => ((await as(api().get(`${admin}/media?q=${encodeURIComponent(q)}`)).expect(200)).body
+      .items as { id: string }[]).map(item => item.id);
+    expect(await search(`50% ${tag}`)).toEqual([percent.id]);
+    expect(await search(`e_a ${tag}`)).toEqual([underscore.id]);
+    expect(await search(String.raw`r\b ${tag}`)).toEqual([backslash.id]);
+    expect(await search(`%${tag}`)).toEqual([]);
+    expect(await search(`_${tag}`)).toEqual([]);
+  });
 });

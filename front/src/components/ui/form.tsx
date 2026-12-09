@@ -158,6 +158,32 @@ export function Radio({ label, id, hint, className = '', ...rest }: RadioProps) 
 }
 
 // ============================================================
+// Barre de filtres des listes : colonnes ajustées à la largeur disponible (et à la taille du
+// texte, les largeurs étant en rem), sans débordement horizontal sur petit écran.
+// ============================================================
+export function FilterBar({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <form role="search" aria-label={label} onSubmit={event => event.preventDefault()}
+      className={`grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-4 gap-y-4 rounded-2xl border border-line bg-white p-5 ${className}`}>
+      {children}
+    </form>
+  )
+}
+
+/**
+ * Champ d'une barre de filtres. Un filtre est facultatif par nature : aucune mention n'est ajoutée.
+ * La sous-grille aligne les saisies d'une même ligne, même lorsqu'un label passe sur deux lignes.
+ */
+export function FilterField({ label, htmlFor, children }: { label: ReactNode; htmlFor: string; children: ReactNode }) {
+  return (
+    <div className="row-span-2 grid grid-rows-subgrid gap-2">
+      <label htmlFor={htmlFor} className="self-end font-bold text-[1.0625rem]">{label}</label>
+      {children}
+    </div>
+  )
+}
+
+// ============================================================
 // Champ étiqueté : label + aide + erreur accessible (RGAA 11.1, 11.2, 11.10)
 // ============================================================
 interface FieldProps {
