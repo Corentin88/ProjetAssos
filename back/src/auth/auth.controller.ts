@@ -40,7 +40,13 @@ import { sendLinkPage } from './link-page.js';
 import { SessionService } from './session.service.js';
 import type { Principal } from './session.service.js';
 
+/**
+ * Jeton de renouvellement : opaque, en cookie HttpOnly (inaccessible au JavaScript, donc à une injection
+ * de script), limité au chemin /api/v1/auth pour n'être envoyé qu'aux routes qui en ont besoin.
+ * Seule son empreinte SHA-256 est stockée en base ; chaque renouvellement le remplace (rotation).
+ */
 const refreshCookie = 'projetassos_refresh';
+/** État signé du parcours OAuth Google (state, PKCE), valable le temps de l'aller-retour chez Google. */
 const googleCookie = 'projetassos_google';
 
 function readCookie(request: Request, name: string) {
@@ -94,6 +100,11 @@ export class AuthController {
     return this.deliver(response, await this.auth.login(dto));
   }
 
+  /**
+   * Échange le cookie de renouvellement contre un nouveau jeton d'accès et un nouveau cookie.
+   * Un jeton déjà consommé révoque toute la session (détection de vol, voir SessionService.rotate).
+   * En cas de 401, le cookie devenu inutile est effacé pour que le navigateur cesse de le présenter.
+   */
   @Post('refresh')
   @HttpCode(200)
   @UseGuards(AuthRateGuard)
@@ -110,6 +121,7 @@ export class AuthController {
     }
   }
 
+  /** Signal d'activité réelle envoyé par le front ; il repousse l'échéance d'inactivité de la session. */
   @Post('activity')
   @HttpCode(204)
   @UseGuards(AccessGuard)
@@ -263,6 +275,11 @@ export class AuthController {
     return this.googleFlow(response, principal);
   }
 
+  /**
+   * Retour de Google. Le cookie de parcours est effacé dans tous les cas (usage unique).
+   * Ouverte par une navigation, la route répond par des redirections vers le front (succès, annulation,
+   * échec, compte déjà lié) ; un client JSON reçoit l'erreur HTTP d'origine.
+   */
   @Get('google/callback')
   @UseGuards(AuthRateGuard)
   async callback(
@@ -339,6 +356,10 @@ export class AuthController {
     return { authorizationUrl };
   }
 
+  /**
+   * Session classique : cookie de session, oublié à la fermeture du navigateur.
+   * « Rester connecté » : cookie daté de l'échéance de la session en base.
+   */
   private setRefresh(response: Response, token: string, session: { persistent: boolean; expiresAt: Date }) {
     response.cookie(refreshCookie, token, {
       ...this.cookie,

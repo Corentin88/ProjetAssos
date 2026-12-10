@@ -24,6 +24,12 @@ export function decodeFilename(filename: string) {
   }
 }
 
+/**
+ * Contrôle d'entrée d'un PDF importé, avant tout stockage : taille, type MIME et extension, puis structure
+ * minimale (en-tête `%PDF-1.x` ou `2.0`, `startxref` final pointant vers une table ou un objet).
+ * Ces vérifications écartent les fichiers renommés ou tronqués ; le rendu lui-même reste confié au worker
+ * PDF isolé (pdf-render.ts). Le nom d'origine est réduit à son nom de base, sans caractère de contrôle.
+ */
 export function validatePdfUpload(file?: PdfUpload) {
   if (!file?.buffer.length) throw new BadRequestException();
   if (file.buffer.length > pdfMaxBytes) throw new PayloadTooLargeException();
@@ -56,6 +62,7 @@ export function validatePdfUpload(file?: PdfUpload) {
   return { originalName, data: file.buffer };
 }
 
+/** En-tête Content-Disposition : repli ASCII pour les anciens clients, nom exact en `filename*` UTF-8 (RFC 6266). */
 export function pdfDisposition(originalName: string, download: boolean) {
   const fallback = originalName.replace(/[^a-zA-Z0-9._ -]/g, '_');
   const encoded = encodeURIComponent(originalName).replace(

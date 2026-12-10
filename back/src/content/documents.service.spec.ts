@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Principal, SessionService } from '../auth/session.service.js';
 import type { PrismaService } from '../prisma/prisma.module.js';
 import { readStoredFile, writeStoredFileDurably } from '../stored-file.js';
-import { contentLog, lockAdmin } from './content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog } from './content.shared.js';
 import { DocumentPageLimitError, DocumentRejectedError } from './document-input.js';
 import { inspectDocument } from './document-worker.js';
 import { DocumentsService, resolveDocumentPath } from './documents.service.js';
@@ -24,7 +25,8 @@ vi.mock('../stored-file.js', () => ({
   readStoredFile: vi.fn(),
   writeStoredFileDurably: vi.fn(),
 }));
-vi.mock('./content.shared.js', () => ({ contentLog: vi.fn(), lockAdmin: vi.fn(), lockMediaFolder: vi.fn() }));
+vi.mock('./content.shared.js', () => ({ contentLog: vi.fn(), lockMediaFolder: vi.fn() }));
+vi.mock('../auth/admin-lock.js', () => ({ lockAdmin: vi.fn() }));
 vi.mock('./document-worker.js', () => ({ inspectDocument: vi.fn() }));
 vi.mock('./pdf-render.js', () => ({ pdfPageCount: vi.fn(), renderPdfPage: vi.fn() }));
 

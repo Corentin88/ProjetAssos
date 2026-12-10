@@ -5,6 +5,12 @@ import {
 } from 'class-validator';
 import { ContentInputError } from './content-input.error.js';
 
+/**
+ * Texte enrichi des articles : un modèle de données, jamais du HTML.
+ * Un bloc est une liste de segments `{ text, marks?, color?, href? }`. Les marques, couleurs et
+ * alignements sont des listes fermées ; le front les traduit en éléments et en classes CSS connus.
+ * Aucune balise ni attribut libre n'est stocké : le rendu ne dépend pas d'une désinfection HTML.
+ */
 const marks = ['bold', 'italic', 'underline', 'strike', 'sup', 'sub'] as const;
 const colors = [
   'forest', 'brick', 'ochre', 'blue', 'navy', 'turquoise', 'orange', 'yellow', 'purple', 'pink', 'brown', 'gray',
@@ -59,6 +65,11 @@ export class RichBlockDto {
   start?: number;
 }
 
+/**
+ * Liens admis dans un article : chemin interne (`/…`, mais pas `//hôte`), http(s), mailto ou tel.
+ * Les caractères de contrôle, l'antislash et les identifiants dans l'URL sont refusés : ils servent à
+ * masquer un schéma `javascript:` ou une autre destination que celle affichée.
+ */
 export function isContentLink(url: string) {
   if (url.includes('\\') || Array.from(url).some(character => character < ' ' || character === '\u007f')) return false;
   if (/^\/(?!\/)/.test(url)) return true;
@@ -71,6 +82,7 @@ function plainText(segments: RichSegmentDto[]) {
   return segments.map(segment => segment.text).join('');
 }
 
+/** Version texte brut (`text`, `items`) conservée à côté du texte enrichi, pour la recherche et les extraits. */
 export function richTextProjection(data: RichBlockDto) {
   return {
     ...(data.richText && { text: plainText(data.richText) }),
@@ -78,6 +90,10 @@ export function richTextProjection(data: RichBlockDto) {
   };
 }
 
+/**
+ * Contrôles croisés que class-validator ne peut pas exprimer (options propres au type de bloc, tailles
+ * cumulées, exposant et indice exclusifs), puis normalisation : options vides retirées, liens nettoyés.
+ */
 export function articleFormatting(block: RichBlockDto, type: string, position: number) {
   const { richText, richItems, alignment, ordered, start } = block;
   const textBlock = ['titre', 'sous-titre', 'paragraphe', 'citation'].includes(type);

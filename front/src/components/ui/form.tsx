@@ -138,25 +138,6 @@ export function Checkbox({ label, id, className = '', ...rest }: CheckboxProps) 
   )
 }
 
-interface RadioProps extends InputHTMLAttributes<HTMLInputElement> {
-  label: ReactNode
-  hint?: string
-}
-
-export function Radio({ label, id, hint, className = '', ...rest }: RadioProps) {
-  return (
-    <div className={`flex items-start gap-3 rounded-xl border border-line bg-white p-4 has-checked:border-forest ${className}`}>
-      <input id={id} type="radio" className="mt-1.5 h-6 w-6 shrink-0 accent-forest cursor-pointer" {...rest} />
-      <div>
-        <label htmlFor={id} className="text-[1.0625rem] font-bold leading-relaxed cursor-pointer">
-          {label}
-        </label>
-        {hint ? <p className="text-[0.9375rem] text-mist">{hint}</p> : null}
-      </div>
-    </div>
-  )
-}
-
 // ============================================================
 // Barre de filtres des listes : colonnes ajustées à la largeur disponible (et à la taille du
 // texte, les largeurs étant en rem), sans débordement horizontal sur petit écran.

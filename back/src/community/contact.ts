@@ -39,7 +39,8 @@ import { AccountLinksService } from '../auth/account-links.service.js';
 import type { ContactDelivery } from '../auth/account-links.service.js';
 import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
-import { contentLog, lockAdmin } from '../content/content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog } from '../content/content.shared.js';
 import { PageQuery, pageWindow } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 

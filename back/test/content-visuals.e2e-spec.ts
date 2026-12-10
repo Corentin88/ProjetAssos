@@ -11,7 +11,7 @@ import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 
-// Contrôles d'unicité des noms (lot 4) : aucun homonyme dans ces scénarios simulés.
+// Contrôles d'unicité des noms (voir media-names.ts) : aucun homonyme dans ces scénarios simulés.
 const nameCheck = (query?: TemplateStringsArray) => Boolean(query?.join('').includes('lower(btrim('));
 
 const adminUrl = '/api/v1/admin/content';

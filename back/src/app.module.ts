@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { HttpRequestLimit } from './auth/request-limit.js';
 import { RuntimeModule } from './config/runtime.module.js';
 import { ContentModule } from './content/content.module.js';
+import { DataRetentionService } from './data-retention.service.js';
 import { PublicContentCacheModule } from './content/public-content-cache.js';
 import { CommunityModule } from './community/community.module.js';
 import { DecorationsModule } from './decorations/decorations.js';
@@ -28,6 +29,6 @@ import { UsersModule } from './users/users.module.js';
     DecorationsModule,
   ],
   controllers: [AppController, HealthController],
-  providers: [AppService, HttpRequestLimit],
+  providers: [AppService, HttpRequestLimit, DataRetentionService],
 })
 export class AppModule {}

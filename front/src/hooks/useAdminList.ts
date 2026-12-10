@@ -41,8 +41,10 @@ export function useDebouncedSearch(value: string, delay = 250) {
  */
 export function usePagedResource<T extends PageInfo>(
   path: string | undefined, page: number, setParam: (key: string, value: string) => void,
+  /** Version du magasin de contenu : la liste est rechargée quand elle change (voir useDbVersion). */
+  version = 0,
 ) {
-  const resource = useResource<T>(path, true)
+  const resource = useResource<T>(path, true, { version })
   const [previous, setPrevious] = useState<T>()
   useEffect(() => { if (resource.data) setPrevious(resource.data) }, [resource.data])
   // L'API ramène une page devenue hors limites (suppression du dernier élément, filtre) à la

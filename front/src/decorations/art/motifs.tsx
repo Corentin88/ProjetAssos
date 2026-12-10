@@ -70,23 +70,6 @@ export function Snowflake({ x = 0, y = 0, s = 1, r = 0, color = 'var(--deco-snow
   </g>
 }
 
-export function CandyCane({ x = 0, y = 0, s = 1, r = 0 }: P) {
-  const path = 'M-2 10V-4a5 5 0 0 1 10 0v2'
-  return <g transform={at(x, y, s, r)} fill="none">
-    <path d={path} stroke="#8f3442" strokeWidth="5.6" strokeLinecap="round" />
-    <path d={path} stroke="#fff5ed" strokeWidth="4.25" strokeLinecap="round" />
-    <path d={path} stroke="#d64f55" strokeWidth="4.25" strokeDasharray="2.4 3.65" />
-  </g>
-}
-
-export function FirTree({ x = 0, y = 0, s = 1, r = 0 }: P) {
-  return <g transform={at(x, y, s, r)}>
-    <path d="M-1.5 6h3v5h-3z" fill="#98724c" />
-    <path d="M0-12l5.5 7H3.2L7.8 1H5l5 6h-20l5-6h-2.8l4.6-6h-2.3z" fill="#286b59" stroke="#16483c" strokeWidth=".7" strokeLinejoin="round" />
-    <path d="M0-10l3 4H.8M-5 5h4m-2-5h3" stroke="#e1f4ec" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-  </g>
-}
-
 /** Boule de Noël suspendue par le haut. */
 export function Bauble({ x = 0, y = 0, s = 1, r = 0, color = red }: Colored) {
   return <g transform={at(x, y, s, r)}>
@@ -205,14 +188,6 @@ export function Crepe({ x = 0, y = 0, s = 1, r = 0, className }: P & { className
       {[[-6, -1, 1.6], [-1, 2, 1.2], [4, -2, 1.5], [7, 1.5, 1], [-3, -3, 0.9], [1, 0, 0.8]].map(([cx, cy, size]) =>
         <ellipse key={`${cx}${cy}`} cx={cx} cy={cy} rx={size * 1.4} ry={size} fill="#c98a3c" opacity={0.75} />)}
     </g>
-  </g>
-}
-
-export function Pan({ x = 0, y = 0, s = 1, r = 0 }: P) {
-  return <g transform={at(x, y, s, r)}>
-    <rect x={15} y={-2.2} width={20} height={4.4} rx={2} fill="#6b4a2f" />
-    <ellipse cy={1.5} rx={16} ry={7.5} fill="#2b3134" />
-    <ellipse rx={14.5} ry={6.3} fill="#454d52" />
   </g>
 }
 
@@ -375,15 +350,6 @@ export function AutumnBranch({ x = 0, y = 0, s = 1, r = 0, length = 130 }: P & {
   </g>
 }
 
-export function FrostBranch({ x = 0, y = 0, s = 1, r = 0, length = 130 }: P & { length?: number }) {
-  return <g transform={at(x, y, s, r)}>
-    <Twig length={length} color="#7a6a63" />
-    <path d={`M2 -2 C${length * 0.3} -8 ${length * 0.6} -6 ${length - 2} -16`} stroke="#f4fbff" strokeWidth={1.6} fill="none" strokeLinecap="round" strokeDasharray="5 3" />
-    {[0.2, 0.36, 0.52, 0.68, 0.84].map((position, index) => <Icicle key={position} x={length * position} y={-3 - position * 10} length={7 + (index % 3) * 4} />)}
-    {[0.5, 0.7, 0.78].map((position, index) => <circle key={position} cx={length * position} cy={-14 - index * 7} r={1.6} fill="#f4fbff" stroke="#b9d9ec" strokeWidth={0.5} />)}
-  </g>
-}
-
 /** Toile d'araignée accrochée dans l'angle supérieur gauche (0, 0). */
 export function Web({ size = 90 }: { size?: number }) {
   const angles = [0, 22, 45, 68, 90].map(angle => (angle * Math.PI) / 180)
@@ -423,13 +389,6 @@ export function Bell({ x = 0, y = 0, s = 1, r = 0 }: P) {
     <path d="M-9 6C-4 3 -8 -9 0 -9S4 3 9 6Q0 10 -9 6Z" fill="#f3bd51" stroke="#985928" />
     <path d="M-4 3Q-3 -5 -1 -6M-7 6Q0 8 7 6" fill="none" stroke="#fff1ba" strokeLinecap="round" />
     <path d="M0 -9C-10 -8 -9 -16 0 -11C9 -16 10 -8 0 -9Z" fill="#c45c67" />
-  </g>
-}
-
-export function Ghost({ x = 0, y = 0, s = 1, r = 0 }: P) {
-  return <g transform={at(x, y, s, r)}>
-    <path d="M-12 9C-8 7 -10 -10 0 -10S8 7 12 9Q9 14 5 10Q1 14 -3 10Q-8 14 -12 9Z" fill="#f6efff" stroke="#74628e" />
-    <path d="M-5 -2v2m7 -2v2m-5 4q2 2 4 0" fill="none" stroke="#4a345f" strokeWidth={1.4} strokeLinecap="round" />
   </g>
 }
 
@@ -508,31 +467,5 @@ export function RibbonBow({ x = 0, y = 0, s = 1, r = 0, color = '#b74b68' }: Col
     <path d="M0 1Q-9-8-11-4Q-13 0-8 4Q-4 6 0 1Q6 6 10 3Q13-1 10-4Q6-6 0 1Z" />
     <path d="M-2 2-8 10l5-1 1 3 4-9m-3 0 6 9 1-3 5 1-9-9" />
     <ellipse rx="2.6" ry="2.4" fill="#db849a" />
-  </g>
-}
-
-export function HeartBalloon({ x = 0, y = 0, s = 1, r = 0, color = '#dc7697' }: Colored) {
-  return <g transform={at(x, y, s, r)}>
-    <path d="M0 10Q-4 17 2 21Q7 24 1 31" fill="none" stroke="#dcb1b8" strokeWidth="1.1" />
-    <Heart color={color} /><path d="m0 9-2 4h4Z" fill={color} />
-  </g>
-}
-
-export function MidnightClock({ x = 0, y = 0, s = 1 }: P) {
-  return <g transform={at(x, y, s)}>
-    <circle r="28" fill="#b07f47" stroke="#f6d893" strokeWidth="2" />
-    <circle r="23.5" fill="#2b2941" stroke="#ead0a1" strokeWidth="1.2" />
-    {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(angle =>
-      <path key={angle} d="M0-20v3" transform={`rotate(${angle})`} stroke="#f1dbae" strokeWidth="1.6" strokeLinecap="round" />)}
-    <path d="M0 0v-15m0 15 2-12" fill="none" stroke="#fff0c8" strokeWidth="1.7" strokeLinecap="round" />
-    <circle r="2" fill="#efc787" />
-  </g>
-}
-
-export function Mushroom({ x = 0, y = 0, s = 1, r = 0 }: Colored) {
-  return <g transform={at(x, y, s, r)} strokeLinejoin="round">
-    <path d="M-2-3Q0 3-4 9Q0 12 4 9Q2 4 4-3Z" fill="#f0d7b4" stroke="#986e55" strokeWidth=".8" />
-    <path d="M-11-3q1-8 8-8Q7-13 11-4Q9 1 0-1Q-7 1-11-3Z" fill="#b96350" stroke="#81483f" strokeWidth=".85" />
-    <path d="M-7-6q2-2 5-2m4 1 2-.3" fill="none" stroke="#efbc92" strokeWidth="1.35" strokeLinecap="round" />
   </g>
 }

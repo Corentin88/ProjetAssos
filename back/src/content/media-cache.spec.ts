@@ -13,7 +13,7 @@ function service(found: unknown) {
   return { media, findFirst };
 }
 
-describe('Revalidation des images (AN-01)', () => {
+describe('Revalidation des images', () => {
   it('répond « non modifié » après contrôle des droits quand l’ETag correspond à la version courante', async () => {
     const { media, findFirst } = service({ id, path: 'content/x.png', format: 'PNG', updatedAt });
     const etag = `"${id}.${updatedAt.getTime()}.miniature"`;

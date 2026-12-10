@@ -42,7 +42,7 @@ const CategoriesTagsAdmin = lazy(() => import('./pages/admin/CategoriesTagsAdmin
 const CommentairesAdmin = lazy(() => import('./pages/admin/CommentairesAdmin').then(module => ({ default: module.CommentairesAdmin })))
 const MediasAdmin = lazy(() => import('./pages/admin/MediasAdmin').then(module => ({ default: module.MediasAdmin })))
 const UtilisateursAdmin = lazy(() => import('./pages/admin/UtilisateursAdmin').then(module => ({ default: module.UtilisateursAdmin })))
-const UtilisateurDetail = lazy(() => import('./pages/admin/UtilisateursAdmin').then(module => ({ default: module.UtilisateurDetail })))
+const UtilisateurDetail = lazy(() => import('./pages/admin/UtilisateurDetail').then(module => ({ default: module.UtilisateurDetail })))
 const MessagesAdmin = lazy(() => import('./pages/admin/MessagesAdmin').then(module => ({ default: module.MessagesAdmin })))
 const AssociationAdmin = lazy(() => import('./pages/admin/AssociationAdmin').then(module => ({ default: module.AssociationAdmin })))
 const AccueilAdmin = lazy(() => import('./pages/admin/AccueilAdmin').then(module => ({ default: module.AccueilAdmin })))

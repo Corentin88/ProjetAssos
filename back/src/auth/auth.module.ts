@@ -11,7 +11,6 @@ import {
 } from './access.guard.js';
 import { AccountLinksService } from './account-links.service.js';
 import { AuthController } from './auth.controller.js';
-import { AuthRetentionService } from './auth-retention.service.js';
 import { AuthService } from './auth.service.js';
 import { GoogleService } from './google.service.js';
 import { SessionService } from './session.service.js';
@@ -34,7 +33,6 @@ import { SessionService } from './session.service.js';
     GoogleService,
     AccountLinksService,
     AccountsService,
-    AuthRetentionService,
     AccessGuard,
     RoleGuard,
     BrowserOriginGuard,

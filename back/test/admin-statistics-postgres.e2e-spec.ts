@@ -6,7 +6,7 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { TrafficService, trafficDay, trafficPeriodStart } from '../src/admin/traffic.js';
-import { AuthRetentionService } from '../src/auth/auth-retention.service.js';
+import { DataRetentionService } from '../src/data-retention.service.js';
 import { SessionService } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
@@ -255,7 +255,7 @@ describe.skipIf(!isolatedUrl)('Statistiques et rétention sur PostgreSQL isolé'
       const recent = await moderated('6 months', '1 hour');
 
       const before = await businessCounts();
-      const retention = app.get(AuthRetentionService);
+      const retention = app.get(DataRetentionService);
       await retention['purge']();
       const state = async () => ({
         tokens: (await prisma.accountToken.findMany({ where: { userId: owner.id }, select: { id: true } })).map(row => row.id).sort(),

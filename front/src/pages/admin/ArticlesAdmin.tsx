@@ -1,23 +1,22 @@
 import { ArticleListVisual } from '../../components/content/ArticleListVisual'
 import { CarouselSelection } from '../../components/admin/CarouselSelection'
-import { useEffect, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Eye, FileText, Pencil, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { db, useDbVersion } from '../../lib/contentStore'
 import { articleAction, useContentAction } from '../../lib/content'
 import type { AdminArticlePage, AdminArticleRow } from '../../lib/content'
-import { useResource } from '../../lib/community'
 import { articleAuthorLabel, getCategory } from '../../lib/selectors'
 import { formatArticleDate } from '../../lib/article-date'
 import { formatDate, formatDateTime } from '../../lib/format'
 import { PageSizeField, Pagination } from '../../components/ui/nav'
-import { readPageSize } from '../../lib/pagination'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
 import { buttonClasses, Button, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
+import { useDebouncedSearch, useListParams, usePagedResource } from '../../hooks/useAdminList'
 
 type Onglet = 'publies' | 'programmes' | 'brouillons' | 'corbeille'
 
@@ -32,11 +31,11 @@ const STATUT_PAR_ONGLET = {
 /** Gestion des articles (§20, §21) : tableau lisible par statut, recherche,
  *  filtres, actions contextuelles, corbeille avec restauration au choix */
 export function ArticlesAdmin() {
-  const location = useLocation()
-  const origin = { from: `${location.pathname}${location.search}` }
+  const { params, setParam, page, limit, origin } = useListParams()
   const { toast } = useToast()
   const effectuer = useContentAction()
-  const [params, setParams] = useSearchParams()
+  // Le panneau du carrousel est porté par l'adresse sans réinitialiser la page de la liste.
+  const [, setParams] = useSearchParams()
   const carrouselOuvert = params.get('carrousel') === '1'
   const setCarrouselOuvert = (ouvert: boolean) => setParams(actuels => {
     const suivants = new URLSearchParams(actuels)
@@ -49,61 +48,32 @@ export function ArticlesAdmin() {
   const tab = params.get('onglet') ?? ''
   const onglet: Onglet = Object.prototype.hasOwnProperty.call(STATUT_PAR_ONGLET, tab) ? tab as Onglet : 'publies'
   const recherche = (params.get('q') ?? '').slice(0, 255)
-  const [rechercheAppliquee, setRechercheAppliquee] = useState(recherche.trim())
-  useEffect(() => {
-    const timer = window.setTimeout(() => setRechercheAppliquee(recherche.trim()), 250)
-    return () => window.clearTimeout(timer)
-  }, [recherche])
+  const { applied: rechercheAppliquee, pending: recherchePendante } = useDebouncedSearch(recherche)
 
   const filtreCategorie = db.categories.find(category => category.id === params.get('categorie'))?.id ?? ''
-  const limit = readPageSize(params.get('taille'))
-  const pageParam = params.get('page') ?? ''
-  const page = /^[1-9]\d{0,6}$/.test(pageParam) ? Math.min(Number(pageParam), 1_000_000) : 1
   const query = new URLSearchParams({ status: STATUT_PAR_ONGLET[onglet], page: String(page), limit: String(limit) })
   if (rechercheAppliquee) query.set('q', rechercheAppliquee)
   if (filtreCategorie) query.set('category', filtreCategorie)
-  const { data, error, refresh } = useResource<AdminArticlePage>(
-    rechercheAppliquee === recherche.trim() ? `/admin/content/articles?${query}` : undefined, true, { version },
+  const { data, shown, error, refresh } = usePagedResource<AdminArticlePage>(
+    recherchePendante ? undefined : `/admin/content/articles?${query}`, page, setParam, version,
   )
-  const [dernierePage, setDernierePage] = useState<AdminArticlePage>()
-  useEffect(() => { if (data) setDernierePage(data) }, [data])
-
-  useEffect(() => {
-    if (!data || data.page === page) return
-    setParams(current => {
-      const next = new URLSearchParams(current)
-      if (data.page > 1) next.set('page', String(data.page))
-      else next.delete('page')
-      return next
-    }, { replace: true })
-  }, [data, page, setParams])
-
-  function changerParametre(key: string, value: string) {
-    setParams(current => {
-      const next = new URLSearchParams(current)
-      if (key !== 'page') next.delete('page')
-      if (value) next.set(key, value)
-      else next.delete(key)
-      return next
-    }, { replace: true })
-  }
 
   const [aCorbeille, setACorbeille] = useState<AdminArticleRow | null>(null)
   const [aSupprimer, setASupprimer] = useState<AdminArticleRow | null>(null)
   const [aRestaurer, setARestaurer] = useState<AdminArticleRow | null>(null)
   const [aRetirer, setARetirer] = useState<AdminArticleRow | null>(null)
-  const comptes = data?.totals ?? dernierePage?.totals
+  const comptes = shown?.totals
   const articles = data?.articles ?? []
 
   function pagination(label: string, position: 'haut' | 'bas') {
-    const result = data ?? dernierePage
+    const result = shown
     if (!result?.total || error) return null
     const first = (result.page - 1) * result.limit + 1
     return <Pagination compact directAccess label={label} page={result.page} totalPages={result.pages}
       summary={`Articles ${first} à ${first + result.articles.length - 1} sur ${result.total}`}
       anchorId={position === 'haut' ? 'articles-debut' : undefined} returnTo={position === 'bas' ? 'articles-debut' : undefined}
       onPageChange={number => {
-        if (data && number !== data.page) changerParametre('page', number > 1 ? String(number) : '')
+        if (data && number !== data.page) setParam('page', number > 1 ? String(number) : '')
       }} />
   }
 
@@ -275,7 +245,7 @@ export function ArticlesAdmin() {
               key={o.id}
               type="button"
               aria-pressed={onglet === o.id}
-              onClick={() => { if (o.id !== onglet) changerParametre('onglet', o.id) }}
+              onClick={() => { if (o.id !== onglet) setParam('onglet', o.id) }}
               className={`inline-flex min-h-[48px] items-center gap-2 rounded-xl px-5 font-bold transition-colors ${
                 onglet === o.id
                   ? o.id === 'corbeille'
@@ -304,7 +274,7 @@ export function ArticlesAdmin() {
                 type="search"
                 value={recherche}
                 maxLength={255}
-                onChange={(e) => changerParametre('q', e.target.value)}
+                onChange={(e) => setParam('q', e.target.value)}
                 placeholder="Titre ou auteur"
                 className="pr-12"
               />
@@ -318,7 +288,7 @@ export function ArticlesAdmin() {
             <Select
               id="admin-art-cat"
               value={filtreCategorie}
-              onChange={(e) => changerParametre('categorie', e.target.value)}
+              onChange={(e) => setParam('categorie', e.target.value)}
             >
               <option value="">Toutes les catégories</option>
               {db.categories.map((c) => (
@@ -328,7 +298,7 @@ export function ArticlesAdmin() {
               ))}
             </Select>
           </FilterField>
-          <PageSizeField id="admin-art-limit" label="Articles par page" value={limit} onChange={size => changerParametre('taille', size)} />
+          <PageSizeField id="admin-art-limit" label="Articles par page" value={limit} onChange={size => setParam('taille', size)} />
         </FilterBar>
 
         {pagination('Pagination des articles, en haut', 'haut')}

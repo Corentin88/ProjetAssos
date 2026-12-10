@@ -85,7 +85,7 @@ describe('AccountLinksService', () => {
     },
   );
 
-  it('envoie une invitation HTML et texte équivalentes, échappées et sans ressource distante (AN-11)', async () => {
+  it('envoie une invitation HTML et texte équivalentes, échappées et sans ressource distante', async () => {
     const sendMail = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createTransport).mockReturnValue({
       sendMail,

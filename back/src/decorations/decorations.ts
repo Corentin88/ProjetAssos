@@ -31,7 +31,8 @@ import { AuthModule } from '../auth/auth.module.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { DecorationConflictError } from '../content/content-input.error.js';
-import { contentLog, lockAdmin } from '../content/content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog } from '../content/content.shared.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import {

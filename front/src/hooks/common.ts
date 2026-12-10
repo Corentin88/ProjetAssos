@@ -1,16 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
-/** État de chargement simulé pour présenter les squelettes (maquette) */
-export function useFakeLoad(delay = 500): boolean {
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    const t = setTimeout(() => setLoading(false), delay)
-    return () => clearTimeout(t)
-  }, [delay])
-  return loading
-}
-
 /** Mémoire de position de défilement par clé de location + paramètres d'URL
  *  (restauration après retour depuis un article — §25).
  *  La clé inclut la recherche : revenir sur la même liste (mêmes critères)
@@ -50,32 +40,6 @@ export function useScrollMemory(key: string, resultsHash?: string, categoryEntry
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [cle, navigation, location.key, location.hash, location.search, location.state, resultsHash, categoryEntry])
-}
-
-export function clearScrollMemory(key?: string): void {
-  if (key) scrollMemory.delete(key)
-  else scrollMemory.clear()
-}
-
-/** Fermeture au clavier + clic extérieur pour les popovers/menus */
-export function useDismissable<T extends HTMLElement>(open: boolean, onClose: () => void) {
-  const ref = useRef<T | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('mousedown', onClick)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onClick)
-    }
-  }, [open, onClose])
-  return ref
 }
 
 /** Compteur à rebours (limitation des tentatives de connexion — §9) */
@@ -125,11 +89,12 @@ export function useForm<T extends Record<string, string>>(initial: T) {
     setSubmitted(true)
   }, [])
 
+  // `initial` est volontairement figé au premier rendu : la réinitialisation revient toujours
+  // aux valeurs d'origine du formulaire, même si le parent recrée cet objet à chaque rendu.
   const reset = useCallback(() => {
     setValues(initial)
     setErrors({})
     setSubmitted(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return { values, errors, submitted, set, setFieldErrors, reset }

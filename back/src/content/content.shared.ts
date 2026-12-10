@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client.js';
-import { lockUser, SessionService } from '../auth/session.service.js';
-import type { Principal } from '../auth/session.service.js';
 
 export function contentSlug(label: string) {
   const slug = label
@@ -13,20 +11,6 @@ export function contentSlug(label: string) {
     .replace(/^-|-$/g, '')
     .slice(0, 180);
   return (slug || 'contenu') + '-' + randomUUID();
-}
-
-export async function lockAdmin(
-  tx: Prisma.TransactionClient,
-  sessions: SessionService,
-  actor: Principal,
-) {
-  await lockUser(tx, actor.userId);
-  if (
-    (await sessions.assertLive(tx, actor.userId, actor.sessionId)).role !==
-    'ADMIN'
-  ) {
-    throw new ForbiddenException();
-  }
 }
 
 export function contentLog(

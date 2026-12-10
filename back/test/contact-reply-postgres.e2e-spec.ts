@@ -14,13 +14,13 @@ import { PrismaService } from '../src/prisma/prisma.module.js';
 const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
 vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail }) }));
 
-const isolatedUrl = process.env.PROJETASSOS_R02_TEST_DATABASE_URL;
+const isolatedUrl = process.env.PROJETASSOS_CONTACT_REPLY_TEST_DATABASE_URL;
 // Préparation des pannes simulées (triggers) : compte propriétaire du schéma, distinct du compte de l'API.
 // Par défaut, la même connexion que l'API, pour les bases de recette à compte unique.
-const fixtureUrl = process.env.PROJETASSOS_R02_FIXTURE_DATABASE_URL ?? isolatedUrl;
+const fixtureUrl = process.env.PROJETASSOS_CONTACT_REPLY_FIXTURE_DATABASE_URL ?? isolatedUrl;
 const faultTriggers = [
-  ['r02_block_contact_update', 'contact_messages'],
-  ['r02_block_status_update', 'contact_replies'],
+  ['fault_block_contact_update', 'contact_messages'],
+  ['fault_block_status_update', 'contact_replies'],
 ] as const;
 const frontOrigin = 'http://localhost:5173';
 const root = '/api/v1/admin/contact';
@@ -48,7 +48,7 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   async function withFault(name: (typeof faultTriggers)[number][0], timing: string, rowId: string, message: string,
     action: () => Promise<unknown>) {
     if (!fixtureCanAlterSchema)
-      throw new Error('Configuration de recette : PROJETASSOS_R02_FIXTURE_DATABASE_URL doit désigner le propriétaire du schéma.');
+      throw new Error('Configuration de recette : PROJETASSOS_CONTACT_REPLY_FIXTURE_DATABASE_URL doit désigner le propriétaire du schéma.');
     const table = faultTriggers.find(([trigger]) => trigger === name)![1];
     // L'identifiant vient de Prisma (UUID) : son format est revérifié avant d'entrer dans le DDL.
     if (!/^[0-9a-f-]{36}$/i.test(rowId)) throw new Error('Identifiant de recette invalide.');
@@ -67,8 +67,8 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
 
   async function start() {
     const databaseUrl = new URL(isolatedUrl!);
-    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_r02_diagnostic')
-      throw new Error('Cette suite exige la base locale jetable projetassos_r02_diagnostic.');
+    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_contact_reply_test')
+      throw new Error('Cette suite exige la base locale jetable projetassos_contact_reply_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue({
         databaseUrl, jwtSecret, frontOrigin, apiOrigin: 'http://localhost:3000',
@@ -167,10 +167,10 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
   });
 
   it('bloque les renvois après acceptation SMTP et rollback PostgreSQL, puis permet une confirmation manuelle', async () => {
-    const contact = await makeContact('R02 finalisation');
+    const contact = await makeContact('Finalisation de réponse');
     const operationId = randomUUID();
     // Seule la date de réponse de ce message échoue après l'acceptation SMTP.
-    await withFault('r02_block_contact_update', 'BEFORE UPDATE OF replied_at', contact.id,
+    await withFault('fault_block_contact_update', 'BEFORE UPDATE OF replied_at', contact.id,
       'Échec PostgreSQL de recette après acceptation',
       () => post(contact.id, operationId).expect(200).expect(response => expect(response.body.status).toBe('UNCERTAIN')));
     expect(await getStatus(operationId)).toBe('UNCERTAIN');
@@ -219,7 +219,7 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
     const contact = await makeContact();
     const operationId = randomUUID();
     // Les deux écritures finales du statut de cette réponse échouent.
-    await withFault('r02_block_status_update', 'BEFORE UPDATE OF status', operationId,
+    await withFault('fault_block_status_update', 'BEFORE UPDATE OF status', operationId,
       'Écriture du statut indisponible pour la recette', () => post(contact.id, operationId).expect(500));
     expect(await getStatus(operationId)).toBe('PENDING');
     await prisma.contactReply.update({

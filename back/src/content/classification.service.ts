@@ -8,7 +8,8 @@ import { lockAdvisory } from '../prisma/advisory-locks.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { ContentInputError } from './content-input.error.js';
 import type { CategoryOrganizationDto, ClassificationDto } from './content.dto.js';
-import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog, contentSlug } from './content.shared.js';
 
 export type Classification = 'categories' | 'tags';
 

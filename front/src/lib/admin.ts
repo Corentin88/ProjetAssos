@@ -1,4 +1,4 @@
-import type { ApiAvatar, Comment, ContactMessage, ContactReply, User } from '../types'
+import type { ApiAvatar, Comment, ContactMessage, ContactReply, Role, User } from '../types'
 import type { PageInfo } from './pagination'
 import { ApiError, mapAvatar, authErrorMessage, protectedRequest } from './auth'
 import { useResource } from './community'
@@ -123,6 +123,7 @@ export function adminError(error: unknown) {
 // Ils passent tous par protectedRequest : une écriture refusée en 401 n’est jamais rejouée automatiquement.
 // ------------------------------------------------------------
 type ApiRole = 'USER' | 'ADMIN'
+export const apiRole = (role: Role): ApiRole => role === 'administrateur' ? 'ADMIN' : 'USER'
 
 export function inviteAccount(invitation: { firstName: string; lastName: string; email: string; role: ApiRole }) {
   return protectedRequest('/users/invitations', 'POST', invitation)

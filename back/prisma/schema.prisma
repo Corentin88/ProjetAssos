@@ -773,7 +773,7 @@ model TrafficDaily {
   @@map("traffic_daily")
 }
 
-// Décorations événementielles (lot 9F) : le catalogue graphique est figé dans le code,
+// Décorations événementielles : le catalogue graphique est figé dans le code,
 // la base ne conserve que le choix du thème et sa programmation.
 enum DecorationTheme {
   NOEL

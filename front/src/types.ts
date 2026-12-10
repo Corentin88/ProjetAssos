@@ -374,29 +374,6 @@ export interface UserNotification {
   link?: string
 }
 
-export type LogActionType =
-  | 'compte'
-  | 'article'
-  | 'categorie'
-  | 'tag'
-  | 'commentaire'
-  | 'media'
-  | 'association'
-  | 'message'
-  | 'journal'
-
-export interface ActivityLogEntry {
-  id: string
-  at: string
-  adminId: string
-  type: LogActionType
-  /** Libellé lisible de l'action */
-  action: string
-  /** Élément concerné */
-  cible: string
-  details?: string
-}
-
 export interface Coordonnees {
   adresse: string
   codePostal: string
@@ -415,14 +392,4 @@ export interface AssociationPage {
   blocks: Block[]
   coordonnees: Coordonnees
   updatedAt: string | null
-}
-
-export interface StatsData {
-  /** Libellés de mois et séries de fréquentation (§39) */
-  moisLabels: string[]
-  visiteurs: number[]
-  pagesVues: number[]
-  topArticles: { articleId: string; vues: number }[]
-  recherches: { terme: string; occurrences: number }[]
-  sources: { nom: string; part: number }[]
 }

@@ -27,7 +27,8 @@ import type {
   NamedDto,
 } from './content.dto.js';
 import { MediaInUseError } from './content-input.error.js';
-import { contentLog, lockAdmin, lockMediaFolder } from './content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog, lockMediaFolder } from './content.shared.js';
 import { imageLimits, imageRejections, openImageInput, processImage, verifyAnimation } from '../image-input.js';
 import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
@@ -574,7 +575,7 @@ export class MediaService {
         throw new BadRequestException('Le texte alternatif est obligatoire.');
       folderId = item.folderId;
       // Contrôle seulement si le nom normalisé change : conserver son nom ou en changer la casse reste possible,
-      // et le texte alternatif d'une copie homonyme antérieure au lot 4 reste modifiable avant son traitement.
+      // et le texte alternatif d'une copie homonyme antérieure à la règle d'unicité des noms reste modifiable avant son traitement.
       if (name.toLowerCase() !== item.name.trim().toLowerCase())
         await assertMediaNameFree(tx, name, item.folderId, id);
       await tx.media.update({

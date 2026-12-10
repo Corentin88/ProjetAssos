@@ -22,7 +22,7 @@ import { PrismaService } from '../src/prisma/prisma.module.js';
 import { testRuntimeConfig } from './support/runtime-config.js';
 import { createTestSession } from './support/sessions.js';
 
-// Phase 3B : invariants ACID sur PostgreSQL isolé.
+// Invariants ACID sur PostgreSQL isolé.
 // L'API utilise le compte applicatif restreint ; la connexion de préparation (propriétaire du schéma)
 // pose les barrières de verrou et les pannes simulées, sans accorder de droit supplémentaire à l'API.
 const isolatedUrl = process.env.PROJETASSOS_ACID_TEST_DATABASE_URL;

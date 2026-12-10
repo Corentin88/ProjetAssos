@@ -27,6 +27,11 @@ export const CurrentUser = createParamDecorator(
     context.switchToHttp().getRequest<AuthenticatedRequest>().principal,
 );
 
+/**
+ * Authentifie la requête par le jeton d'accès `Authorization: Bearer`. SessionService.authenticate relit
+ * la session et le compte en base : un JWT encore valide ne suffit pas si la session a été révoquée.
+ * Le principal obtenu est exposé aux contrôleurs par @CurrentUser().
+ */
 @Injectable()
 export class AccessGuard implements CanActivate {
   constructor(private readonly sessions: SessionService) {}
@@ -40,6 +45,10 @@ export class AccessGuard implements CanActivate {
   }
 }
 
+/**
+ * Filtre d'entrée sur le rôle déclaré par @Roles(). À placer après AccessGuard, qui fournit le principal.
+ * Les écritures sensibles revérifient le rôle en transaction (voir admin-lock.ts).
+ */
 @Injectable()
 export class RoleGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
@@ -58,6 +67,13 @@ export class RoleGuard implements CanActivate {
   }
 }
 
+/**
+ * Protection CSRF des requêtes qui modifient l'état. Le cookie de renouvellement est envoyé automatiquement
+ * par le navigateur (SameSite=Lax) : une page tierce ne doit pas pouvoir déclencher /auth/refresh ou une
+ * écriture. Seules les origines du front et de l'API sont admises ; une requête inter-sites sans en-tête
+ * Origin est aussi refusée. Les clients hors navigateur (sans Origin ni Sec-Fetch-Site) restent acceptés,
+ * car ils ne portent pas le cookie d'un utilisateur à son insu.
+ */
 @Injectable()
 export class BrowserOriginGuard implements CanActivate {
   constructor(private readonly config: RuntimeConfig) {}
@@ -78,6 +94,7 @@ export class BrowserOriginGuard implements CanActivate {
   }
 }
 
+/** Quota par adresse IP (30 requêtes par minute) des routes d'authentification sensibles : connexion, renouvellement, mots de passe, Google. */
 @Injectable()
 export class AuthRateGuard implements CanActivate, OnModuleDestroy {
   private readonly limit = new RequestLimit(30);

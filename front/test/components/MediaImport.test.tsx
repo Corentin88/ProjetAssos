@@ -70,7 +70,7 @@ describe('MediaImport', () => {
     await user.click(screen.getByRole('button', { name: 'Importer 3 fichiers' }))
 
     await waitFor(() => expect(onFinished).toHaveBeenCalledWith(false, ''))
-    // Non-régression 6D.2 : le document est réellement envoyé même sans `onUploaded` (médiathèque).
+    // Non-régression : le document est réellement envoyé même sans `onUploaded` (médiathèque).
     expect(uploadDocument).toHaveBeenCalledWith(expect.any(File), 'compte-rendu.rtf', undefined)
     expect(uploadPdf).toHaveBeenCalledWith(expect.any(File), 'budget.pdf', undefined)
     expect(uploadMedia).toHaveBeenCalledWith(expect.any(File), 'affiche.png', expect.any(String), undefined, undefined)

@@ -22,13 +22,13 @@ vi.mock('node:fs/promises', async importOriginal => ({
   unlink: vi.fn().mockResolvedValue(undefined),
 }));
 
-const isolatedUrl = process.env.PROJETASSOS_LOT8_TEST_DATABASE_URL;
+const isolatedUrl = process.env.PROJETASSOS_ARTICLES_ADMIN_TEST_DATABASE_URL;
 const prefix = '/api/v1';
 const admin = `${prefix}/admin/content`;
 const publishedCount = 1_000;
 type Row = { id: string; titre: string };
 
-describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
+describe.skipIf(!isolatedUrl)('Administration des articles sur PostgreSQL isolé', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let token: string;
@@ -61,8 +61,8 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
 
   beforeAll(async () => {
     const databaseUrl = new URL(isolatedUrl!);
-    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_lot8_test')
-      throw new Error('Cette suite exige une base PostgreSQL locale et jetable projetassos_lot8_test.');
+    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_articles_admin_test')
+      throw new Error('Cette suite exige une base PostgreSQL locale et jetable projetassos_articles_admin_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue(testRuntimeConfig({
         databaseUrl, jwtSecret: randomBytes(32).toString('base64url'),
@@ -75,24 +75,24 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     ({ id: userId, token } = await actor('ADMIN'));
     otherAdmin = (await actor('ADMIN')).token;
     member = (await actor('USER')).token;
-    categoryId = (await category('Aquarelle lot 8').expect(201)).body.id as string;
+    categoryId = (await category('Aquarelle de recette').expect(201)).body.id as string;
     await prisma.$transaction([
       prisma.$executeRaw`
         INSERT INTO articles (slug, status, published_at, created_at, user_id)
-        SELECT 'lot8-volume-' || n, 'PUBLISHED', now(), now(), ${userId}::uuid FROM generate_series(1, ${publishedCount}) n`,
+        SELECT 'articles-volume-' || n, 'PUBLISHED', now(), now(), ${userId}::uuid FROM generate_series(1, ${publishedCount}) n`,
       prisma.$executeRaw`
         INSERT INTO article_versions (article_id, kind, title, author_name_format)
         SELECT id, 'PUBLISHED', 'Sortie ' || split_part(slug, '-', 3), 'INITIAL'
-        FROM articles WHERE slug LIKE 'lot8-volume-%'`,
+        FROM articles WHERE slug LIKE 'articles-volume-%'`,
       prisma.$executeRaw`
         INSERT INTO article_blocks (version_id, position, type, data)
         SELECT v.id, p, 'PARAGRAPH', jsonb_build_object('text', repeat('Randonnée et vie associative. ', 20))
         FROM article_versions v JOIN articles a ON a.id = v.article_id, generate_series(0, 7) p
-        WHERE a.slug LIKE 'lot8-volume-%'`,
+        WHERE a.slug LIKE 'articles-volume-%'`,
       prisma.$executeRaw`
         INSERT INTO article_categories (version_id, category_id)
         SELECT v.id, ${categoryId}::uuid FROM article_versions v JOIN articles a ON a.id = v.article_id
-        WHERE a.slug IN ('lot8-volume-995', 'lot8-volume-996')`,
+        WHERE a.slug IN ('articles-volume-995', 'articles-volume-996')`,
     ]);
   }, 60_000);
 
@@ -123,7 +123,7 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
   });
 
   it('filtre sur toute la liste et utilise le titre, les catégories et l’auteur de la version de travail', async () => {
-    const target = await prisma.article.findUniqueOrThrow({ where: { slug: 'lot8-volume-995' } });
+    const target = await prisma.article.findUniqueOrThrow({ where: { slug: 'articles-volume-995' } });
     const firstImage = await addMedia();
     await prisma.articleVersion.create({ data: {
       articleId: target.id, kind: 'WORKING', title: 'Nouvelle aquarelle 50%', authorNameFormat: 'FULL',
@@ -160,18 +160,18 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
 
   it('actualise les quatre statuts et rabat la page sur la dernière page valide après une suppression', async () => {
     const scheduled = await prisma.article.create({ data: {
-      slug: 'lot8-programme', status: 'SCHEDULED', userId, scheduledAt: new Date('2100-01-01'),
+      slug: 'articles-programme', status: 'SCHEDULED', userId, scheduledAt: new Date('2100-01-01'),
       versions: { create: { kind: 'WORKING', title: 'Programmation' } },
     } });
     const drafted = await prisma.article.create({ data: {
-      slug: 'lot8-brouillon', userId, versions: { create: { kind: 'WORKING', title: 'Brouillon' } },
+      slug: 'articles-brouillon', userId, versions: { create: { kind: 'WORKING', title: 'Brouillon' } },
     } });
     await prisma.article.createMany({ data: Array.from({ length: 11 }, (_, i) => ({
-      slug: `lot8-corbeille-${i}`, status: 'TRASHED', userId,
+      slug: `articles-corbeille-${i}`, status: 'TRASHED', userId,
     })) });
     await prisma.$executeRaw`
       INSERT INTO article_versions (article_id, kind, title)
-      SELECT id, 'WORKING', slug FROM articles WHERE slug LIKE 'lot8-corbeille-%'`;
+      SELECT id, 'WORKING', slug FROM articles WHERE slug LIKE 'articles-corbeille-%'`;
     expect((await page({ status: 'SCHEDULED' }).expect(200)).body.articles[0].id).toBe(scheduled.id);
     expect((await page({ status: 'DRAFT' }).expect(200)).body.articles[0].id).toBe(drafted.id);
     const last = await page({ status: 'TRASHED', page: 2, limit: 10 }).expect(200);
@@ -182,7 +182,7 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     const first = await page({ status: 'TRASHED' }).expect(200);
     await action(first.body.articles[0].id as string, 'restore-draft').expect(200);
     await action(scheduled.id, 'cancel-schedule').expect(200);
-    const published = await prisma.article.findUniqueOrThrow({ where: { slug: 'lot8-volume-1' } });
+    const published = await prisma.article.findUniqueOrThrow({ where: { slug: 'articles-volume-1' } });
     await action(published.id, 'unpublish').expect(200);
     expect((await page({ status: 'DRAFT' }).expect(200)).body.totals).toEqual({
       corbeille: 9, programme: 0, brouillon: 4, publie: publishedCount - 1,
@@ -220,20 +220,20 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
   });
 
   it('publie et remplace dynamiquement une couverture, protège le fichier, puis permet de libérer la référence', async () => {
-    const folder = await prisma.mediaFolder.create({ data: { name: 'Couvertures lot 8' } });
+    const folder = await prisma.mediaFolder.create({ data: { name: 'Couvertures de recette' } });
     const image = await addMedia({ folderId: folder.id });
     const next = await addMedia();
     const originalVersion = await prisma.articleVersion.findFirstOrThrow({
-      where: { article: { slug: 'lot8-volume-996' }, kind: 'PUBLISHED' },
+      where: { article: { slug: 'articles-volume-996' }, kind: 'PUBLISHED' },
     });
-    await updateCategory(categoryId, 'Aquarelle lot 8', image.id).expect(200);
+    await updateCategory(categoryId, 'Aquarelle de recette', image.id).expect(200);
     const snapshot = await api().get(`${prefix}/content`).expect(200);
     expect(snapshot.body.categories).toContainEqual(expect.objectContaining({ id: categoryId, defaultCoverMediaId: image.id }));
     const first = await api().get(`${prefix}/media/${image.id}`).expect(200);
     const refusal = await remove(image.id).expect(409);
     expect(refusal.body.message).toMatch(/utilisé/);
     const details = await as(api().get(`${admin}/media/${image.id}`)).expect(200);
-    expect(details.body.usage.categoryDefaultCovers).toEqual(['Aquarelle lot 8']);
+    expect(details.body.usage.categoryDefaultCovers).toEqual(['Aquarelle de recette']);
     await expect(prisma.media.delete({ where: { id: image.id } })).rejects.toMatchObject({ code: 'P2003' });
     await as(api().delete(`${admin}/media-folders/${folder.id}`)).send({ confirmed: true }).expect(204);
     expect(await prisma.media.findUnique({ where: { id: image.id } })).toMatchObject({ folderId: null });
@@ -242,11 +242,11 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     const removed = [];
     for (const id of [image.id, unused.id]) removed.push((await remove(id)).status);
     expect(removed).toEqual([409, 204]);
-    await updateCategory(categoryId, 'Aquarelle lot 8', next.id).expect(200);
+    await updateCategory(categoryId, 'Aquarelle de recette', next.id).expect(200);
     await api().get(`${prefix}/media/${image.id}`).set('If-None-Match', first.headers.etag as string).expect(404);
     await api().get(`${prefix}/media/${next.id}`).expect(200);
     expect(await prisma.articleVersion.findMany({ where: { articleId: originalVersion.articleId } })).toEqual([originalVersion]);
-    await updateCategory(categoryId, 'Aquarelle lot 8', null).expect(200);
+    await updateCategory(categoryId, 'Aquarelle de recette', null).expect(200);
     await api().get(`${prefix}/media/${next.id}`).expect(404);
     expect(await prisma.media.findUnique({ where: { id: next.id } })).not.toBeNull();
     await remove(image.id).expect(204);
@@ -254,7 +254,7 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
 
   it('sérialise la suppression et l’ajout de la référence et conserve un média partagé après suppression de la catégorie', async () => {
     const image = await addMedia();
-    const nom = 'Cible lot 8';
+    const nom = 'Cible de recette';
     const item = (await category(nom).expect(201)).body;
     const [saved, removed] = await Promise.all([updateCategory(item.id as string, nom, image.id), remove(image.id, otherAdmin)]);
     expect([[200, 409], [400, 204]]).toContainEqual([saved.status, removed.status]);
@@ -309,7 +309,7 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
   });
 
   it('conserve à la microseconde la date d’une archive lors d’une correction', async () => {
-    const existing = await prisma.article.findUniqueOrThrow({ where: { slug: 'lot8-volume-990' } });
+    const existing = await prisma.article.findUniqueOrThrow({ where: { slug: 'articles-volume-990' } });
     await prisma.$executeRaw`
       UPDATE article_versions SET editorial_date = '2011-07-14 08:15:12.123456+00'
       WHERE article_id = ${existing.id}::uuid
@@ -331,10 +331,10 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     const tag = await prisma.tag.create({ data: { name: 'Sentier', slug: 'sentier-9e' } });
     const image = await addMedia();
     const records = await prisma.article.findMany({
-      where: { slug: { in: [981, 2, 3, 4, 5, 6, 7, 8, 999, 1000].map(n => 'lot8-volume-' + n) } },
+      where: { slug: { in: [981, 2, 3, 4, 5, 6, 7, 8, 999, 1000].map(n => 'articles-volume-' + n) } },
       include: { versions: { where: { kind: 'PUBLISHED' }, select: { id: true } } },
     });
-    const item = (n: number) => records.find(record => record.slug === 'lot8-volume-' + n)!;
+    const item = (n: number) => records.find(record => record.slug === 'articles-volume-' + n)!;
     const get = (n: number) => api().get(`${prefix}/articles/${item(n).id}/suggestions`);
     const match = async (n: number, date: string, categories: string[], tags: string[]) =>
       prisma.articleVersion.update({ where: { id: item(n).versions[0].id }, data: {
@@ -370,7 +370,7 @@ describe.skipIf(!isolatedUrl)('Lot 8 sur PostgreSQL isolé', () => {
     await prisma.$executeRaw`
       INSERT INTO article_tags (version_id, tag_id)
       SELECT v.id, ${tag.id}::uuid FROM article_versions v JOIN articles a ON a.id = v.article_id
-      WHERE a.slug LIKE 'lot8-volume-%' AND CAST(split_part(a.slug, '-', 3) AS int) BETWEEN 9 AND 980
+      WHERE a.slug LIKE 'articles-volume-%' AND CAST(split_part(a.slug, '-', 3) AS int) BETWEEN 9 AND 980
       AND v.kind = 'PUBLISHED'
     `;
 
