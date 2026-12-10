@@ -1,9 +1,10 @@
 import { matchPath, Outlet, useLocation } from 'react-router-dom'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { SiteHeader } from './SiteHeader'
 import { SiteFooter } from './SiteFooter'
 import { SkipLink } from '../ui/nav'
 import { articleResultsHash } from '../content/ArticleCategories'
+import { ContentLoading } from '../content/ContentGate'
 import { DecorationPage, DecorationPreviewBar, DecorationProvider } from '../../decorations/Decorations'
 
 /** Layout public : lien d'évitement, en-tête, contenu principal, pied de page */
@@ -48,7 +49,10 @@ export function PublicLayout() {
         <DecorationPreviewBar />
         <SiteHeader headerRef={header} />
         <main id="contenu-principal" ref={contenu} tabIndex={-1} className="flex-1 scroll-mt-20 outline-none">
-          <Outlet />
+          {/* Pages chargées à la demande : l'état de chargement réserve la hauteur de l'écran, le pied de page ne bouge pas. */}
+          <Suspense fallback={<ContentLoading label="Chargement de la page…" />}>
+            <Outlet />
+          </Suspense>
         </main>
         <SiteFooter />
         <DecorationPage />

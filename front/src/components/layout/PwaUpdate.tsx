@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { asset } from '../../lib/assets'
 import { useCurrentUser } from '../../lib/auth'
 import { readRecovery, usePendingRecovery } from '../../lib/editor-recovery'
-import { mayReload, observeWorkerUpdates } from '../../lib/pwa-update'
+import { confirmReload, mayReload, observeWorkerUpdates } from '../../lib/pwa-update'
 import { Button } from '../ui/form'
 
 export function PwaUpdate() {
@@ -34,8 +34,7 @@ export function PwaUpdate() {
       if (stopped) return
       const updates = observeWorkerUpdates(workers, registration, setAvailable, () => {
         // Vérifier à nouveau au moment du rechargement, après l'activation du worker.
-        if (navigator.onLine && mayReload(Boolean(readRecovery(userId.current)), () =>
-          window.confirm('Le rechargement efface les saisies non enregistrées de cet onglet. Avez-vous enregistré vos modifications ?'))) {
+        if (navigator.onLine && mayReload(Boolean(readRecovery(userId.current)), confirmReload)) {
           window.location.reload()
         }
       })
