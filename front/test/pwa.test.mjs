@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { isAppleMobile, isStandalone, observeInstallation } from '../src/lib/pwa-install.ts'
-import { mayReload, observeWorkerUpdates } from '../src/lib/pwa-update.ts'
+import { isModuleLoadError, mayReload, observeWorkerUpdates, precacheAdministration } from '../src/lib/pwa-update.ts'
+import { precacheGroups } from '../pwa/build.ts'
 import { siteName, siteShortName } from '../src/lib/siteIdentity.ts'
 
 const read = (path, encoding) => readFile(new URL(path, import.meta.url), encoding)
@@ -92,6 +93,7 @@ test('la mise à jour attend le geste explicite et ne recharge que la fenêtre q
 const origin = 'https://association.test'
 const scope = origin + '/demo/'
 const asset = 'assets/index-ABCD1234.js'
+const adminAssets = ['assets/AdminLayout-ABCD5678.js', 'assets/RichBlockEditor-ABCD9012.css']
 const prefix = 'projetassos-pwa:/demo/:'
 const offline = 'pwa/offline.html'
 
@@ -102,7 +104,7 @@ async function worker(fetch, initialCaches = []) {
   let claimed = false
   let activated = false
   runInNewContext((await read('../pwa/service-worker.js', 'utf8'))
-    .replace('__PWA_CONFIG__', JSON.stringify({ version: 'v2', assets: [asset] })), {
+    .replace('__PWA_CONFIG__', JSON.stringify({ version: 'v2', assets: [asset], admin: adminAssets })), {
     self: {
       registration: { scope },
       addEventListener: (name, handler) => handlers.set(name, handler),
@@ -114,10 +116,13 @@ async function worker(fetch, initialCaches = []) {
       has: async name => entries.has(name),
       open: async name => {
         if (!entries.has(name)) entries.set(name, new Map())
-        return { addAll: async requests => {
-          precached.push(...requests)
-          for (const request of requests) entries.get(name).set(request.url, new Response(request.url))
-        } }
+        return {
+          addAll: async requests => {
+            precached.push(...requests)
+            for (const request of requests) entries.get(name).set(request.url, new Response(request.url))
+          },
+          match: async url => entries.get(name).get(url)?.clone(),
+        }
       },
       keys: async () => [...entries.keys()],
       delete: async name => entries.delete(name),
@@ -125,13 +130,13 @@ async function worker(fetch, initialCaches = []) {
     },
   })
 
+  const waits = []
   const dispatch = (name, event = {}) => {
-    let task
-    const take = promise => { task = promise }
-    handlers.get(name)({ ...event, waitUntil: take, respondWith: take })
-    return task
+    let response, wait
+    handlers.get(name)({ ...event, waitUntil: promise => { wait = promise; waits.push(promise) }, respondWith: promise => { response = promise } })
+    return response ?? wait
   }
-  return { dispatch, entries, precached, claimed: () => claimed, activated: () => activated }
+  return { dispatch, entries, precached, waits, claimed: () => claimed, activated: () => activated }
 }
 
 test('précache uniquement les ressources déclarées et conserve le build précédent', async () => {
@@ -140,6 +145,7 @@ test('précache uniquement les ressources déclarées et conserve le build préc
     [prefix + 'v1', new Map([[oldAsset, new Response('ancien module')]])]]
   const w = await worker(() => assert.fail('Ressource déclarée absente du cache'), caches)
   await w.dispatch('install')
+  // Les modules d'administration ne font pas partie du précache des visiteurs.
   assert.deepEqual(w.precached.map(request => request.url), [asset, offline, 'pwa/retry.js', 'favicon.svg'].map(path => scope + path))
   assert.ok(w.precached.every(request => request.credentials === 'omit' && request.redirect === 'error'))
   assert.equal(w.activated(), false)
@@ -172,4 +178,87 @@ test('le repli HTML est limité aux navigations publiques hors réseau', async (
   assert.equal(navigate(scope, { destination: '' }), undefined)
   assert.equal(navigate(scope + 'actualites/un-article', { mode: 'cors' }), undefined)
   assert.equal(navigate(scope + asset + '?session=fixture', { mode: 'cors' }), undefined)
+})
+
+test('les modules d’administration ne sont mis en cache que pour une fenêtre d’administrateur du site', async () => {
+  const fetched = []
+  const w = await worker(async request => { fetched.push(request.url); return new Response('réseau') })
+  await w.dispatch('install')
+  const cached = () => [...w.entries.get(prefix + 'v2').keys()].filter(url => url.includes('ABCD5678') || url.includes('ABCD9012'))
+  await w.dispatch('message', { data: 'precache-admin', source: { url: 'https://autre.test/demo/' } })
+  await Promise.all(w.waits)
+  assert.deepEqual(cached(), [])
+  await w.dispatch('message', { data: 'precache-admin', source: { url: scope + '#/admin' } })
+  await Promise.all(w.waits)
+  assert.deepEqual(cached(), adminAssets.map(path => scope + path))
+  const requests = w.precached.filter(request => cached().includes(request.url))
+  assert.ok(requests.every(request => request.credentials === 'omit' && request.redirect === 'error'))
+  // Servis depuis le cache : aucun accès réseau, et une nouvelle demande ne les télécharge pas à nouveau.
+  const response = await w.dispatch('fetch', { request: { url: scope + adminAssets[0], method: 'GET', mode: 'cors' } })
+  assert.equal(await response.text(), scope + adminAssets[0])
+  await Promise.all(w.waits)
+  assert.deepEqual(fetched, [])
+  assert.equal(w.precached.length, 6)
+})
+
+test('un module d’administration chargé par la page déclenche la mise en cache de tout le groupe', async () => {
+  const w = await worker(async request => new Response('réseau ' + request.url))
+  await w.dispatch('install')
+  const response = await w.dispatch('fetch', { request: { url: scope + adminAssets[1], method: 'GET', mode: 'cors' } })
+  assert.equal(await response.text(), 'réseau ' + scope + adminAssets[1])
+  await Promise.all(w.waits)
+  for (const path of adminAssets) assert.ok(w.entries.get(prefix + 'v2').has(scope + path), path)
+})
+
+test('le précache public exclut l’administration et ses dépendances propres, et les polices .woff', () => {
+  const chunk = (fileName, moduleIds, { imports = [], dynamicImports = [], css = [], assets = [], isEntry = false } = {}) =>
+    [fileName, { type: 'chunk', fileName, isEntry, moduleIds, imports, dynamicImports, viteMetadata: { importedCss: new Set(css), importedAssets: new Set(assets) } }]
+  const asset = fileName => [fileName, { type: 'asset', fileName }]
+  const bundle = Object.fromEntries([
+    chunk('assets/index-AAAAAAAA.js', ['/app/src/main.tsx'], {
+      isEntry: true, css: ['assets/index-BBBBBBBB.css'],
+      dynamicImports: ['assets/ArticleDetail-CCCCCCCC.js', 'assets/AdminLayout-DDDDDDDD.js', 'assets/Dashboard-EEEEEEEE.js'],
+    }),
+    chunk('assets/ArticleDetail-CCCCCCCC.js', ['/app/src/pages/public/ArticleDetail.tsx'], { imports: ['assets/format-FFFFFFFF.js'] }),
+    chunk('assets/AdminLayout-DDDDDDDD.js', ['C:\\app\\src\\components\\layout\\AdminLayout.tsx'], { imports: ['assets/format-FFFFFFFF.js'] }),
+    chunk('assets/Dashboard-EEEEEEEE.js', ['/app/src/pages/admin/Dashboard.tsx'], {
+      imports: ['assets/AdminLayout-DDDDDDDD.js'], dynamicImports: ['assets/RichBlockEditor-GGGGGGGG.js'],
+    }),
+    chunk('assets/RichBlockEditor-GGGGGGGG.js', ['/app/src/components/admin/RichBlockEditor.tsx'], { css: ['assets/RichBlockEditor-HHHHHHHH.css'] }),
+    chunk('assets/format-FFFFFFFF.js', ['/app/src/lib/format.ts']),
+    asset('assets/index-BBBBBBBB.css'), asset('assets/RichBlockEditor-HHHHHHHH.css'), asset('assets/leaflet-IIIIIIII.css'),
+    asset('assets/font-latin-JJJJJJJJ.woff2'), asset('assets/font-latin-KKKKKKKK.woff'), asset('pwa/offline.html'),
+  ])
+  assert.deepEqual(precacheGroups(bundle), {
+    assets: ['assets/ArticleDetail-CCCCCCCC.js', 'assets/font-latin-JJJJJJJJ.woff2', 'assets/format-FFFFFFFF.js',
+      'assets/index-AAAAAAAA.js', 'assets/index-BBBBBBBB.css', 'assets/leaflet-IIIIIIII.css'],
+    admin: ['assets/AdminLayout-DDDDDDDD.js', 'assets/Dashboard-EEEEEEEE.js', 'assets/RichBlockEditor-GGGGGGGG.js', 'assets/RichBlockEditor-HHHHHHHH.css'],
+  })
+})
+
+test('la fenêtre d’administrateur demande une seule fois la mise en cache à chaque worker qui la contrôle', () => {
+  const messages = []
+  const worker = name => ({ postMessage: message => messages.push([name, message]) })
+  const workers = Object.assign(new EventTarget(), { controller: null })
+  // Première visite : aucune demande perdue, elle part quand le worker prend le contrôle (un seul écouteur).
+  precacheAdministration(workers)
+  precacheAdministration(workers)
+  assert.deepEqual(messages, [])
+  workers.controller = worker('v1')
+  workers.dispatchEvent(new Event('controllerchange'))
+  assert.deepEqual(messages, [['v1', 'precache-admin']])
+  precacheAdministration(workers)
+  workers.controller = worker('v2')
+  precacheAdministration(workers)
+  assert.deepEqual(messages, [['v1', 'precache-admin'], ['v2', 'precache-admin']])
+})
+
+test('reconnaît un module chargé à la demande devenu introuvable, et seulement lui', () => {
+  for (const message of ['Failed to fetch dynamically imported module: https://a.test/assets/Dashboard-ABCD1234.js',
+    'error loading dynamically imported module: https://a.test/assets/x.js', 'Importing a module script failed.',
+    'Unable to preload CSS for /assets/RichBlockEditor-ABCD1234.css']) {
+    assert.equal(isModuleLoadError(new TypeError(message)), true, message)
+  }
+  assert.equal(isModuleLoadError(new Error('Cannot read properties of undefined')), false)
+  assert.equal(isModuleLoadError('Failed to fetch dynamically imported module'), false)
 })

@@ -4,7 +4,6 @@ import { matchPath, Route, Routes, useLocation, useSearchParams } from 'react-ro
 import { ErreurBoundary } from './components/ErreurBoundary'
 import { ToastProvider } from './hooks/useToast'
 import { PublicLayout } from './components/layout/PublicLayout'
-import { AdminLayout } from './components/layout/AdminLayout'
 import { RequireAdmin, RequireAuth } from './components/layout/guards'
 import { observeBrowserSession, restoreSession, revalidateSession, trackSessionActivity, useCurrentUser } from './lib/auth'
 import { clearAdminContent, ensureContent } from './lib/content'
@@ -13,28 +12,46 @@ import { memoriserRetourGoogle } from './lib/auth-return'
 import { ContentGate, ContentLoading } from './components/content/ContentGate'
 import { articleContentPath, articlesListPath, homeBannerPath, homeContentPath, loadPublic, siteContentPath } from './lib/publicContent'
 import { PwaUpdate } from './components/layout/PwaUpdate'
+import { precacheAdministration } from './lib/pwa-update'
 
-// Pages publiques
+// Pages publiques chargées avec l'application : l'accueil et les actualités, entrées principales du site,
+// s'affichent sans requête supplémentaire. Les autres pages sont chargées à la demande (Suspense de PublicLayout).
 import { Accueil } from './pages/public/Accueil'
-import { AssociationPage, Contact } from './pages/public/Contact'
 import { Actualites } from './pages/public/Actualites'
 import { RedirectionRecherche } from './pages/public/Recherche'
-import { ConfirmerMotDePasse, Connexion, Inscription, MotDePasseOublie } from './pages/public/AuthPages'
-import { ProfilPublic, ProfilPublicCommentaires } from './pages/public/ProfilPublic'
-import { Accessibilite, Confidentialite, MentionsLegales } from './pages/public/LegalPages'
 import { PageConflit, PageIntrouvable } from './pages/public/ErrorPages'
 
-// Espace personnel (§13)
-import { MonCompte } from './pages/compte/MonCompte'
-import { Profil } from './pages/compte/Profil'
-import { Securite } from './pages/compte/Securite'
-import { MesCommentaires } from './pages/compte/MesCommentaires'
-import { NotificationsPage } from './pages/compte/NotificationsPage'
-import { SuppressionCompte } from './pages/compte/SuppressionCompte'
+const loadContact = () => import('./pages/public/Contact')
+const Contact = lazy(() => loadContact().then(module => ({ default: module.Contact })))
+const AssociationPage = lazy(() => loadContact().then(module => ({ default: module.AssociationPage })))
+const loadAuthPages = () => import('./pages/public/AuthPages')
+const Connexion = lazy(() => loadAuthPages().then(module => ({ default: module.Connexion })))
+const Inscription = lazy(() => loadAuthPages().then(module => ({ default: module.Inscription })))
+const MotDePasseOublie = lazy(() => loadAuthPages().then(module => ({ default: module.MotDePasseOublie })))
+const ConfirmerMotDePasse = lazy(() => loadAuthPages().then(module => ({ default: module.ConfirmerMotDePasse })))
+const loadProfilPublic = () => import('./pages/public/ProfilPublic')
+const ProfilPublic = lazy(() => loadProfilPublic().then(module => ({ default: module.ProfilPublic })))
+const ProfilPublicCommentaires = lazy(() => loadProfilPublic().then(module => ({ default: module.ProfilPublicCommentaires })))
+const loadLegalPages = () => import('./pages/public/LegalPages')
+const MentionsLegales = lazy(() => loadLegalPages().then(module => ({ default: module.MentionsLegales })))
+const Confidentialite = lazy(() => loadLegalPages().then(module => ({ default: module.Confidentialite })))
+const Accessibilite = lazy(() => loadLegalPages().then(module => ({ default: module.Accessibilite })))
+
+// Espace personnel (§13) : un seul module pour la mise en page et ses pages, sans attente en cascade.
+const loadCompte = () => import('./pages/compte/routes')
+const MonCompte = lazy(() => loadCompte().then(module => ({ default: module.MonCompte })))
+const Profil = lazy(() => loadCompte().then(module => ({ default: module.Profil })))
+const Securite = lazy(() => loadCompte().then(module => ({ default: module.Securite })))
+const MesCommentaires = lazy(() => loadCompte().then(module => ({ default: module.MesCommentaires })))
+const NotificationsPage = lazy(() => loadCompte().then(module => ({ default: module.NotificationsPage })))
+const SuppressionCompte = lazy(() => loadCompte().then(module => ({ default: module.SuppressionCompte })))
 
 const ArticleDetail = lazy(() => import('./pages/public/ArticleDetail').then(module => ({ default: module.ArticleDetail })))
 
-// Administration
+// Administration. La mise en page est demandée dès l'ouverture d'une route d'administration, pendant la
+// vérification de la session : elle est prête quand la page demandée commence à se charger.
+const loadAdminLayout = () => import('./components/layout/AdminLayout')
+const AdminLayout = lazy(() => loadAdminLayout().then(module => ({ default: module.AdminLayout })))
 const Dashboard = lazy(() => import('./pages/admin/Dashboard').then(module => ({ default: module.Dashboard })))
 const ArticlesAdmin = lazy(() => import('./pages/admin/ArticlesAdmin').then(module => ({ default: module.ArticlesAdmin })))
 const ArticleEditor = lazy(() => import('./pages/admin/ArticleEditor').then(module => ({ default: module.ArticleEditor })))
@@ -106,7 +123,10 @@ export default function App() {
       clearAdminContent()
       adminOwner.current = owner
     }
+    if (matchPath('/admin/*', pathname)) void loadAdminLayout().catch(() => undefined)
     if (owner && matchPath('/admin/*', pathname)) void ensureContent('admin')
+    // Un administrateur garde l'accès aux modules d'administration de ce build après une mise à jour du site.
+    if (owner) precacheAdministration()
   }, [pathname, user?.id, user?.role, user?.statut])
 
   return (
@@ -178,7 +198,9 @@ export default function App() {
             path="/admin"
             element={
               <RequireAdmin>
-                <AdminLayout />
+                <Suspense fallback={<ContentLoading label="Chargement de l’administration…" />}>
+                  <AdminLayout />
+                </Suspense>
               </RequireAdmin>
             }
           >
