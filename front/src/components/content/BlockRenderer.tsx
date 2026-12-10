@@ -10,26 +10,10 @@ import { BlockCarousel } from './BlockCarousel'
 import { PdfActions } from './PdfActions'
 import { PdfReader } from './PdfReader'
 import { YouTubeVideo } from './YouTubeVideo'
-import { estLienAutorise, estLienInterne, lireAdresse } from '../../lib/contentLinks'
+import { estLienAutorise, estLienInterne, youtubeId } from '../../lib/contentLinks'
 import { RichText } from './RichText'
 import { defaultRichColor, plainRichText } from '../../lib/richText'
 
-export { estLienAutorise } from '../../lib/contentLinks'
-
-/** Extrait l'identifiant YouTube d'une URL (§19 : vérification de l'URL) */
-export function youtubeId(url: string | undefined): string | null {
-  const adresse = lireAdresse(url?.trim() ?? '')
-  if (!adresse || adresse.username || adresse.password || !['http:', 'https:'].includes(adresse.protocol)) return null
-  const domaine = adresse.host
-  let id: string | null | undefined
-  if (domaine === 'youtu.be') id = adresse.pathname.slice(1)
-  else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'www.youtube-nocookie.com'].includes(domaine)) {
-    id = adresse.pathname === '/watch'
-      ? adresse.searchParams.get('v')
-      : adresse.pathname.match(/^\/(?:embed|shorts)\/([^/]+)$/)?.[1]
-  }
-  return id && /^[\w-]{11}$/.test(id) ? id : null
-}
 
 /** Rendu public d'une liste de blocs (§18) */
 export function BlockRenderer({ blocks, articleId }: { blocks: Block[]; articleId?: string }) {

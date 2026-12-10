@@ -36,8 +36,8 @@ import { QuickClassification } from '../../components/admin/QuickClassification'
 import { CategoryEditDialog } from '../../components/admin/CategoryEditDialog'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
-import { BlockView, estLienAutorise, youtubeId } from '../../components/content/BlockRenderer'
-import { formattingError } from '../../lib/richText'
+import { BlockView } from '../../components/content/BlockRenderer'
+import { articleValidationErrors } from '../../lib/articleValidation'
 import { Button, Field, Input, Select, buttonClasses } from '../../components/ui/form'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
@@ -212,74 +212,10 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
     </Button>
   ) : null
 
-  function verifier(mode: typeof validation) {
-    const errors: Record<string, string> = {}
-    if (!mode) return errors
-    if ((mode === 'schedule' || mode === 'reprogram') && !(new Date(dateProgrammation).getTime() > Date.now()))
-      errors[dateId] = 'Choisissez une date et une heure de publication futures.'
-    if (mode === 'reprogram') return errors
-    if (editorialDate && editorialDate > parisDay(new Date()) && editorialDate !== initial.editorialDate)
-      errors['art-date-editoriale'] = 'Choisissez une date passée ou la date du jour.'
-    const publication = mode !== 'draft' || existant?.statut === 'programme'
-    if (publication && !titre.trim()) errors['art-titre'] = 'Renseignez le titre de l’article.'
-    for (const block of blocks) {
-      const richError = formattingError(block.format)
-      if (richError) errors[`blk-${block.id}`] = richError
-      const url = block.url?.trim() ?? ''
-      if (block.type === 'image' && (!block.mediaId || (!block.decorative && !block.alt?.trim())))
-        errors[`blk-alt-${block.id}`] = 'Choisissez une image et renseignez son texte alternatif.'
-      if (block.type === 'carrousel') {
-        const slides = block.slides ?? []
-        if (publication && slides.length < 2) errors[`blk-${block.id}-slides`] = 'Ajoutez au moins deux images au carrousel.'
-        slides.forEach((slide, index) => {
-          if (!slide.decorative && !slide.alt.trim()) errors[`blk-${block.id}-slide-${index}-alt`] = 'Renseignez le texte alternatif de l’image.'
-        })
-      }
-      if (block.type === 'pdf') {
-        if (!block.mediaId || !block.text?.trim()) errors[`blk-${block.id}-pdf-title`] = 'Choisissez un PDF et renseignez son titre.'
-        else if (block.pdf?.display === false && block.pdf.download === false)
-          errors[`blk-${block.id}-pdf-access`] = 'Activez la consultation ou le téléchargement.'
-      }
-      if (block.type === 'document' && publication && !block.document?.items.length)
-        errors[`blk-${block.id}-documents`] = 'Ajoutez au moins un document.'
-      if (block.type === 'video' && (url ? !youtubeId(url) : publication))
-        errors[`blk-${block.id}`] = url ? 'Saisissez une adresse YouTube valide.' : 'Renseignez l’adresse de la vidéo YouTube.'
-      if (block.type === 'lien' && (url ? !estLienAutorise(url) : publication))
-        errors[`blk-url-${block.id}`] = url ? 'Saisissez une adresse de lien valide.' : 'Renseignez l’adresse du lien.'
-      if (block.type === 'liste' && !block.format?.richItems) {
-        const items = block.items?.filter(item => item.trim()) ?? []
-        if (items.length > 100 || items.some(item => Array.from(item).length > 4000))
-          errors[`blk-${block.id}`] = 'Limitez la liste à 100 éléments de 4 000 caractères chacun.'
-      }
-      if (block.type === 'randonnee') {
-        const champDureeInvalide = champsDureeInvalides[block.id]
-        if (champDureeInvalide) errors[champDureeInvalide] = 'Vérifiez la durée de la randonnée.'
-        if (publication && !block.trail?.name.trim()) errors[`blk-${block.id}-name`] = 'Renseignez le nom du parcours.'
-        if (publication && !block.mediaId) errors[`blk-${block.id}-file`] = 'Importez ou choisissez un fichier GPX.'
-        const trail = block.trail
-        if (trail) {
-          for (const champ of ['distance', 'elevationGain', 'elevationLoss'] as const) {
-            if (trail[champ] != null && trail[champ] < 0)
-              errors[`blk-${block.id}-${champ}`] = 'Saisissez un nombre positif ou nul.'
-          }
-          if (trail.durationSeconds != null && (!Number.isSafeInteger(trail.durationSeconds) || trail.durationSeconds < 0))
-            errors[`blk-${block.id}-duration-hours`] = 'Vérifiez la durée de la randonnée.'
-          if (trail.elevationMin != null && trail.elevationMax != null && trail.elevationMax < trail.elevationMin)
-            errors[`blk-${block.id}-elevationMax`] = 'Saisissez une altitude supérieure ou égale au minimum.'
-          if (trail.departureAt && trail.arrivalAt && Date.parse(trail.arrivalAt) < Date.parse(trail.departureAt))
-            errors[`blk-${block.id}-arrivalAt`] = 'Saisissez une arrivée postérieure ou égale au départ.'
-        }
-      }
-      if (block.type === 'localisation') {
-        const { latitude, longitude } = block.location ?? {}
-        if ((latitude != null && Math.abs(latitude) > 90) || (longitude != null && Math.abs(longitude) > 180))
-          errors[`blk-${block.id}-latitude`] = 'Saisissez une latitude entre −90 et 90 et une longitude entre −180 et 180.'
-        else if (publication && (latitude == null || longitude == null))
-          errors[`blk-${block.id}-latitude`] = 'Placez le marqueur en recherchant l’adresse ou en saisissant les coordonnées.'
-      }
-    }
-    return errors
-  }
+  const verifier = (mode: typeof validation) => articleValidationErrors(mode, {
+    titre, blocks, editorialDate, initialEditorialDate: initial.editorialDate, dateProgrammation, dateFieldId: dateId,
+    scheduled: existant?.statut === 'programme', invalidDurationFields: champsDureeInvalides,
+  })
 
   const erreurs = verifier(validation)
   const soumettre = (mode: NonNullable<typeof validation>, action: () => Promise<void>) => effectuer(async () => {
@@ -845,7 +781,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
         onClose={() => setQuitterVersPublic(false)}
         onConfirm={() => {
           setQuitterVersPublic(false)
-          // Le démontage de l'éditeur met la récupération du lot 9B en pause : elle sera proposée au retour.
+          // Le démontage de l'éditeur met en pause la récupération des modifications non enregistrées : elle sera proposée au retour.
           if (publicPath) navigate(publicPath)
         }}
         title="Quitter l’éditeur sans enregistrer ?"
