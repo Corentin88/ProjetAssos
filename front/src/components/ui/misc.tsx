@@ -103,15 +103,6 @@ export function CommentAvatar({ label, size = 'md' }: { label: string; size?: 's
 }
 
 // ============================================================
-// Carte générique
-// ============================================================
-export function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`carte p-6 ${className}`}>{children}</div>
-  )
-}
-
-// ============================================================
 // Étiquette de tag cliquable (alternative textuelle aux cartes)
 // ============================================================
 export function TagChip({ to, children }: { to?: string; children: React.ReactNode }) {
@@ -139,23 +130,4 @@ export function CategoryChip({ to, children }: { to?: To; children: React.ReactN
     )
   }
   return <span className={cls}>{children}</span>
-}
-
-/** Titre de section standardisé */
-export function SectionTitle({
-  children,
-  as: Tag = 'h2',
-  id,
-  className = '',
-}: {
-  children: React.ReactNode
-  as?: 'h2' | 'h3' | 'h4'
-  id?: string
-  className?: string
-}) {
-  return (
-    <Tag id={id} className={`font-bold text-forest ${Tag === 'h2' ? 'text-2xl' : 'text-xl'} ${className}`}>
-      {children}
-    </Tag>
-  )
 }

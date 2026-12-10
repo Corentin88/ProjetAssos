@@ -1,34 +1,14 @@
 import type { ReactNode } from 'react'
-import { CheckCircle2, CircleAlert, Inbox, Info, Loader2, RefreshCw, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, CircleAlert, Inbox, Info, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Button } from './form'
 
 // ============================================================
 // États : chargement, erreur, absence de données (brief : qualité technique)
 // ============================================================
 
-export function Spinner({ label = 'Chargement en cours…' }: { label?: string }) {
-  return (
-    <span className="inline-flex items-center gap-3 text-mist" role="status">
-      <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-forest" />
-      <span>{label}</span>
-    </span>
-  )
-}
-
 export function Skeleton({ className = '' }: { className?: string }) {
   return (
     <div aria-hidden="true" className={`animate-pulse rounded-xl bg-sand-dark ${className}`} />
-  )
-}
-
-/** Zone de texte du squelette : lignes de texte pulsées */
-export function SkeletonText({ lines = 3 }: { lines?: number }) {
-  return (
-    <div className="flex flex-col gap-2" aria-hidden="true">
-      {Array.from({ length: lines }).map((_, i) => (
-        <Skeleton key={i} className={`h-5 ${i === lines - 1 ? 'w-2/3' : 'w-full'}`} />
-      ))}
-    </div>
   )
 }
 
