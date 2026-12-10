@@ -19,6 +19,8 @@ export type StorageZone = { prefix: StorageArea; directory: string; filename: Re
 export const storageRoot = 'storage';
 
 const contentDirectory = join(storageRoot, 'content-images');
+/** Déclinaisons publiques des images (fichiers dérivés, régénérables) : jamais servies directement. */
+const variantsDirectory = join(storageRoot, 'content-variants');
 const trailsDirectory = join(storageRoot, 'trails');
 
 /** Images, PDF et aperçus PNG des PDF. */
@@ -45,7 +47,7 @@ export function storageZones(avatarDirectory: string): StorageZone[] {
 
 /** Répertoires vérifiés au démarrage (aucun ne doit être un lien symbolique). */
 export function storageDirectories(avatarDirectory: string) {
-  return [storageRoot, ...storageZones(avatarDirectory).map(zone => zone.directory)];
+  return [storageRoot, ...storageZones(avatarDirectory).map(zone => zone.directory), variantsDirectory];
 }
 
 /**
@@ -69,6 +71,7 @@ export function storedFilePath(area: Exclude<StorageArea, 'avatars'>, key: strin
 }
 
 export const contentStorageDirectory = contentDirectory;
+export const variantStorageDirectory = variantsDirectory;
 export const trailsStorageDirectory = trailsDirectory;
 export const documentStorageDirectory = documents.directory;
 export const avatarFilename = avatarsFilename;

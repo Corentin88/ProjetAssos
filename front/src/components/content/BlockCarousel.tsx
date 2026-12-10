@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { KeyboardEvent, TouchEvent } from 'react'
 import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react'
 import type { BlockImage } from '../../types'
-import { mediaUrl } from '../../lib/assets'
+import { imageSizes, mediaUrl, responsiveImage } from '../../lib/assets'
 import { getMedia } from '../../lib/selectors'
 import { Button } from '../ui/form'
 import { Modal } from '../ui/overlay'
@@ -65,9 +65,10 @@ export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[
   const touchHandlers = {
     onTouchStart: startSwipe, onTouchEnd: endSwipe, onTouchCancel: () => { origin.current = undefined },
   }
-  const image = <ContentImage key={slide.mediaId} src={mediaUrl(media.file)} alt={alt}
-    animated={media.animated} paused={paused === slide.mediaId}
-    className="absolute inset-0 block size-full object-contain" />
+  // Dans l'article : déclinaison adaptée à la colonne. Dans la visionneuse : l'original, pleine qualité.
+  const imageProps = { alt, animated: media.animated, paused: paused === slide.mediaId, className: 'absolute inset-0 block size-full object-contain' }
+  const image = <ContentImage key={slide.mediaId} {...responsiveImage(media, imageSizes.article)} {...imageProps} />
+  const viewerImage = <ContentImage key={slide.mediaId} src={mediaUrl(media.file)} {...imageProps} />
   // Hors du bouton « Agrandir » : un bouton ne peut pas en contenir un autre.
   const animationToggle = media.animated && <div className="flex justify-end px-3 pt-3">
     <AnimationToggle paused={paused === slide.mediaId} onToggle={() => setPaused(current => current === slide.mediaId ? undefined : slide.mediaId)} />
@@ -112,7 +113,7 @@ export function BlockCarousel({ slides, pdfPath, secure }: { slides: BlockImage[
     {viewerOpen && <Modal open onClose={closeViewer} title="Visionneuse du carrousel" size="fullscreen">
       <div className="flex min-h-0 flex-1 flex-col" onKeyDown={navigateWithKeyboard}>
         <figure className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-sand" {...touchHandlers}>
-          <div className="relative min-h-0 flex-1 touch-pan-y">{image}</div>
+          <div className="relative min-h-0 flex-1 touch-pan-y">{viewerImage}</div>
           {slide.caption && <figcaption className="max-h-[25dvh] shrink-0 overflow-y-auto break-words px-4 py-2 text-center text-mist">{slide.caption}</figcaption>}
         </figure>
         {animationToggle}

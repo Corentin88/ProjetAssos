@@ -98,6 +98,11 @@ test.describe('Navigation publique', () => {
       await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth))
         .toBeGreaterThan(0);
     }
+    // Couverture : le navigateur charge une déclinaison WebP adaptée à la largeur affichée (srcset).
+    const cover = article.locator('img[srcset]').first();
+    await expect(cover).toHaveAttribute('srcset', /\/variants\/360\?v=\d+ 360w/);
+    await expect.poll(() => cover.evaluate((element: HTMLImageElement) => element.currentSrc))
+      .toMatch(/\/api\/v1\/media\/[0-9a-f-]{36}\/variants\/(360|768|1200)\?v=\d+$/);
     const classification = article.getByRole('list', { name: 'Catégories et tags' });
     await classification.getByRole('link', { name: categories[0].name }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Actualités' })).toBeVisible();

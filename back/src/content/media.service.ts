@@ -34,6 +34,8 @@ import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
 import { pdfPageCount, renderPdfPage } from './pdf-render.js';
 import { animatedImagePaths, forgetAnimatedImage } from './animated-image.js';
+import { imageSizes, imageVariant, prefersOriginal, rememberImageSize, removeImageVariants, variantTarget } from './image-variants.js';
+import type { ImageSize, VariantWidth } from './image-variants.js';
 import { gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
 import { documentListItem, documentMediaLibrary, resolveDocumentPath } from './documents.service.js';
 import { assertFolderNameFree, assertMediaNameFree, folderDeletionConflict, folderDeletionConflicts, folderNameConflict,
@@ -61,6 +63,8 @@ const publiclyUsed = {
     { defaultArticleCoverBanners: { some: {} } },
   ],
 } satisfies Prisma.MediaWhereInput;
+/** Images visibles publiquement (commande de maintenance des déclinaisons). */
+export const publicImages = { ...library, ...publiclyUsed } satisfies Prisma.MediaWhereInput;
 const adminUsed = {
   OR: [
     { articleCovers: { some: {} } },
@@ -85,6 +89,9 @@ type LibraryMedia = Omit<Media, 'gpxElevations'> & { document?: Pick<DocumentMed
 const pageSize = 24;
 // Miniatures récemment générées, réutilisées tant que la version du média (updatedAt) ne change pas.
 const thumbnailCacheEntries = 256;
+// Pages de PDF converties gardées en mémoire : 32 Mio, soit environ 300 pages de texte en définition standard.
+const pdfPageCacheBytes = 32 * 1024 * 1024;
+const pdfPageCountEntries = 2_000;
 const sortOrder = {
   name: { name: 'asc' },
   date: { createdAt: 'desc' },
@@ -116,6 +123,11 @@ export class MediaService {
   private readonly previews = new Map<string, Promise<ReturnType<MediaService['present']>>>();
   // Les clés contiennent la version du média : un remplacement rend l'ancienne entrée inaccessible.
   private readonly thumbnails = new Map<string, Buffer>();
+  // Pages de PDF déjà converties et nombres de pages, par clé de fichier (immuable).
+  private readonly pdfPages = new Map<string, Buffer>();
+  private pdfPagesBytes = 0;
+  private readonly pdfRenders = new Map<string, Promise<Buffer>>();
+  private readonly pdfPageCounts = new Map<string, number>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
@@ -128,8 +140,8 @@ export class MediaService {
       // L’instantané de contenu ne transporte que les références utiles au rendu.
       where: { ...library, ...adminUsed },
     });
-    const animated = await animatedImagePaths(items);
-    return items.map((item) => this.present(item, true, animated.has(item.path)));
+    const [animated, sizes] = await Promise.all([animatedImagePaths(items), imageSizes(items)]);
+    return items.map((item) => this.present(item, true, animated.has(item.path), sizes.get(item.path)));
   }
 
   async browse(query: MediaLibraryQuery) {
@@ -168,12 +180,12 @@ export class MediaService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     ).then(async ({ total, items }) => {
       // Lecture des en-têtes de fichiers après la transaction, pour ne pas la prolonger.
-      const animated = await animatedImagePaths(items);
+      const [animated, sizes] = await Promise.all([animatedImagePaths(items), imageSizes(items)]);
       return {
         total,
         pageSize,
         pdfMaxBytes,
-        items: items.map((item) => this.presentLibraryItem(item, animated.has(item.path))),
+        items: items.map((item) => this.presentLibraryItem(item, animated.has(item.path), sizes.get(item.path))),
       };
     });
   }
@@ -202,22 +214,18 @@ export class MediaService {
       ...source.articleCovers, ...source.articleBlocks.map(block => block.version),
       ...source.articleBlockImages.map(({ block }) => block.version),
     ]).concat(item.document?.blocks.map(({ block }) => block.version) ?? []);
-    const metadata =
-      item.type === 'IMAGE'
-        ? await sharp(this.resolve(item.path))
-            .metadata()
-            .catch(() => null)
-        : null;
+    // Dimensions affichées (orientation appliquée), lues dans l'en-tête du fichier.
+    const size = (await imageSizes([item])).get(item.path);
     const trails =
       item.type === 'GPX'
         ? item._count.trails + (await gpxBlockUsage(this.prisma, id))
         : 0;
     return {
-      ...this.presentLibraryItem(item, (await animatedImagePaths([item])).has(item.path)),
+      ...this.presentLibraryItem(item, (await animatedImagePaths([item])).has(item.path), size),
       categorieIds: item.categories.map(category => category.id),
       tagIds: item.tags.map(tag => tag.id),
-      largeur: metadata?.width ?? 0,
-      hauteur: metadata?.height ?? 0,
+      largeur: size?.width ?? 0,
+      hauteur: size?.height ?? 0,
       usage: {
         articles: [
           ...new Map(
@@ -357,7 +365,7 @@ export class MediaService {
     if (!type) throw new NotFoundException();
     const version = `${item.id}.${item.updatedAt.getTime()}.${thumbnail ? 'miniature' : 'original'}`;
     const etag = `"${version}"`;
-    if (ifNoneMatch?.split(',').some(value => value.trim().replace(/^W\//, '') === etag))
+    if (matchesEtag(ifNoneMatch, etag))
       return { etag, notModified: true as const };
     try {
       if (thumbnail) {
@@ -383,6 +391,42 @@ export class MediaService {
     } catch {
       throw new NotFoundException();
     }
+  }
+
+  /**
+   * Déclinaison publique d'une image (largeur parmi `variantWidths`, validée par le contrôleur).
+   * Même contrôle de visibilité que l'original, en base, à chaque appel et avant toute réponse 304 :
+   * une ancienne adresse de déclinaison ne donne plus rien dès que l'image n'est plus publiée.
+   * Une image plus étroite que la largeur demandée n'est jamais agrandie : elle est réencodée en WebP à
+   * sa propre largeur si cela l'allège d'au moins 10 %. L'original est servi tel quel, avec son propre
+   * ETag, s'il est animé (une conversion figerait l'animation), si ce réencodage ne l'allège pas assez
+   * ou si la conversion est impossible ou différée (file de conversions pleine).
+   */
+  async publicVariant(id: string, width: VariantWidth, ifNoneMatch?: string) {
+    const item = await this.prisma.media.findFirst({
+      where: { ...library, ...publiclyUsed, id },
+      select: { id: true, type: true, path: true, format: true, updatedAt: true, sizeBytes: true },
+    });
+    if (!item) throw new NotFoundException();
+    const type = Object.values(formats).find((format) => format.db === item.format);
+    if (!type) throw new NotFoundException();
+    const [sizes, animated] = await Promise.all([imageSizes([item]), animatedImagePaths([item])]);
+    const size = sizes.get(item.path);
+    const target = size && !animated.has(item.path) ? variantTarget(width, size.width) : undefined;
+    const converted = target !== undefined && !prefersOriginal(item.path, target);
+    const version = `${item.id}.${item.updatedAt.getTime()}`;
+    const etag = `"${version}.${converted ? `w${target}` : 'original'}"`;
+    if (matchesEtag(ifNoneMatch, etag)) return { etag, notModified: true as const };
+    if (converted) {
+      // Réencodage à la même largeur : conservé seulement s'il allège l'original d'au moins 10 %.
+      const maxBytes = size!.width <= target ? Number(item.sizeBytes) * 0.9 : Infinity;
+      const data = await imageVariant(item.path, item.format, target, maxBytes);
+      if (data) return { etag, data, mime: 'image/webp' };
+    }
+    const source = await readStoredFile(this.resolve(item.path)).catch(() => {
+      throw new NotFoundException();
+    });
+    return { etag: `"${version}.original"`, data: source, mime: type.mime };
   }
 
   async write(
@@ -443,10 +487,57 @@ export class MediaService {
     return this.openPdf(await this.articlePdfSource(articleId, blockId, download, admin, slide), download);
   }
 
+  /**
+   * Nombre de pages ou page rendue (WebP sans perte). L'autorisation est vérifiée à chaque appel ;
+   * seul le rendu, coûteux (conversion par le worker), est réutilisé depuis la mémoire.
+   */
   async articlePdfRaster(articleId: string, blockId: string, admin: boolean, page?: number, slide?: number, hd = false) {
     const media = await this.articlePdfSource(articleId, blockId, false, admin, slide);
-    const path = this.resolve(media.path);
-    return page === undefined ? { pages: await pdfPageCount(path) } : renderPdfPage(path, page, hd ? 'hd' : 'page');
+    return page === undefined ? { pages: await this.pdfPageCount(media.path) } : this.pdfPage(media.path, page, hd ? 'hd' : 'page');
+  }
+
+  private async pdfPageCount(path: string) {
+    const known = this.pdfPageCounts.get(path);
+    if (known) return known;
+    const pages = await pdfPageCount(this.resolve(path));
+    this.pdfPageCounts.set(path, pages);
+    if (this.pdfPageCounts.size > pdfPageCountEntries) this.pdfPageCounts.delete(this.pdfPageCounts.keys().next().value!);
+    return pages;
+  }
+
+  /** Une seule conversion par page à la fois ; résultat conservé dans une file LRU bornée en octets. */
+  private pdfPage(path: string, page: number, rendering: 'page' | 'hd') {
+    const key = `${path}:${rendering}:${page}`;
+    const cached = this.pdfPages.get(key);
+    if (cached) {
+      this.pdfPages.delete(key);
+      this.pdfPages.set(key, cached);
+      return Promise.resolve(cached);
+    }
+    const current = this.pdfRenders.get(key);
+    if (current) return current;
+    const render = renderPdfPage(this.resolve(path), page, rendering, 'webp').then(data => {
+      this.pdfPages.set(key, data);
+      this.pdfPagesBytes += data.length;
+      for (const [oldest, value] of this.pdfPages) {
+        if (this.pdfPagesBytes <= pdfPageCacheBytes) break;
+        this.pdfPages.delete(oldest);
+        this.pdfPagesBytes -= value.length;
+      }
+      return data;
+    }).finally(() => this.pdfRenders.delete(key));
+    this.pdfRenders.set(key, render);
+    return render;
+  }
+
+  /** Oubli des pages d'un PDF supprimé ou remplacé (sa clé de fichier n'est jamais réutilisée). */
+  private forgetPdfPages(path: string) {
+    this.pdfPageCounts.delete(path);
+    for (const [key, value] of this.pdfPages)
+      if (key.startsWith(`${path}:`)) {
+        this.pdfPages.delete(key);
+        this.pdfPagesBytes -= value.length;
+      }
   }
 
   private async articlePdfSource(articleId: string, blockId: string, download: boolean, admin: boolean, slide?: number) {
@@ -506,6 +597,8 @@ export class MediaService {
     const path = `content/${randomUUID()}.${file.extension}`;
     await mkdir(contentStorageDirectory, { recursive: true, mode: 0o700 });
     await writeStoredFileDurably(this.resolve(path), file.data);
+    // Dimensions connues dès l'enregistrement : la médiathèque et les pages publiques les reçoivent sans relecture.
+    const size = file.format === 'PDF' ? undefined : await rememberImageSize(path, file.data);
     let result;
     try {
       result = await this.prisma.$transaction(async (tx) => {
@@ -534,7 +627,7 @@ export class MediaService {
             'CREATE',
             creation.type === 'PDF' ? 'Document PDF importé.' : 'Image importée.',
           );
-          return { imported: this.presentLibraryItem(item, file.animated) };
+          return { imported: this.presentLibraryItem(item, file.animated, size) };
         }
         const item = await this.lock(tx, id);
         await tx.media.update({ where: { id }, data });
@@ -691,6 +784,11 @@ export class MediaService {
 
   private async remove(path: string) {
     forgetAnimatedImage(path);
+    // Les déclinaisons suivent leur original : supprimées avec lui, ou lors de son remplacement.
+    if (path.startsWith('content/')) {
+      await removeImageVariants(path);
+      this.forgetPdfPages(path);
+    }
     try {
       await unlink(
         path.startsWith('trails/') ? gpxPath(path) : path.startsWith('documents/') ? resolveDocumentPath(path) : this.resolve(path),
@@ -720,7 +818,7 @@ export class MediaService {
     return { data, extension: encoding.stored, format: formats[encoding.stored].db, animated: Boolean(animation) };
   }
 
-  private presentLibraryItem(item: LibraryMedia, animated = false) {
+  private presentLibraryItem(item: LibraryMedia, animated = false, size?: ImageSize) {
     const common = {
       type: item.type,
       folderId: item.folderId,
@@ -733,16 +831,21 @@ export class MediaService {
     if (item.type === 'PDF') return { ...common, type: 'PDF' as const, originalName: item.originalName ?? item.name };
     if (item.type === 'DOCUMENT' && item.document) return documentListItem(item, item.document);
     return {
-      ...this.present(item, true, animated),
+      ...this.present(item, true, animated, size),
       ...common,
       type: 'IMAGE' as const,
       thumbnail: `/admin/content/media/${item.id}/thumbnail?v=${item.updatedAt.getTime()}`,
     };
   }
 
-  private present(item: LibraryMedia, admin: boolean, animated = false) {
-    return presentMedia(item, admin, animated);
+  private present(item: LibraryMedia, admin: boolean, animated = false, size?: ImageSize) {
+    return presentMedia(item, admin, animated, size);
   }
+}
+
+/** Revalidation : l'en-tête If-None-Match contient l'ETag courant (forme faible acceptée). */
+function matchesEtag(ifNoneMatch: string | undefined, etag: string) {
+  return Boolean(ifNoneMatch?.split(',').some(value => value.trim().replace(/^W\//, '') === etag));
 }
 
 /**
@@ -760,11 +863,15 @@ export async function publicMedias(db: Prisma.TransactionClient, ids: Iterable<s
     where: { ...library, id: { in: unique } },
     orderBy: { id: 'asc' },
   });
-  const animated = await animatedImagePaths(items);
-  return items.map(item => presentMedia(item, false, animated.has(item.path)));
+  const [animated, sizes] = await Promise.all([animatedImagePaths(items), imageSizes(items)]);
+  return items.map(item => presentMedia(item, false, animated.has(item.path), sizes.get(item.path)));
 }
 
-function presentMedia(item: LibraryMedia, admin: boolean, animated = false) {
+/**
+ * `largeur` et `hauteur` : dimensions affichées de l'image (0 si illisibles). Elles permettent au
+ * navigateur de réserver la place de l'image et de choisir la déclinaison adaptée.
+ */
+function presentMedia(item: LibraryMedia, admin: boolean, animated = false, size?: ImageSize) {
   return {
     id: item.id,
     ...(animated ? { animated: true } : {}),
@@ -775,8 +882,8 @@ function presentMedia(item: LibraryMedia, admin: boolean, animated = false) {
     format: Object.values(formats).find((format) => format.db === item.format)
       ?.display,
     tailleKo: Math.max(1, Math.round(Number(item.sizeBytes) / 1024)),
-    largeur: 0,
-    hauteur: 0,
+    largeur: size?.width ?? 0,
+    hauteur: size?.height ?? 0,
     createdAt: item.createdAt,
     file: admin
       ? `/admin/content/media/${item.id}/file?v=${item.updatedAt.getTime()}`

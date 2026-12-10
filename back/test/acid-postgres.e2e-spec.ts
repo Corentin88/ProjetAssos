@@ -236,9 +236,20 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
 
   it('met à jour immédiatement les ressources publiques après publication, modification, dépublication et suppression', async () => {
     const root = `${admin}/content/articles`;
+    // Photographie de 800 × 400 : assez large pour produire les déclinaisons de 360 et 768 pixels.
+    const wide = await sharp({ create: { width: 800, height: 400, channels: 3, background: '#2d6a4f' } }).png().toBuffer();
     const photo = (await as(api().post(`${admin}/content/media`), adminA)
-      .attach('image', await png(), 'lavoir.png').field('nom', `Lavoir ${randomUUID()}`).field('alt', 'Lavoir').expect(201)).body as { id: string };
+      .attach('image', wide, 'lavoir.png').field('nom', `Lavoir ${randomUUID()}`).field('alt', 'Lavoir').expect(201)).body as { id: string };
     const image = () => api().get(`/api/v1/media/${photo.id}`);
+    const variant = (width: number | string) => api().get(`/api/v1/media/${photo.id}/variants/${width}`)
+      .buffer(true).parse((response, done) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => done(null, Buffer.concat(chunks)));
+      });
+    const [{ path: photoPath }] = (await fixture.query('SELECT path FROM media WHERE id = $1', [photo.id])).rows as { path: string }[];
+    const variantFiles = async () => (await readdir('storage/content-variants').catch(() => [] as string[]))
+      .filter(name => name.startsWith(photoPath.slice('content/'.length, -'.png'.length)));
     const input = (text: string) => ({
       titre: 'Annonce éphémère', categorieIds: [], tagIds: [], coverMediaId: null,
       blocks: [{ type: 'paragraphe', text }, { type: 'image', mediaId: photo.id, alt: 'Lavoir' }],
@@ -253,11 +264,24 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     expect(await found('marché de printemps')).toEqual([]);
     await detail().expect(404);
     await image().expect(404);
+    // Déclinaison d'une image non publiée : refusée sans aucune conversion.
+    await variant(360).expect(404);
+    expect(await variantFiles()).toEqual([]);
     await action('publish');
     expect(await found('MARCHÉ DE PRINTEMPS')).toEqual([id]);
     const first = await detail().expect(200);
     expect(first.headers['cache-control']).toBe('no-cache');
     expect(first.body.medias.map((media: { id: string }) => media.id)).toEqual([photo.id]);
+    // Dimensions réelles transmises au navigateur (réservation de la place, choix de la déclinaison).
+    expect(first.body.medias[0]).toMatchObject({ largeur: 800, hauteur: 400 });
+    const small = await variant(360).expect(200).expect('Content-Type', 'image/webp').expect('Cache-Control', 'no-cache');
+    expect(await sharp(small.body as Buffer).metadata()).toMatchObject({ format: 'webp', width: 360, height: 180 });
+    await variant(360).set('If-None-Match', small.headers.etag).expect(304);
+    // Original plus étroit que la largeur demandée : jamais agrandi, seulement réencodé à sa largeur.
+    const full = await variant(1200).expect(200).expect('Content-Type', 'image/webp');
+    expect(await sharp(full.body as Buffer).metadata()).toMatchObject({ width: 800, height: 400 });
+    for (const width of ['500', '0360', '360.0', 'abc']) await variant(width).expect(404);
+    expect(await variantFiles()).toHaveLength(2);
     await detail().set('If-None-Match', first.headers.etag).expect(304);
     // Réponse indépendante de la session : un administrateur connecté reçoit exactement la même réponse publique.
     const authenticated = await as(detail(), adminA).expect(200);
@@ -276,8 +300,11 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     await action('unpublish');
     expect(await found('automne')).toEqual([]);
     await detail().expect(404);
-    // Média redevenu privé : l'ancien identifiant public et son ETag ne donnent plus rien (ni 200 ni 304).
+    // Média redevenu privé : l'ancien identifiant public et son ETag ne donnent plus rien (ni 200 ni 304),
+    // y compris par l'adresse d'une déclinaison déjà générée.
     await image().set('If-None-Match', published.headers.etag).expect(404);
+    await variant(360).set('If-None-Match', small.headers.etag).expect(404);
+    await variant(360).expect(404);
     await action('publish');
     await detail().expect(200);
     await action('trash');
@@ -286,6 +313,10 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     expect(await found('automne')).toEqual([]);
     await detail().expect(404);
     await image().expect(404);
+    await variant(360).expect(404);
+    // Suppression définitive du média : ses déclinaisons sont supprimées avec l'original.
+    await as(api().delete(`${admin}/content/media/${photo.id}`), adminA).expect(204);
+    expect(await variantFiles()).toEqual([]);
   });
 
   describe('Commentaires', () => {

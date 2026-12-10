@@ -33,7 +33,9 @@ describe('Chemins de stockage partagés', () => {
 
   it('contrôle au démarrage la racine et chaque zone, sans doublon', () => {
     const directories = storageDirectories('/volume/avatars');
-    expect(directories).toEqual(['storage', join('storage', 'content-images'), join('storage', 'trails'), '/volume/avatars', join('storage', 'documents')]);
+    // Le répertoire des déclinaisons d'images (fichiers dérivés) est contrôlé comme les zones.
+    expect(directories).toEqual(['storage', join('storage', 'content-images'), join('storage', 'trails'), '/volume/avatars',
+      join('storage', 'documents'), join('storage', 'content-variants')]);
     expect(new Set(storageZones('x').map(zone => zone.prefix)).size).toBe(4);
   });
 });

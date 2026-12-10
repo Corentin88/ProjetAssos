@@ -3,16 +3,15 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, Newspaper, Search, SlidersHorizontal } from 'lucide-react'
-import { borneRecherche, homeContentPath, longueurMaxRecherche, usePublicResource } from '../../lib/publicContent'
+import { borneRecherche, homeBannerPath, homeContentPath, longueurMaxRecherche, usePublicResource } from '../../lib/publicContent'
 import type { HomeContent } from '../../lib/publicContent'
 import { ArticleCarousel } from '../../components/content/ArticleCarousel'
 import { ArticleCard } from '../../components/content/ArticleCard'
 import { ArticleCategories } from '../../components/content/ArticleCategories'
 import { Button, Input, buttonClasses } from '../../components/ui/form'
 import { EmptyState } from '../../components/ui/feedback'
-import { mediaUrl } from '../../lib/assets'
+import { imageSizes, mediaUrl, responsiveImage } from '../../lib/assets'
 import { useScrollMemory } from '../../hooks/common'
-import { useResource } from '../../lib/community'
 import { defaultBanner, defaultFeaturedSeconds } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
@@ -36,9 +35,11 @@ export function Accueil() {
   if (recherche.trim()) criteres.set('q', recherche.trim())
   const rechercheAvancee = new URLSearchParams(criteres)
   rechercheAvancee.set('avancee', '1')
-  const { data } = useResource<HomeBannerResponse>('/home-banner')
+  // Bannière chargée avec l'accueil et attendue par ContentGate : sa photographie ne décale pas la page.
+  const { data } = usePublicResource<HomeBannerResponse>(homeBannerPath)
   const banner = data?.banner ?? defaultBanner
   const sources = data?.banner?.images.map(image => mediaUrl(image.file)) ?? []
+  const responsiveSources = new Map(data?.banner?.images.map(image => [mediaUrl(image.file), responsiveImage(image, imageSizes.banniere)]))
   const animatedSources = new Set(data?.banner?.images.filter(image => image.animated).map(image => mediaUrl(image.file)))
   const photoSeconds = banner.photoSeconds ?? defaultBanner.photoSeconds
   const internalLink = banner.buttonHref.startsWith('/')
@@ -87,7 +88,8 @@ export function Accueil() {
             )}
           </div>
           {sources.length > 0 && (
-            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources}>
+            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources}
+              responsiveSources={responsiveSources}>
               {/* Le décor épouse le cadre de la photographie, sans toucher à son recadrage. */}
               <DecorationBanner />
             </HomeBannerPhotos>

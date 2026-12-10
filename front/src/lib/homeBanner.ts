@@ -34,7 +34,7 @@ export function validBannerHref(value: string, externalOnly: boolean) {
   }
 }
 
-export type BannerImage = { id: string; file: string; nom: string; animated?: boolean }
+export type BannerImage = { id: string; file: string; nom: string; animated?: boolean; largeur?: number; hauteur?: number }
 export type HomeBanner = typeof defaultBanner & { images: BannerImage[] }
 export type AdminHomeBanner = HomeBanner & { buttonArticleId: string | null; defaultArticleCover: BannerImage | null }
 export type HomeBannerResponse<T = HomeBanner> = { banner: T | null }

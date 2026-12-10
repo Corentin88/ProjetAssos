@@ -263,12 +263,21 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
 
     await api().get(`/api/v1${path(first.id, 'view')}`).expect(200);
     await api().get(`/api/v1${path(first.id, 'info')}`).expect(200, { pages: 2 });
-    const page = await api().get(`/api/v1${path(first.id, 'page?page=2')}`).expect(200).expect('Content-Type', 'image/png');
+    // Pages de consultation en WebP sans perte (le simulacre du worker renvoie des octets fixes).
+    const page = await api().get(`/api/v1${path(first.id, 'page?page=2')}`).expect(200).expect('Content-Type', 'image/webp');
     expect(page.body).toEqual(png);
-    expect(renderPdfPage).toHaveBeenCalledWith(expect.any(String), 2, 'page');
+    expect(renderPdfPage).toHaveBeenCalledWith(expect.any(String), 2, 'page', 'webp');
     // Le rendu haute définition du zoom suit les mêmes contrôles d'accès que la page standard.
-    await api().get(`/api/v1${path(first.id, 'hd?page=2')}`).expect(200).expect('Content-Type', 'image/png');
-    expect(renderPdfPage).toHaveBeenLastCalledWith(expect.any(String), 2, 'hd');
+    await api().get(`/api/v1${path(first.id, 'hd?page=2')}`).expect(200).expect('Content-Type', 'image/webp');
+    expect(renderPdfPage).toHaveBeenLastCalledWith(expect.any(String), 2, 'hd', 'webp');
+    // Page déjà convertie : relue en mémoire, sans nouvelle conversion, mais après le contrôle d'accès.
+    const conversions = vi.mocked(renderPdfPage).mock.calls.length;
+    await api().get(`/api/v1${path(first.id, 'page?page=2')}`).expect(200);
+    expect(vi.mocked(renderPdfPage).mock.calls).toHaveLength(conversions);
+    await api().post(`${admin}/articles/${id}/actions`).auth(token, { type: 'bearer' }).send({ action: 'unpublish' }).expect(200);
+    await api().get(`/api/v1${path(first.id, 'page?page=2')}`).expect(404);
+    await api().get(`/api/v1${path(first.id, 'info')}`).expect(404);
+    await api().post(`${admin}/articles/${id}/actions`).auth(token, { type: 'bearer' }).send({ action: 'publish' }).expect(200);
     await api().get(`/api/v1${path(first.id, 'download')}`).expect(404);
     await api().get(`/api/v1${path(second.id, 'view')}`).expect(404);
     await api().get(`/api/v1${path(second.id, 'page?page=1')}`).expect(404);

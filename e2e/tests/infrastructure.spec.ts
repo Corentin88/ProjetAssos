@@ -27,6 +27,15 @@ test.describe('Infrastructure E2E', () => {
     const image = page.getByRole('img', { name: media.illustration.alt });
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+    // Déclinaison servie par Caddy : WebP, revalidation obligatoire (pas de cache immuable) et 304 sur l'ETag.
+    const variantUrl = (await image.getAttribute('srcset'))?.split(', ')[0]?.split(' ')[0];
+    expect(variantUrl).toMatch(/\/api\/v1\/media\/[0-9a-f-]{36}\/variants\/360\?v=\d+$/);
+    const variant = await page.request.get(variantUrl!);
+    expect(variant.status()).toBe(200);
+    expect(variant.headers()['content-type']).toBe('image/webp');
+    expect(variant.headers()['cache-control']).toBe('no-cache');
+    const revalidated = await page.request.get(variantUrl!, { headers: { 'If-None-Match': variant.headers().etag } });
+    expect(revalidated.status()).toBe(304);
     await expect(page.getByText(comments.root)).toBeVisible();
     await expect(page.getByText(comments.reply)).toBeVisible();
   });

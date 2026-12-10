@@ -5,6 +5,7 @@ import { ArticlesService } from './articles.service.js';
 import { articlePdfResponse, mediaResponse } from './content-responses.js';
 import { PublicArticlesQuery } from './content.dto.js';
 import { DocumentsService } from './documents.service.js';
+import { isVariantWidth } from './image-variants.js';
 import { MediaService } from './media.service.js';
 import { pdfDisposition } from './pdf-document.js';
 import { PublicArticlesService } from './public-articles.service.js';
@@ -60,6 +61,16 @@ export class PublicContentController {
   @Get('media/:id')
   async image(@Param('id', ParseUUIDPipe) id: string, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     return mediaResponse(response, 'public', await this.media.file(id, false, false, request.headers['if-none-match']));
+  }
+
+  /** Déclinaison WebP d'une image publique ; seules les largeurs prévues existent (404 sinon). */
+  @Get('media/:id/variants/:width')
+  async imageVariant(@Param('id', ParseUUIDPipe) id: string, @Param('width') width: string, @Req() request: Request,
+    @Res({ passthrough: true }) response: Response) {
+    // Forme canonique exigée (« 0360 » ou « 360.0 » refusés) : une seule adresse par déclinaison.
+    const value = Number(width);
+    if (String(value) !== width || !isVariantWidth(value)) throw new NotFoundException();
+    return mediaResponse(response, 'public', await this.media.publicVariant(id, value, request.headers['if-none-match']));
   }
 
   @Get('articles/:id/blocks/:blockId/pdf/:mode')

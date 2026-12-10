@@ -342,65 +342,82 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
       />
 
       {/* Barre d'actions collante dès 1024 px. En dessous, elle occupe plusieurs lignes et masquerait
-          l’éditeur et le menu d’ajout ; Enregistrer et Prévisualiser restent aussi disponibles sous le contenu. */}
+          l’éditeur et le menu d’ajout ; Enregistrer et Prévisualiser restent aussi disponibles sous le contenu.
+          Deux rangées regroupées par fonction : navigation et état, puis annulation et corbeille, isolées à
+          droite ; en dessous, la rédaction (enregistrer, prévisualiser, consulter) et la publication. */}
       {!enCorbeille ? (
         <div className="relative z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:sticky lg:top-0">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:px-8">
-            <Link to={origin} className={buttonClasses('blanc', 'petit')}>
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-              Retour
-            </Link>
-            <span className="mr-auto flex items-center gap-2">{statutBadge}</span>
-            <Button size="petit" onClick={() => enregistrer()} disabled={actionsBloquees}>
-              <Save aria-hidden="true" className="h-4 w-4" />
-              {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
-            </Button>
-            <Button
-              size="petit"
-              variant="secondaire"
-              onClick={previsualiser} disabled={actionsBloquees}
-            >
-              <Eye aria-hidden="true" className="h-4 w-4" />
-              Prévisualiser
-            </Button>
-            {boutonPublic('petit')}
-            {existant?.statut === 'publie' ? (
-              <>
+          <div className="mx-auto grid max-w-6xl gap-2 px-4 py-2.5 md:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <Link to={origin} className={buttonClasses('blanc', 'petit')}>
+                  <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+                  Retour
+                </Link>
+                <span className="flex items-center gap-2">{statutBadge}</span>
+              </div>
+              <div role="group" aria-label="Annulation et corbeille" className="flex flex-wrap items-center gap-2">
+                {existant?.statut === 'publie' ? (
+                  <Button
+                    size="petit"
+                    variant="blanc"
+                    onClick={annuler}
+                    disabled={actionsBloquees}
+                  >
+                    Annuler les modifications
+                  </Button>
+                ) : null}
                 <Button
                   size="petit"
-                  onClick={publier} disabled={actionsBloquees}
+                  variant="danger"
+                  onClick={() => setCorbeilleConfirme(true)}
+                  disabled={nouveau || actionsBloquees}
                 >
-                  Valider la nouvelle version
+                  <Trash2 aria-hidden="true" className="h-4 w-4" />
+                  Corbeille
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-admin-line pt-2">
+              <div role="group" aria-label="Rédaction" className="flex flex-wrap items-center gap-2">
+                <Button size="petit" onClick={() => enregistrer()} disabled={actionsBloquees}>
+                  <Save aria-hidden="true" className="h-4 w-4" />
+                  {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
                 </Button>
                 <Button
                   size="petit"
-                  variant="blanc"
-                  onClick={annuler}
-                  disabled={actionsBloquees}
+                  variant="secondaire"
+                  onClick={previsualiser} disabled={actionsBloquees}
                 >
-                  Annuler les modifications
+                  <Eye aria-hidden="true" className="h-4 w-4" />
+                  Prévisualiser
                 </Button>
-              </>
-            ) : null}
-            {existant?.statut === 'brouillon' || nouveau ? (
-              <Button
-                size="petit"
-                variant="ocre"
-                onClick={publier}
-                disabled={actionsBloquees}
-              >
-                Publier
-              </Button>
-            ) : null}
-            <Button
-              size="petit"
-              variant="danger"
-              onClick={() => setCorbeilleConfirme(true)}
-              disabled={nouveau || actionsBloquees}
-            >
-              <Trash2 aria-hidden="true" className="h-4 w-4" />
-              Corbeille
-            </Button>
+                {boutonPublic('petit')}
+              </div>
+              {existant?.statut === 'publie' || existant?.statut === 'brouillon' || nouveau ? (
+                // Publication : couleur propre (ocre), distincte de l'enregistrement.
+                <div role="group" aria-label="Publication" className="flex flex-wrap items-center gap-2">
+                  {existant?.statut === 'publie' ? (
+                    <Button
+                      size="petit"
+                      variant="ocre"
+                      onClick={publier} disabled={actionsBloquees}
+                    >
+                      Valider la nouvelle version
+                    </Button>
+                  ) : (
+                    <Button
+                      size="petit"
+                      variant="ocre"
+                      onClick={publier}
+                      disabled={actionsBloquees}
+                    >
+                      Publier
+                    </Button>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}

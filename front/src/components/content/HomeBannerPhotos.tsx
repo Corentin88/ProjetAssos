@@ -11,7 +11,12 @@ const fadeDuration = 1200
  * `animatedSources` : photos animées, affichées fixes dans ce fond décoratif déjà en mouvement.
  * `children` : décor événementiel posé sur le cadre de la photographie, au-dessus des images.
  */
-export function HomeBannerPhotos({ sources, seconds, animatedSources, children }: { sources: string[]; seconds: number; animatedSources?: Set<string>; children?: ReactNode }) {
+export function HomeBannerPhotos({ sources, seconds, animatedSources, responsiveSources, children }: {
+  sources: string[]; seconds: number; animatedSources?: Set<string>
+  /** Déclinaisons (`srcSet`, `sizes`) de chaque photographie, par adresse. */
+  responsiveSources?: Map<string, { srcSet?: string; sizes?: string }>
+  children?: ReactNode
+}) {
   const visible = usePageVisible()
   const { reduireAnimations } = useAffichage()
   const [failed, setFailed] = useState<string[]>([])
@@ -54,7 +59,10 @@ export function HomeBannerPhotos({ sources, seconds, animatedSources, children }
         const first = source === active
         const entering = !first && fading
         return (
-          <ContentImage key={source} src={source} alt="" draggable={false} animated={animatedSources?.has(source)} paused
+          <ContentImage key={source} src={source} srcSet={responsiveSources?.get(source)?.srcSet} sizes={responsiveSources?.get(source)?.sizes}
+            // Première photographie : élément principal de l'accueil sur mobile, demandé en priorité.
+            fetchPriority={first && !current ? 'high' : undefined}
+            alt="" draggable={false} animated={animatedSources?.has(source)} paused
             className="home-banner-photo absolute inset-0 h-full w-full object-cover object-center"
             data-active={first && ready.includes(source) || undefined}
             data-zoom={animate && (first || entering) || undefined}

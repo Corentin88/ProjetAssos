@@ -58,14 +58,15 @@ export class RequestLimit {
 }
 
 /**
- * Lectures d'images par identifiant : miniatures et fichiers de la médiathèque, images publiques.
+ * Lectures d'images par identifiant : miniatures et fichiers de la médiathèque, images publiques et
+ * leurs déclinaisons (conversions bornées séparément, voir image-variants.ts).
  * Ces requêtes, nombreuses mais peu coûteuses (ETag, miniatures en mémoire), ont leur propre quota
  * par IP pour ne pas épuiser le quota général de l'API. Une page de médiathèque déclenche jusqu'à
  * 24 lectures : 600 par minute couvrent environ 25 pages nouvelles par minute et par IP.
  * Les autres familles (authentification, inscription, imports, conversions) gardent leurs quotas propres.
  */
 export const mediaReadPath =
-  /^\/(?:media\/[0-9a-f-]{36}|admin\/content\/media\/[0-9a-f-]{36}\/(?:thumbnail|file))$/i;
+  /^\/(?:media\/[0-9a-f-]{36}(?:\/variants\/\d{1,4})?|admin\/content\/media\/[0-9a-f-]{36}\/(?:thumbnail|file))$/i;
 
 @Injectable()
 export class HttpRequestLimit implements OnModuleDestroy {
