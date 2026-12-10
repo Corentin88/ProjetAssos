@@ -11,6 +11,20 @@ export function mayReload(hasDraft: boolean, confirm: () => boolean) {
   return !hasDraft && confirm()
 }
 
+/** Confirmation commune à la mise à jour proposée et à la récupération d'un module indisponible. */
+export function confirmReload() {
+  return window.confirm('Le rechargement efface les saisies non enregistrées de cet onglet. Avez-vous enregistré vos modifications ?')
+}
+
+/**
+ * Module chargé à la demande introuvable : typiquement une fenêtre ouverte sur un build précédent dont le
+ * fichier n'est plus servi ni en cache. Messages de Chromium, Firefox et Safari, et préchargement CSS de Vite.
+ */
+export function isModuleLoadError(error: unknown) {
+  return error instanceof Error &&
+    /dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(error.message)
+}
+
 export function observeWorkerUpdates(
   workers: ServiceWorkerContainer,
   registration: ServiceWorkerRegistration,
@@ -61,4 +75,30 @@ export function observeWorkerUpdates(
       workers.removeEventListener('controllerchange', controllerChanged)
     },
   }
+}
+
+let administrationRequested: ServiceWorker | undefined
+let awaitingController: ServiceWorkerContainer | undefined
+/**
+ * Demande au service worker qui sert cette fenêtre de conserver tous les modules d'administration de son build.
+ * Ils ne sont pas précachés pour les visiteurs (voir pwa/build.ts) ; un administrateur doit pourtant pouvoir
+ * ouvrir une page d'administration après une mise à jour du site sans recharger sa fenêtre.
+ * Un seul message par worker : au premier chargement, le worker ne contrôle pas encore la page.
+ */
+export function precacheAdministration(workers = globalThis.navigator?.serviceWorker) {
+  const controller = workers?.controller
+  if (!controller) {
+    // Première visite : le worker prend le contrôle de la page à son activation ; la demande part alors.
+    if (workers && awaitingController !== workers) {
+      awaitingController = workers
+      workers.addEventListener('controllerchange', () => {
+        awaitingController = undefined
+        precacheAdministration(workers)
+      }, { once: true })
+    }
+    return
+  }
+  if (controller === administrationRequested) return
+  administrationRequested = controller
+  controller.postMessage('precache-admin')
 }

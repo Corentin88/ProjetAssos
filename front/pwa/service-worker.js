@@ -1,20 +1,37 @@
 /*
  * Service worker de ProjetAssos : volontairement minimal.
- * - Précache : uniquement les fichiers statiques du build (liste injectée par pwa/build.ts), récupérés sans
- *   cookies. Aucune réponse de l'API ni aucune donnée personnelle n'est jamais mise en cache.
+ * - Précache : uniquement les fichiers statiques publics du build (liste injectée par pwa/build.ts), récupérés
+ *   sans cookies. Aucune réponse de l'API ni aucune donnée personnelle n'est jamais mise en cache.
+ * - Administration : ses modules (fichiers statiques, sans données) ne sont mis en cache que lorsqu'une fenêtre
+ *   d'administrateur le demande ou en charge un : un visiteur ne les télécharge jamais. Une fois en cache, ils
+ *   restent disponibles pour ce build, y compris après une mise à jour (voir « activate »).
  * - Navigation : réseau d'abord. Hors connexion, seules les pages publiques reçoivent la page de secours ;
  *   les pages de compte et d'administration échouent normalement.
  * - Mise à jour : jamais imposée. Le nouveau worker attend le message « activate-update » envoyé quand
  *   l'utilisateur l'accepte (voir src/lib/pwa-update.ts).
  * Les requêtes avec paramètres (`?…`) ou hors du périmètre de l'application ne sont pas interceptées.
  */
-const { version, assets } = __PWA_CONFIG__
+const { version, assets, admin } = __PWA_CONFIG__
 const scope = new URL(self.registration.scope)
 const cachePrefix = `projetassos-pwa:${scope.pathname}:`
 const cacheName = cachePrefix + version
 const offlinePage = new URL('pwa/offline.html', scope).href
 const supportFiles = ['pwa/offline.html', 'pwa/retry.js', 'favicon.svg']
 const precache = new Set([...assets, ...supportFiles].map(path => new URL(path, scope).href))
+const administration = new Set(admin.map(path => new URL(path, scope).href))
+const staticRequest = url => new Request(url, { credentials: 'omit', cache: 'reload', redirect: 'error' })
+
+let administrationCached
+/** Met en cache tous les modules d'administration de ce build (une seule fois ; nouvel essai après un échec). */
+function cacheAdministration() {
+  administrationCached ??= (async () => {
+    const cache = await caches.open(cacheName)
+    const missing = []
+    for (const url of administration) if (!await cache.match(url)) missing.push(url)
+    if (missing.length) await cache.addAll(missing.map(staticRequest))
+  })().catch(() => { administrationCached = undefined })
+  return administrationCached
+}
 
 self.addEventListener('install', event => {
   // Les seules requêtes écrites dans Cache Storage sont publiques et sans cookies.
@@ -22,9 +39,7 @@ self.addEventListener('install', event => {
     const existed = await caches.has(cacheName)
     const cache = await caches.open(cacheName)
     try {
-      await cache.addAll([...precache].map(url => new Request(url, {
-        credentials: 'omit', cache: 'reload', redirect: 'error',
-      })))
+      await cache.addAll([...precache].map(staticRequest))
     } catch (error) {
       if (!existed) await caches.delete(cacheName)
       throw error
@@ -43,9 +58,9 @@ self.addEventListener('activate', event => {
 })
 
 self.addEventListener('message', event => {
-  if (event.data === 'activate-update' && event.source?.url?.startsWith(scope.href)) {
-    event.waitUntil(self.skipWaiting())
-  }
+  if (!event.source?.url?.startsWith(scope.href)) return
+  if (event.data === 'activate-update') event.waitUntil(self.skipWaiting())
+  else if (event.data === 'precache-admin') event.waitUntil(cacheAdministration())
 })
 
 self.addEventListener('fetch', event => {
@@ -68,6 +83,9 @@ self.addEventListener('fetch', event => {
 
   if (precache.has(url.href)) {
     event.respondWith(caches.match(url.href, { cacheName }).then(response => response ?? fetch(request)))
+  } else if (administration.has(url.href)) {
+    event.respondWith(caches.match(url.href, { cacheName }).then(response => response ?? fetch(request)))
+    event.waitUntil(cacheAdministration())
   } else if (path.startsWith('assets/')) {
     // Les seuls succès possibles ici sont des ressources exactes d'un build précédent.
     event.respondWith((async () => {

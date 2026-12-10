@@ -64,6 +64,9 @@ test.describe('Application installable (PWA) @pwa', () => {
     for (const entry of cached) {
       expect(entry, 'entrée de cache inattendue').toMatch(/ https:\/\/[^/]+\/(assets\/[\w.-]+|pwa\/offline\.html|pwa\/retry\.js|favicon\.svg)$/);
     }
+    // Précache limité au site public : ni modules d'administration ni polices .woff de repli.
+    expect(cached.filter(entry => /\/assets\/(AdminLayout|RichBlockEditor|ArticleEditor)-/.test(entry))).toEqual([]);
+    expect(cached.filter(entry => /\.woff$/.test(entry))).toEqual([]);
 
     // Hors connexion : les ressources précachées restent disponibles, l'API ne l'est pas.
     await context.setOffline(true);
@@ -86,6 +89,19 @@ test.describe('Application installable (PWA) @pwa', () => {
     await expect(page).toHaveURL(/#\/mon-compte/);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByRole('banner').getByRole('button', { name: 'Déconnexion' })).toBeVisible();
+  });
+
+  test('les modules d’administration sont mis en cache pour une fenêtre d’administrateur', async ({ page }) => {
+    test.slow();
+    await signIn(page, accounts.admin);
+    await expect.poll(() => activeWorker(page)).toMatchObject({ state: 'activated' });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await page.goto('/#/admin');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    // Tout le groupe d'administration du build courant, y compris les éditeurs non encore ouverts.
+    await expect.poll(async () => (await cachedUrls(page)).filter(entry => /\/assets\/(AdminLayout|RichBlockEditor|ArticleEditor)-[\w-]{8}\.js$/.test(entry)).length,
+      { timeout: 15_000 }).toBe(3);
   });
 
   test('perte de connexion signalée dans l’application ouverte', async ({ page, context }) => {
