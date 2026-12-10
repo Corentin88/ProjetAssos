@@ -10,11 +10,21 @@ FROM base AS dependencies
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 
-FROM dependencies AS migrate
+# Dépendances des migrations : sans les outils de développement (compilateur Nest, tests, lint).
+# Le CLI Prisma et son chargeur de configuration TypeScript sont des pairs optionnels de @prisma/client
+# (« devOptional » dans le verrou) : --omit=dev les conserve. La vérification fait échouer la construction
+# si une évolution du verrou les retirait, plutôt que de livrer une image incapable de migrer.
+FROM base AS migration-dependencies
+COPY package.json package-lock.json ./
+# Le cache npm est vidé dans la même couche : effacé dans une couche suivante, il resterait dans l'image.
+RUN npm ci --omit=dev \
+    && npm cache clean --force \
+    && ./node_modules/.bin/prisma --version >/dev/null
+
+FROM migration-dependencies AS migrate
 ENV NODE_ENV=production
 # Prisma est lancé directement avec Node, sans le CLI npm global.
-RUN npm cache clean --force \
-    && rm -rf /usr/local/lib/node_modules/npm \
+RUN rm -rf /usr/local/lib/node_modules/npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx
 COPY prisma ./prisma
 COPY prisma7.config.ts ./
@@ -27,12 +37,24 @@ COPY . .
 RUN ./node_modules/.bin/prisma generate --config prisma7.config.ts \
     && ./node_modules/.bin/nest build
 
+# Dépendances d'exécution. --omit=optional écarte les pairs optionnels de @prisma/client (CLI Prisma,
+# TypeScript, Prisma Studio, PGlite… : environ 300 Mo inutiles au serveur, le client étant généré au build)
+# mais aussi les binaires de Sharp, déclarés optionnels. Seuls ceux de la plateforme de construction
+# (Linux glibc, architecture courante) sont repris de l'installation complète, issue du même verrou :
+# mêmes versions et sommes de contrôle. Les variantes musl, wasm32 et des autres systèmes ne sont pas copiées.
+FROM base AS runtime-dependencies
+COPY package.json package-lock.json ./
+COPY --from=dependencies /app/node_modules/@img /tmp/sharp-binaries
+RUN npm ci --omit=dev --omit=optional \
+    && arch="$(node -p process.arch)" \
+    && cp -a "/tmp/sharp-binaries/sharp-linux-$arch" "/tmp/sharp-binaries/sharp-libvips-linux-$arch" node_modules/@img/ \
+    && node -e "import('sharp').then(({ default: sharp }) => sharp({ create: { width: 2, height: 2, channels: 4, background: '#fff' } }).webp().toBuffer())"
+
 FROM base AS runtime
 ENV NODE_ENV=production PORT=3000
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev \
-    && npm cache clean --force \
-    && rm -rf /usr/local/lib/node_modules/npm \
+COPY --from=runtime-dependencies /app/node_modules ./node_modules
+RUN rm -rf /usr/local/lib/node_modules/npm /root/.npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx \
     && install -d -m 0750 -o node -g node /app/storage
 COPY --from=build /app/dist ./dist
