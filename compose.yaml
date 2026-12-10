@@ -93,6 +93,8 @@ services:
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_FIRST_NAME: ${BOOTSTRAP_ADMIN_FIRST_NAME:-}
       BOOTSTRAP_ADMIN_LAST_NAME: ${BOOTSTRAP_ADMIN_LAST_NAME:-}
+      # Documentation OpenAPI locale (/api/docs), désactivée par défaut ; jamais servie en production.
+      OPENAPI_DOCS: ${OPENAPI_DOCS:-false}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

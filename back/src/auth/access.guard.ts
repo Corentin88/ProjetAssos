@@ -17,7 +17,7 @@ import { SessionService } from './session.service.js';
 import type { Principal } from './session.service.js';
 
 type AuthenticatedRequest = Request & { principal: Principal };
-const rolesMetadata = 'allowedRoles';
+export const rolesMetadata = 'allowedRoles';
 
 export const Roles = (...roles: UserRole[]) =>
   SetMetadata(rolesMetadata, roles);
