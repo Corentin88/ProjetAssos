@@ -11,7 +11,7 @@ import { clearAdminContent, ensureContent } from './lib/content'
 import { SessionWarnings } from './components/auth/SessionWarnings'
 import { memoriserRetourGoogle } from './lib/auth-return'
 import { ContentGate, ContentLoading } from './components/content/ContentGate'
-import { articleContentPath, articlesListPath, homeContentPath, loadPublic, siteContentPath } from './lib/publicContent'
+import { articleContentPath, articlesListPath, homeBannerPath, homeContentPath, loadPublic, siteContentPath } from './lib/publicContent'
 import { PwaUpdate } from './components/layout/PwaUpdate'
 
 // Pages publiques
@@ -98,6 +98,7 @@ export default function App() {
     if (!page) return
     void loadPublic(siteContentPath)
     void loadPublic(page)
+    if (page === homeContentPath) void loadPublic(homeBannerPath)
   }, [pathname])
   useEffect(() => {
     const owner = user?.role === 'administrateur' && user.statut === 'actif' ? user.id : undefined
@@ -116,7 +117,7 @@ export default function App() {
         <Routes>
           {/* Site public */}
           <Route element={<PublicLayout />}>
-            <Route path="/" element={<ContentGate resources={[homeContentPath]}><Accueil /></ContentGate>} />
+            <Route path="/" element={<ContentGate resources={[homeContentPath]} optional={[homeBannerPath]}><Accueil /></ContentGate>} />
             <Route path="/association" element={<AssociationPage />} />
             <Route path="/actualites" element={<ActualitesRoute />} />
             <Route path="/actualites/:slug" element={<ContentGate>

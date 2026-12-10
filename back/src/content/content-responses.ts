@@ -39,7 +39,7 @@ export async function articlePdfResponse(media: MediaService, id: string, blockI
   if (mode === 'info' || mode === 'page' || mode === 'hd') {
     if (mode !== 'info' && page === undefined) throw new BadRequestException();
     const result = await media.articlePdfRaster(id, blockId, admin, mode === 'info' ? undefined : page, slide, mode === 'hd');
-    return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'image/png' }) : result;
+    return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'image/webp' }) : result;
   }
   return pdfResponse(await media.articlePdf(id, blockId, pdfDownload(mode), admin, slide));
 }

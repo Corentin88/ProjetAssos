@@ -7,6 +7,7 @@ import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { Button, buttonClasses } from '../ui/form'
 import { useAffichage } from '../layout/Affichage'
+import { imageSizes } from '../../lib/assets'
 import { ArticleListVisual } from './ArticleListVisual'
 import { DecorationAction, DecorationFrame } from '../../decorations/Decorations'
 import './articleCarousel.css'
@@ -91,7 +92,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: ArticleSummar
       >
         <div className="relative min-h-44 overflow-hidden bg-leaf-pale sm:min-h-60 md:min-h-72">
           <div key={article.id} className="article-carousel-enter absolute inset-0">
-            <ArticleListVisual article={article} className="h-full w-full" />
+            <ArticleListVisual article={article} className="h-full w-full" sizes={imageSizes.carrousel} />
           </div>
           <DecorationFrame variant="featured" index={indexActif} />
         </div>

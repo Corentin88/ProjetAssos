@@ -79,6 +79,15 @@ describe('Client du convertisseur PDF', () => {
     expect(await sharp(result).metadata()).toMatchObject({ width: 2, height: 3, format: 'png' });
   });
 
+  it('produit pour la consultation un WebP sans perte aux pixels identiques au PNG du worker', async () => {
+    const pixels = Buffer.from(Array.from({ length: 4 * 3 * 3 }, (_, index) => (index * 37) % 256));
+    const png = await sharp(pixels, { raw: { width: 4, height: 3, channels: 3 } }).png().toBuffer();
+    await reply(Buffer.concat([frame(status.ok, 0, png.length), png]));
+    const result = await renderPdfPage(input, 1, 'page', 'webp');
+    expect(await sharp(result).metadata()).toMatchObject({ width: 4, height: 3, format: 'webp' });
+    expect(await sharp(result).removeAlpha().raw().toBuffer()).toEqual(pixels);
+  });
+
   it('demande la haute définition du zoom et borne sa dimension à 3000 pixels (arrondi compris)', async () => {
     const codes: number[] = [];
     const respond = (width: number) => async () => {

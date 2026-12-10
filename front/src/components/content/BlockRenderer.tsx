@@ -2,7 +2,7 @@ import { PausableContentImage } from './ContentImage'
 import type { Block } from '../../types'
 import { Link } from 'react-router-dom'
 import { getMedia } from '../../lib/selectors'
-import { mediaUrl } from '../../lib/assets'
+import { imageSizes, responsiveImage } from '../../lib/assets'
 import { TrailDetails } from './TrailDetails'
 import { DocumentBlock } from './DocumentBlock'
 import { LocationDetails } from './LocationMap'
@@ -76,13 +76,16 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
       // Les anciens blocs affichaient leur texte alternatif comme légende.
       const alt = block.decorative ? '' : (block.alt || media.alt)
       const caption = block.text ?? alt
+      // Dimensions connues : la largeur déclarée (bornée à la colonne) et le ratio réservent la place
+      // de l'image avant son chargement ; sinon, la largeur naturelle de l'image (w-auto).
+      const sized = Boolean(media.largeur && media.hauteur)
       const image = <PausableContentImage
-            src={mediaUrl(media.file)}
+            {...responsiveImage(media, imageSizes.article)}
             animated={media.animated}
             alt={alt}
             width={media.largeur || undefined}
             height={media.hauteur || undefined}
-            className="mx-auto h-auto max-h-[36rem] w-auto max-w-full object-contain"
+            className={`mx-auto h-auto max-h-[36rem] max-w-full object-contain ${sized ? '' : 'w-auto'}`}
             loading="lazy"
           />
       const viewPath = pdfPath && media.fromPdf && block.viewPdf ? `${pdfPath}/view` : undefined

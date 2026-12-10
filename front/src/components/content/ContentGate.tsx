@@ -29,14 +29,18 @@ export function ContentUnavailable({ retry }: { retry: () => void }) {
  * le premier affichage. Une fois la page affichée, un changement de ressource (recherche, page) ne la
  * masque plus : la page conserve ses résultats précédents pendant le chargement.
  */
-export function ContentGate({ children, admin = false, resources = [] }: { children: ReactNode; admin?: boolean; resources?: string[] }) {
+export function ContentGate({ children, admin = false, resources = [], optional = [] }: {
+  children: ReactNode; admin?: boolean; resources?: string[]
+  /** Ressources attendues avant l'affichage (pas de décalage à leur arrivée), sans bloquer la page en cas d'échec. */
+  optional?: string[]
+}) {
   if (admin) return <AdminContentGate>{children}</AdminContentGate>
-  return <PublicContentGate resources={resources}>{children}</PublicContentGate>
+  return <PublicContentGate resources={resources} optional={optional}>{children}</PublicContentGate>
 }
 
-function PublicContentGate({ children, resources }: { children: ReactNode; resources: string[] }) {
+function PublicContentGate({ children, resources, optional }: { children: ReactNode; resources: string[]; optional: string[] }) {
   const [shown, setShown] = useState(false)
-  const { ready, failed, retry } = usePublicResources(shown ? [siteContentPath] : [siteContentPath, ...resources])
+  const { ready, failed, retry } = usePublicResources(shown ? [siteContentPath] : [siteContentPath, ...resources], shown ? [] : optional)
   if (ready && !shown) setShown(true)
   if (shown || ready) return <>{children}</>
   return failed ? <ContentUnavailable retry={retry} /> : <ContentLoading />

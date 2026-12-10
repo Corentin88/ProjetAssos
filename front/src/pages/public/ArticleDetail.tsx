@@ -20,7 +20,7 @@ import {
 import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { articleOrigin, previousArticle } from '../../lib/article-navigation'
 import { formatNombre } from '../../lib/format'
-import { mediaUrl } from '../../lib/assets'
+import { imageSizes, responsiveImage } from '../../lib/assets'
 import { ArticleNavigation, scrollToArticleAnchor } from '../../components/content/ArticleNavigation'
 import { ArticleSuggestions } from '../../components/content/ArticleSuggestions'
 import { siteName } from '../../lib/siteIdentity'
@@ -173,9 +173,11 @@ export function ArticleDetail() {
       </header>
 
       <div className="relative mt-5 flex flex-col rounded-2xl">
+        {/* Couverture : souvent l'élément le plus grand de la page (LCP), chargée immédiatement et en priorité. */}
         {cover ? (
           <PausableContentImage
-            src={mediaUrl(cover.file)}
+            {...responsiveImage(cover, imageSizes.couverture)}
+            fetchPriority="high"
             alt={cover.alt}
             animated={cover.animated}
             className={`aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}

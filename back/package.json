@@ -18,6 +18,7 @@
     "start:prod": "node dist/src/main.js",
     "bootstrap:admin": "node dist/src/bootstrap-admin.js",
     "media:reconcile": "node dist/src/media-reconcile.js",
+    "media:variants": "node dist/src/media-variants.js",
     "lint": "oxlint --type-aware src/ test/",
     "test": "vitest run",
     "test:watch": "vitest",

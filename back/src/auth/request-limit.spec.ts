@@ -79,8 +79,9 @@ describe('Quota en mémoire', () => {
     expect(mediaReadPath.test(`/media/${id}`)).toBe(true);
     expect(mediaReadPath.test(`/admin/content/media/${id}/file`)).toBe(true);
     expect(mediaReadPath.test(`/admin/content/media/${id}/thumbnail`)).toBe(true);
+    expect(mediaReadPath.test(`/media/${id}/variants/768`)).toBe(true);
     for (const path of ['/admin/content/media', `/admin/content/media/${id}`, `/admin/content/media/${id}/pdf`,
-      '/media/../auth/login', `/media/${id}/extra`, '/auth/login'])
+      '/media/../auth/login', `/media/${id}/extra`, `/media/${id}/variants`, `/media/${id}/variants/12345`, '/auth/login'])
       expect(mediaReadPath.test(path)).toBe(false);
   });
 });

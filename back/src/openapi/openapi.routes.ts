@@ -79,7 +79,7 @@ const uuidOf = (what: string): ParamDoc => ({ description: `Identifiant ${what}.
 const pdfMode: ParamDoc = {
   description:
     '`view` (consultation) ou `download` (téléchargement) renvoient le PDF ; `info` renvoie le nombre de pages ; ' +
-    '`page` et `hd` renvoient une page en PNG (paramètre `page` obligatoire). Toute autre valeur : 404.',
+    '`page` et `hd` renvoient une page en WebP sans perte (paramètre `page` obligatoire). Toute autre valeur : 404.',
   schema: { type: 'string', enum: ['view', 'download', 'info', 'page', 'hd'] },
 };
 const documentMode: ParamDoc = {
@@ -91,7 +91,7 @@ const documentMode: ParamDoc = {
 };
 const pdfContent: ContentObject = {
   'application/pdf': { schema: { type: 'string', format: 'binary' } },
-  'image/png': { schema: { type: 'string', format: 'binary' } },
+  'image/webp': { schema: { type: 'string', format: 'binary' } },
   'application/json': { schema: { type: 'object', properties: { pages: { type: 'integer' } } } },
 };
 const documentContent: ContentObject = {
@@ -493,6 +493,27 @@ export const routeDocs: Record<string, RouteDoc> = {
     ok: { ...binary('image/*', 'Fichier image.'), headers: etag },
     errors: { 304: 'Image inchangée.', 404: 'Image introuvable ou non publiée.' },
   },
+  PublicContentController_imageVariant: {
+    tag: 'Contenu public',
+    summary: 'Déclinaison d’une image publique',
+    description:
+      'Version WebP réduite à la largeur demandée, générée à la première demande puis conservée ; l’original ' +
+      'n’est jamais modifié. Mêmes conditions de visibilité que l’image originale, vérifiées à chaque requête, ' +
+      'y compris avant une réponse 304 : une image dépubliée ou supprimée n’est plus servie. Réponse ' +
+      '`Cache-Control: no-cache` avec un ETag. L’original est renvoyé tel quel (avec son propre ETag) s’il n’est ' +
+      'pas plus large que la largeur demandée, s’il est animé ou si la conversion est impossible ou différée.',
+    params: {
+      id: uuidOf('du média'),
+      width: { description: 'Largeur en pixels : 360, 768 ou 1200. Toute autre valeur : 404.', schema: { type: 'integer', enum: [360, 768, 1200] } },
+    },
+    ok: {
+      description: 'Image WebP réduite, ou original (JPEG, PNG ou WebP).',
+      content: { 'image/webp': { schema: { type: 'string', format: 'binary' } }, 'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+        'image/png': { schema: { type: 'string', format: 'binary' } } },
+      headers: { ...etag, 'Cache-Control': publicCacheHeaders['Cache-Control'] },
+    },
+    errors: { 304: 'Image inchangée.', 404: 'Largeur non prévue, image introuvable ou non publiée.' },
+  },
   PublicContentController_articlePdf: {
     tag: 'PDF',
     summary: 'PDF d’un bloc d’article publié',
@@ -503,7 +524,7 @@ export const routeDocs: Record<string, RouteDoc> = {
       slide: { description: 'Position du PDF dans un carrousel.', required: false },
       page: { description: 'Numéro de page (modes `page` et `hd`).', required: false },
     },
-    ok: { description: 'PDF, page PNG ou nombre de pages selon le mode.', content: pdfContent },
+    ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
     errors: { 404: 'Article, bloc, PDF ou mode introuvable.' },
   },
   PublicContentController_gpx: {
@@ -851,7 +872,7 @@ export const routeDocs: Record<string, RouteDoc> = {
       slide: { description: 'Position du PDF dans un carrousel.', required: false },
       page: { description: 'Numéro de page (modes `page` et `hd`).', required: false },
     },
-    ok: { description: 'PDF, page PNG ou nombre de pages selon le mode.', content: pdfContent },
+    ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
     errors: { 404: 'Article, bloc, PDF ou mode introuvable.' },
   },
   AdminMediaController_pdfVisual: {

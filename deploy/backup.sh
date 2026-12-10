@@ -56,7 +56,8 @@ if [[ -n $(dc ps --status running -q back) ]]; then
 fi
 
 dc exec -T db pg_dump -U postgres -d projetassos --format=custom --no-owner --no-privileges >"$pending/db.dump"
-dc run --rm --no-deps -T --entrypoint tar back -czf - -C /app/storage . >"$pending/media.tar.gz"
+# Les déclinaisons d'images (content-variants) sont des fichiers dérivés : exclues, puis régénérées à la demande.
+dc run --rm --no-deps -T --entrypoint tar back -czf - --exclude=./content-variants -C /app/storage . >"$pending/media.tar.gz"
 dc exec -T db pg_restore --list <"$pending/db.dump" >/dev/null
 tar -tzf "$pending/media.tar.gz" >/dev/null
 (cd -- "$pending" && sha256sum db.dump media.tar.gz >SHA256SUMS)

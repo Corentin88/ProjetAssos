@@ -19,6 +19,8 @@ export const homeContentPath = '/content/home'
 export const articleContentPath = (slug: string) => `/content/articles/${encodeURIComponent(slug)}`
 export const suggestionsPath = (articleId: string) => `/articles/${encodeURIComponent(articleId)}/suggestions`
 export const associationPath = '/association'
+/** Bannière de l'accueil : chargée avec l'accueil, pour ne pas décaler la page à son arrivée. */
+export const homeBannerPath = '/home-banner'
 
 /** Carte d’article publiée : métadonnées et extrait, sans les blocs du contenu. */
 export type ArticleSummary = Pick<Article, 'id' | 'slug' | 'titre' | 'auteurId' | 'auteurLabel' | 'createdAt' |
@@ -226,9 +228,13 @@ export function usePublicResource<T>(path: string | undefined): PublicResource<T
   }
 }
 
-/** Plusieurs ressources lues ensemble (chargées en parallèle). */
-export function usePublicResources(paths: string[]) {
+/**
+ * Plusieurs ressources lues ensemble (chargées en parallèle). Les ressources `optional` sont attendues
+ * jusqu'à leur réponse, mais leur échec ne rend pas la page indisponible.
+ */
+export function usePublicResources(required: string[], optional: string[] = []) {
   useSyncExternalStore(subscribe, () => version)
+  const paths = [...required, ...optional]
   const key = paths.join('\n')
   useEffect(() => {
     const list = key.split('\n').filter(Boolean)
@@ -237,9 +243,13 @@ export function usePublicResources(paths: string[]) {
     list.forEach(path => { void loadPublic(path) })
     return () => read.forEach(entry => { entry.readers -= 1 })
   }, [key])
-  const states = paths.map(path => entries.get(path))
+  const states = required.map(path => entries.get(path))
+  const settled = optional.every(path => {
+    const entry = entries.get(path)
+    return entry?.data !== undefined || Boolean(entry?.failed)
+  })
   return {
-    ready: states.every(entry => entry?.data !== undefined),
+    ready: settled && states.every(entry => entry?.data !== undefined),
     failed: states.some(entry => entry?.failed && entry.data === undefined),
     retry: () => paths.forEach(path => { if (entries.get(path)?.failed) void loadPublic(path, true) }),
   }

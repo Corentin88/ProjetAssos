@@ -11,9 +11,9 @@ const minZoom = 0.5
 const maxZoom = 4
 const zoomStep = 1.25
 
-/** Charge une page rendue en PNG par l'API ; renvoie une URL locale, vide en cas d'échec. */
+/** Charge une page rendue par l'API (WebP sans perte pour les PDF, PNG pour les documents) ; renvoie une URL locale, vide en cas d'échec. */
 function usePageImage(pagePath: string | undefined, secure: boolean) {
-  const [image, setImage] = useState<{ path: string; url?: string }>()
+  const [image, setImage] = useState<{ path: string; url?: string; width?: number; height?: number }>()
   useEffect(() => {
     if (!pagePath) return
     let cancelled = false
@@ -21,10 +21,17 @@ function usePageImage(pagePath: string | undefined, secure: boolean) {
     const response = secure
       ? protectedRequest<Blob>(pagePath, 'GET', undefined, true, pdfTransferTimeoutMs)
       : request<Blob>(pagePath, 'GET', undefined, undefined, true, pdfTransferTimeoutMs)
-    void response.then(blob => {
+    void response.then(async blob => {
       if (cancelled) return
-      if (blob.type === 'image/png' && blob.size) url = URL.createObjectURL(blob)
-      setImage({ path: pagePath, url })
+      if (!(blob.type === 'image/png' || blob.type === 'image/webp') || !blob.size) return setImage({ path: pagePath })
+      url = URL.createObjectURL(blob)
+      // L'image est décodée avant d'être affichée : ses dimensions sont connues dès son insertion,
+      // l'emplacement réservé est remplacé sans décaler le reste de l'article.
+      const probe = new Image()
+      probe.src = url
+      await probe.decode?.().catch(() => undefined)
+      if (cancelled) return
+      setImage({ path: pagePath, url, width: probe.naturalWidth || undefined, height: probe.naturalHeight || undefined })
     }).catch(() => {
       if (!cancelled) setImage({ path: pagePath })
     })
@@ -109,7 +116,10 @@ export function PdfReader({ title, path, secure, fullscreen = false, fallbackTex
   /** fullscreen : affiche directement la vue agrandie, sans aperçu réduit, dans une fenêtre déjà ouverte. */
   title: string; path: string; secure: boolean; fullscreen?: boolean; fallbackText?: string
 }) {
-  const info = useResource<{ pages: number }>(`${path}/info`, secure)
+  // Lecteur hors de l'écran : rien n'est demandé (conversion par le worker, page de plusieurs centaines
+  // de Kio) tant que le visiteur n'en approche pas.
+  const [near, setNear] = useState(fullscreen)
+  const info = useResource<{ pages: number }>(near ? `${path}/info` : undefined, secure)
   const [page, setPage] = useState(1)
   const [expanded, setExpanded] = useState(false)
   // Le zoom appartient au lecteur : il est conservé d'une page à l'autre, chaque page s'ouvrant en haut à gauche.
@@ -127,8 +137,23 @@ export function PdfReader({ title, path, secure, fullscreen = false, fallbackTex
       section.removeAttribute('data-decoration-pause')
     }
   }, [])
+  useEffect(() => {
+    const section = reader.current
+    if (near || !section) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true)
+    }, { rootMargin: '400px 0px' })
+    observer.observe(section)
+    return () => observer.disconnect()
+  }, [near])
   const pages = info.data?.pages ?? 0
-  const pagePath = pages ? `${path}/page?page=${page}` : undefined
+  // La première page est demandée en même temps que le nombre de pages (tout PDF en a au moins une) :
+  // une seule attente réseau avant l'affichage au lieu de deux.
+  const pagePath = near && !info.error && (pages || page === 1) ? `${path}/page?page=${page}` : undefined
   const currentImage = usePageImage(pagePath, secure)
   const [brokenUrl, setBrokenUrl] = useState<string>()
 
@@ -169,15 +194,25 @@ export function PdfReader({ title, path, secure, fullscreen = false, fallbackTex
 
   if (fullscreen) return largeView
 
+  // Pendant le chargement, la place d'une page A4 en portrait (bornée comme la page affichée) est réservée
+  // et les commandes sont déjà affichées, désactivées : l'arrivée de la page ne décale plus l'article.
+  const waiting = !unavailable && !pages
+  const waitingControls = waiting && <div className="flex flex-wrap items-center justify-center gap-2" aria-hidden="true">
+    <Button size="petit" variant="secondaire" disabled tabIndex={-1}>Précédente</Button>
+    <span className="text-sm text-mist">Page 1 sur …</span>
+    <Button size="petit" variant="secondaire" disabled tabIndex={-1}>Suivante</Button>
+  </div>
   return <section ref={reader} aria-label={`Lecteur PDF — ${title}`} className="grid min-w-0 gap-3" onKeyDown={onKeyDown}>
     <div className="grid min-w-0 place-items-center rounded-lg bg-white p-2">
-      {unavailable ? fallback : !currentImage?.url ? loading
-        : <img src={currentImage.url} alt={alt} onError={() => setBrokenUrl(currentImage.url)}
+      {unavailable ? fallback : !currentImage?.url
+        ? <div className={`grid w-full place-items-center ${page === 1 ? 'aspect-[1/1.4142] max-h-[72dvh]' : ''}`}>{loading}</div>
+        : <img src={currentImage.url} alt={alt} width={currentImage.width} height={currentImage.height}
+          onError={() => setBrokenUrl(currentImage.url)}
           className="mx-auto h-auto max-h-[72dvh] max-w-full object-contain" />}
     </div>
-    {controls}
-    {pages > 0 && <button ref={expandButton} type="button" onClick={() => setExpanded(true)} aria-haspopup="dialog"
-      className="inline-flex min-h-11 items-center justify-self-center gap-2 rounded-lg px-3 font-bold text-forest underline">
+    {pages > 0 ? controls : waitingControls}
+    {(pages > 0 || waiting) && <button ref={expandButton} type="button" onClick={() => setExpanded(true)} aria-haspopup="dialog"
+      disabled={!pages} className="inline-flex min-h-11 items-center justify-self-center gap-2 rounded-lg px-3 font-bold text-forest underline disabled:opacity-50">
       <Maximize2 aria-hidden="true" className="size-4" /> Agrandir le lecteur
     </button>}
     {expanded && <Modal open onClose={close} title={title} size="fullscreen">{largeView}</Modal>}

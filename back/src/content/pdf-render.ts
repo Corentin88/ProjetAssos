@@ -84,7 +84,12 @@ export async function pdfPageCount(path: string) {
 
 export type PdfRendering = 'page' | 'hd' | 'preview';
 
-export async function renderPdfPage(path: string, page: number, rendering: PdfRendering = 'page') {
+/**
+ * Page rendue par le worker, décodée entièrement puis réencodée. `webp` : WebP sans perte, aux pixels
+ * identiques au PNG mais environ trois fois plus léger pour une page de texte ; il sert à la consultation.
+ * Les aperçus enregistrés dans la médiathèque restent en PNG.
+ */
+export async function renderPdfPage(path: string, page: number, rendering: PdfRendering = 'page', output: 'png' | 'webp' = 'png') {
   if (!Number.isInteger(page) || page < 1 || page > maxPage || (rendering === 'preview' && page !== 1))
     throw new NotFoundException();
   const code = operation[rendering];
@@ -97,8 +102,9 @@ export async function renderPdfPage(path: string, page: number, rendering: PdfRe
         [png.readUInt32BE(16), png.readUInt32BE(20)].some(side => side < 1 || side > dimension))
       throw new Error('En-tête PNG invalide.');
     // Ne servir et ne stocker que le PNG reconstruit après décodage complet.
-    const normalized = await sharp(png, { failOn: 'warning', limitInputPixels: dimension ** 2 })
-      .png().toBuffer({ resolveWithObject: true });
+    const decoded = sharp(png, { failOn: 'warning', limitInputPixels: dimension ** 2 });
+    const normalized = await (output === 'webp' ? decoded.webp({ lossless: true, effort: 4 }) : decoded.png())
+      .toBuffer({ resolveWithObject: true });
     if (normalized.data.length > maxPngBytes || normalized.info.width > dimension || normalized.info.height > dimension)
       throw new Error('PNG hors limites.');
     return normalized.data;
