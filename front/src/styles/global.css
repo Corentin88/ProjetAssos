@@ -494,7 +494,7 @@ html[data-mouvements-reduits] .carte img {
 }
 
 /* ============================================================
-   Décorations événementielles (lot 9F) : ornements temporaires,
+   Décorations événementielles : ornements temporaires,
    jamais interactifs. Animations limitées à transform et opacity.
    ============================================================ */
 :root {

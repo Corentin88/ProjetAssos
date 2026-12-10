@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
-// Tests de composants React (jsdom). Distincts des tests de logique pure `node --test` (test/*.test.mjs).
+// Tests de composants React (jsdom), lancés par `npm run test:components`.
+// La logique pure de src/lib est testée à part par `npm test` (node --test, test/*.test.mjs) : sans DOM ni
+// bundler, ces tests importent directement les fichiers .ts et restent rapides et sans dépendance.
 export default defineConfig({
   plugins: [react()],
   test: {

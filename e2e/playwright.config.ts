@@ -26,7 +26,7 @@ export default defineConfig({
     baseURL: `https://${state.PUBLIC_DOMAIN}`,
     // Certificat émis par l'autorité locale de Caddy pour localhost : seul le navigateur de test l'accepte.
     ignoreHTTPSErrors: true,
-    // Recette fonctionnelle classique : le service worker PWA est bloqué (configuration PWA dédiée en 6D.2F).
+    // Recette fonctionnelle classique : le service worker PWA est bloqué (la configuration PWA dédiée le réactive).
     serviceWorkers: 'block',
     locale: 'fr-FR',
     timezoneId: 'Europe/Paris',

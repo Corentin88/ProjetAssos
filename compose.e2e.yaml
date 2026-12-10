@@ -1,4 +1,4 @@
-# Environnement E2E isolé (lot 6D.2D), superposé à compose.production.yaml : mêmes images, mêmes protections.
+# Environnement E2E isolé, superposé à compose.production.yaml : mêmes images, mêmes protections.
 # Ne jamais l'utiliser directement : passer par `npm run env:*` dans e2e/ (e2e/scripts/env.mjs), qui impose
 # le projet « projetassos-e2e » et le fichier d'état e2e/.state/e2e.env (identifiants aléatoires propres aux E2E).
 #

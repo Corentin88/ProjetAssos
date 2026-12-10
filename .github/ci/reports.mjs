@@ -44,7 +44,8 @@ for (const [file, label] of requested.length ? reports.filter(([name]) => reques
     const executed = new Set(result.testResults
       .filter((suite) => suite.assertionResults.some((test) => test.status === 'passed'))
       .map((suite) => basename(suite.name)));
-    // Minimum relevé au lot 6D.2 (135 tests réussis dans 13 suites) : un test retiré ou non exécuté est signalé.
+    // Minimum relevé lors de la consolidation des tests de décembre 2026 (135 tests réussis dans 13 suites) :
+    // un test retiré ou non exécuté est signalé.
     if (suites.length < 13 || passed < 135 || suites.some((suite) => !executed.has(suite))) {
       errors.push('Toutes les suites PostgreSQL détectées doivent être exécutées (au moins 13 suites et 135 tests réussis).');
     }
@@ -57,7 +58,7 @@ if (!requested.length) {
   const summary = join(coverage, 'fusion', 'coverage-summary.json');
   if (existsSync(summary)) {
     const { total } = readJson(summary);
-    // Seuils anti-régression, quelques points sous la mesure du lot 6D.2 (lignes 64,7 %, branches 78,2 %,
+    // Seuils anti-régression, quelques points sous la mesure de décembre 2026 (lignes 64,7 %, branches 78,2 %,
     // fonctions 64,8 %, instructions 63,5 %) : une baisse nette échoue, une variation ordinaire passe.
     // Aucun fichier n'est exclu du périmètre `src/**/*.ts`.
     const thresholds = { lines: 62, branches: 75, functions: 62, statements: 61 };

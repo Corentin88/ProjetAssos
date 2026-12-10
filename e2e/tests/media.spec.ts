@@ -4,7 +4,7 @@ import { fakeImage, pdf, png, rtf } from './support/files.mjs';
 import { articles, media } from '../seed/dataset.mjs';
 
 // Médiathèque et documents dans l'interface d'administration. Les protocoles et limites des workers
-// (taille, pages, saturation) sont couverts par les recettes des lots 6D.2C et 6D.2C bis : ici, un parcours
+// (taille, pages, saturation) sont couverts par les tests unitaires et PostgreSQL du backend : ici, un parcours
 // nominal de conversion réelle et les erreurs visibles par l'administrateur.
 
 async function openImport(page: Page) {

@@ -1,3 +1,13 @@
+/*
+ * Service worker de ProjetAssos : volontairement minimal.
+ * - Précache : uniquement les fichiers statiques du build (liste injectée par pwa/build.ts), récupérés sans
+ *   cookies. Aucune réponse de l'API ni aucune donnée personnelle n'est jamais mise en cache.
+ * - Navigation : réseau d'abord. Hors connexion, seules les pages publiques reçoivent la page de secours ;
+ *   les pages de compte et d'administration échouent normalement.
+ * - Mise à jour : jamais imposée. Le nouveau worker attend le message « activate-update » envoyé quand
+ *   l'utilisateur l'accepte (voir src/lib/pwa-update.ts).
+ * Les requêtes avec paramètres (`?…`) ou hors du périmètre de l'application ne sont pas interceptées.
+ */
 const { version, assets } = __PWA_CONFIG__
 const scope = new URL(self.registration.scope)
 const cachePrefix = `projetassos-pwa:${scope.pathname}:`
@@ -25,6 +35,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     // Une fenêtre restée sur le front précédent peut encore charger ses modules à la demande.
+    // On conserve donc le cache immédiatement précédent ; les plus anciens sont supprimés.
     const old = (await caches.keys()).filter(name => name.startsWith(cachePrefix) && name !== cacheName)
     await Promise.all(old.slice(0, -1).map(name => caches.delete(name)))
     await self.clients.claim()
