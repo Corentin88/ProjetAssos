@@ -65,7 +65,7 @@ describe('Quota en mémoire', () => {
     // 600 miniatures pour une même IP : le quota général reste intact pour les autres appels de l’API.
     for (let i = 0; i < 600; i++)
       expect(limit.retryAfter('192.0.2.7', 'GET', `/admin/content/media/${id}/thumbnail`)).toBe(0);
-    expect(limit.retryAfter('192.0.2.7', 'GET', '/content')).toBe(0);
+    expect(limit.retryAfter('192.0.2.7', 'GET', '/content/articles')).toBe(0);
     // Le quota des images reste une protection : la 601ᵉ lecture est refusée.
     expect(limit.retryAfter('192.0.2.7', 'GET', `/media/${id}`)).toBeGreaterThan(0);
     // Le quota général continue de s’appliquer à toutes les autres routes, y compris les écritures sur les médias.

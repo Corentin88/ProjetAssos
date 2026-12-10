@@ -1,6 +1,7 @@
 import { authErrorMessage } from '../../lib/auth'
 import type { AssociationPage } from '../../types'
 import { loadContent } from '../../lib/content'
+import { invalidatePublicContent } from '../../lib/publicContent'
 import { useCallback, useState } from 'react'
 import { MapPin, Save } from 'lucide-react'
 import { saveAssociation, useResource } from '../../lib/community'
@@ -71,7 +72,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
     try {
       const saved = await saveAssociation(blocks, coords)
       setUpdatedAt(saved.updatedAt)
-      void loadContent('public')
+      invalidatePublicContent()
       void loadContent('admin')
     } catch (error) { toast(authErrorMessage(error), 'erreur'); return }
     finally { setEnCours(false) }

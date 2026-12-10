@@ -2,18 +2,17 @@ import { DecorationFrame } from '../../decorations/Decorations'
 import { articleCategoryLink } from '../../components/content/ArticleCategories'
 import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { useCurrentUser } from '../../lib/auth'
-import type { ArticleSuggestion, Comment } from '../../types'
+import type { Comment } from '../../types'
 import { isDeletedComment, useResource } from '../../lib/community'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, Eye, MessageCircle, User } from 'lucide-react'
-import { useDb } from '../../lib/contentStore'
-import { ensureContent } from '../../lib/content'
+import { articleContentPath, suggestionsPath, usePublicResource } from '../../lib/publicContent'
+import type { ArticleContent, SuggestionsContent } from '../../lib/publicContent'
 import {
   articleAuthorLabel,
   articleCoverMediaId,
   getCategory,
-  getArticleBySlug,
   getMedia,
   getTag,
   publicBlocks,
@@ -34,20 +33,22 @@ import { Breadcrumb } from '../../components/ui/nav'
 import { CategoryChip, TagChip } from '../../components/ui/misc'
 import { buttonClasses } from '../../components/ui/form'
 import { PageIntrouvable } from './ErrorPages'
+import { ContentLoading, ContentUnavailable } from '../../components/content/ContentGate'
 import { usePublicPageView } from '../../lib/traffic'
 import { PausableContentImage } from '../../components/content/ContentImage'
 
 /** Détail d'un article publié (§17) + commentaires (§28) */
 export function ArticleDetail() {
-  useDb()
   const { slug } = useParams()
   const location = useLocation()
-  const article = slug ? getArticleBySlug(slug) : undefined
+  // Seul l’article demandé est chargé, avec ses médias (couverture, images, carrousels).
+  const detail = usePublicResource<ArticleContent>(slug ? articleContentPath(slug) : undefined)
+  const article = detail.data?.article
   usePublicPageView('ARTICLE', article?.id)
   const sessionUser = useCurrentUser()
   const comments = Boolean(article && article.commentsEnabled !== false)
   const thread = useResource<Comment[]>(comments && article ? `/articles/${article.id}/comments` : undefined, sessionUser?.statut === 'actif')
-  const suggestions = useResource<ArticleSuggestion[]>(article ? `/articles/${article.id}/suggestions` : undefined)
+  const suggestions = usePublicResource<SuggestionsContent>(article ? suggestionsPath(article.id) : undefined)
   const page = useRef<HTMLDivElement>(null)
   const articleTitle = article?.titre
   useEffect(() => {
@@ -88,7 +89,10 @@ export function ArticleDetail() {
   const backLabel = previous ? 'Retour à l’article précédent' : depuisAccueil ? 'Retour à l’accueil' : 'Retour aux actualités'
 
   if (!article) {
-    return <ArticleAbsent key={slug} actualites={retourListe} />
+    if (detail.status === 404 || detail.status === 400) {
+      return <PageIntrouvable description="Cet article n’existe pas ou n’est plus publié." actualites={retourListe} />
+    }
+    return detail.error ? <ContentUnavailable retry={detail.retry} /> : <ContentLoading label="Chargement de l’article…" />
   }
 
   const coverId = articleCoverMediaId(article)
@@ -206,7 +210,7 @@ export function ArticleDetail() {
       </div>
 
       {article.trail && <TrailDetails key={article.id} trail={article.trail} articleId={article.id} />}
-      <ArticleSuggestions articles={suggestions.data ?? []} from={origine} previous={location.pathname + location.search} />
+      <ArticleSuggestions articles={suggestions.data?.articles ?? []} from={origine} previous={location.pathname + location.search} />
       {comments && <div id="commentaires-article" tabIndex={-1}>
         <CommentsSection articleId={article.id} comments={thread.data} error={thread.error} refresh={thread.refresh} />
       </div>}
@@ -224,22 +228,4 @@ export function ArticleDetail() {
     </article>
     </div>
   )
-}
-
-function ArticleAbsent({ actualites }: { actualites: string }) {
-  const [verificationTerminee, setVerificationTerminee] = useState(false)
-
-  useEffect(() => {
-    let actif = true
-    // Un article absent du cache peut apparaître à la fin de l’actualisation en cours.
-    void Promise.resolve(ensureContent('public')).then(() => {
-      if (actif) setVerificationTerminee(true)
-    })
-    return () => { actif = false }
-  }, [])
-
-  if (!verificationTerminee) {
-    return <p className="mx-auto max-w-4xl px-4 py-10" role="status">Chargement des contenus…</p>
-  }
-  return <PageIntrouvable description="Cet article n’existe pas ou n’est plus publié." actualites={actualites} />
 }

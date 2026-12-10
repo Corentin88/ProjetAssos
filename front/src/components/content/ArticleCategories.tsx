@@ -36,7 +36,7 @@ export function ArticleCategories({ active = '', filters, home = false }: {
   const [homeGroup, setHomeGroup] = useState<ExpandableCategoryGroup | null>(null)
   const activeCategory = publicContent.categories.find(category => category.id === active)
   const open = home ? homeGroup : expandedCategoryGroup(filters?.get('groupe') ?? null, activeCategory?.navigationGroup)
-  const used = home ? new Set(publicContent.articles.flatMap(article => article.categorieIds)) : null
+  const used = home ? new Set(publicContent.usedCategoryIds) : null
   const groups = groupCategories(publicContent.categories.filter(category =>
     !used || category.navigationGroup === 'INDEPENDENT' || used.has(category.id)))
 

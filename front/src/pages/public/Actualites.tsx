@@ -6,7 +6,7 @@ import { articleResultsHash } from '../../components/content/ArticleCategories'
 import { useSearchParams } from 'react-router-dom'
 import { usePublicPageView } from '../../lib/traffic'
 import { siteShortName } from '../../lib/siteIdentity'
-import { ensureContent } from '../../lib/content'
+import { revalidatePublicContent } from '../../lib/publicContent'
 import { usePageVisible } from '../../hooks/usePageVisible'
 
 /** Page des actualités (§25) : cartes homogènes, pagination, recherche
@@ -20,7 +20,7 @@ export function Actualites() {
 
   useEffect(() => {
     if (!visible) return
-    const revalider = () => { void ensureContent('public') }
+    const revalider = () => { revalidatePublicContent() }
     // La publication peut changer pendant la lecture de la liste, sans navigation.
     revalider()
     window.addEventListener('focus', revalider)

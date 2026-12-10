@@ -9,11 +9,14 @@ test.describe('Infrastructure E2E', () => {
     await expect(page.getByRole('link', { name: articles.trail.title }).first()).toBeVisible();
     await expect(page.getByText(articles.draft.title)).toHaveCount(0);
     // Indépendance du stockage : la base E2E ne contient que les 2 articles publiés du seed.
-    const snapshot = await (await page.request.get('/api/v1/content')).json();
-    const titles = JSON.stringify(snapshot);
+    const list = await (await page.request.get('/api/v1/content/articles')).json();
+    expect(list.total).toBe(2);
+    const titles = JSON.stringify(list.articles);
     expect(titles).toContain(articles.trail.title);
     expect(titles).toContain(articles.assembly.title);
     expect(titles).not.toContain(articles.draft.title);
+    // L'ancien instantané monolithique n'est plus servi.
+    expect((await page.request.get('/api/v1/content')).status()).toBe(404);
   });
 
   test('un article publié affiche son image, son parcours et ses commentaires', async ({ page }) => {

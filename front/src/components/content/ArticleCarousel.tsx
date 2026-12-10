@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
-import type { Article } from '../../types'
-import { articleAuthorLabel, publicBlocks } from '../../lib/selectors'
+import type { ArticleSummary } from '../../lib/publicContent'
+import { articleAuthorLabel } from '../../lib/selectors'
 import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { usePageVisible } from '../../hooks/usePageVisible'
 import { Button, buttonClasses } from '../ui/form'
@@ -14,7 +14,7 @@ import './articleCarousel.css'
 /** Carrousel d'articles mis en avant (§26) — accessibilité RGAA :
  *  contrôles explicites, pause possible, autoplay respecte
  *  prefers-reduced-motion, aria-roledescription */
-export function ArticleCarousel({ articles, seconds }: { articles: Article[]; seconds: number }) {
+export function ArticleCarousel({ articles, seconds }: { articles: ArticleSummary[]; seconds: number }) {
   const [index, setIndex] = useState(0)
   const [playing, setPlaying] = useState(true)
   const [hovered, setHovered] = useState(false)
@@ -100,7 +100,7 @@ export function ArticleCarousel({ articles, seconds }: { articles: Article[]; se
           {articles.map(item => {
             const active = item.id === article.id
             const date = articleDate(item)
-            const preview = publicBlocks(item).find(block => block.type === 'paragraphe' && block.text)?.text
+            const preview = item.apercu
             return (
               <div key={item.id} aria-hidden={!active || undefined}
                 className={`${active ? 'article-carousel-enter' : 'invisible'} col-start-1 row-start-1 min-w-0 self-center p-5 [overflow-wrap:anywhere] sm:p-7 lg:p-9`}>

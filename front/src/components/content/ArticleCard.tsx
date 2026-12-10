@@ -1,9 +1,10 @@
 import { Link, useLocation, useMatch } from 'react-router-dom'
 import { ArrowRight, CalendarDays, User } from 'lucide-react'
 import type { Article, Tag as TagType } from '../../types'
-import { articleAuthorLabel, articleExcerpt, getTag, publicBlocks } from '../../lib/selectors'
+import { articleAuthorLabel, getTag } from '../../lib/selectors'
 import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { publicContent } from '../../lib/contentStore'
+import type { ArticleSummary } from '../../lib/publicContent'
 import { normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { Badge } from '../ui/feedback'
 import type { BadgeVariant } from '../ui/feedback'
@@ -38,7 +39,7 @@ export function ArticleStatutBadge({ statut }: { statut: Article['statut'] }) {
  *    pas répétés sous l'image ;
  *  - les badges sont cliquables et appliquent le filtre correspondant ;
  *  - articles sans image : visuel de remplacement sobre aux couleurs du site. */
-export function ArticleCard({ article, decorationIndex }: { article: Article; decorationIndex: number }) {
+export function ArticleCard({ article, decorationIndex }: { article: ArticleSummary; decorationIndex: number }) {
   const categorie = publicContent.categories.find(category => category.id === article.categorieIds[0])
   const tags = article.tagIds
     .map((tid): TagType | undefined => getTag(tid))
@@ -141,7 +142,7 @@ export function ArticleCard({ article, decorationIndex }: { article: Article; de
             </Link>
           </h3>
           <p className="line-clamp-3 text-[0.9375rem] leading-relaxed text-bark/90">
-            {articleExcerpt(publicBlocks(article))}
+            {article.extrait}
           </p>
           <p className="mt-auto pt-1">
             <Link to={lienArticle} state={navigationArticle}

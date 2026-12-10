@@ -121,14 +121,15 @@ export class MediaService {
     private readonly sessions: SessionService,
   ) {}
 
-  async list(admin: boolean, db: Prisma.TransactionClient) {
+  /** Images utilisées par un contenu, pour l'instantané d'administration. */
+  async list(db: Prisma.TransactionClient) {
     const items = await db.media.findMany({
       omit: { gpxElevations: true },
       // L’instantané de contenu ne transporte que les références utiles au rendu.
-      where: { ...library, ...(admin ? adminUsed : publiclyUsed) },
+      where: { ...library, ...adminUsed },
     });
     const animated = await animatedImagePaths(items);
-    return items.map((item) => this.present(item, admin, animated.has(item.path)));
+    return items.map((item) => this.present(item, true, animated.has(item.path)));
   }
 
   async browse(query: MediaLibraryQuery) {
@@ -740,22 +741,45 @@ export class MediaService {
   }
 
   private present(item: LibraryMedia, admin: boolean, animated = false) {
-    return {
-      id: item.id,
-      ...(animated ? { animated: true } : {}),
-      nom: item.name,
-      alt: item.altText ?? '',
-      ...(item.previewOfId ? { fromPdf: true, ...(admin ? { sourcePdfId: item.previewOfId } : {}) } : {}),
-      ...(item.altText === '' ? { decorative: true } : {}),
-      format: Object.values(formats).find((format) => format.db === item.format)
-        ?.display,
-      tailleKo: Math.max(1, Math.round(Number(item.sizeBytes) / 1024)),
-      largeur: 0,
-      hauteur: 0,
-      createdAt: item.createdAt,
-      file: admin
-        ? `/admin/content/media/${item.id}/file?v=${item.updatedAt.getTime()}`
-        : `/media/${item.id}?v=${item.updatedAt.getTime()}`,
-    };
+    return presentMedia(item, admin, animated);
   }
+}
+
+/**
+ * Métadonnées publiques des images de la médiathèque désignées par un contenu publié.
+ * Les appelants ne transmettent que des identifiants lus dans des versions publiées, dans les visuels
+ * des catégories qui contiennent un article visible, dans la page Association ou dans les réglages
+ * de l'accueil : ce sont exactement les cas couverts par `publiclyUsed`, sans relire toutes les
+ * relations de chaque média (requête globale coûteuse sur un volume d'archives).
+ */
+export async function publicMedias(db: Prisma.TransactionClient, ids: Iterable<string | null | undefined>) {
+  const unique = [...new Set([...ids].filter((id): id is string => Boolean(id)))];
+  if (!unique.length) return [];
+  const items = await db.media.findMany({
+    omit: { gpxElevations: true },
+    where: { ...library, id: { in: unique } },
+    orderBy: { id: 'asc' },
+  });
+  const animated = await animatedImagePaths(items);
+  return items.map(item => presentMedia(item, false, animated.has(item.path)));
+}
+
+function presentMedia(item: LibraryMedia, admin: boolean, animated = false) {
+  return {
+    id: item.id,
+    ...(animated ? { animated: true } : {}),
+    nom: item.name,
+    alt: item.altText ?? '',
+    ...(item.previewOfId ? { fromPdf: true, ...(admin ? { sourcePdfId: item.previewOfId } : {}) } : {}),
+    ...(item.altText === '' ? { decorative: true } : {}),
+    format: Object.values(formats).find((format) => format.db === item.format)
+      ?.display,
+    tailleKo: Math.max(1, Math.round(Number(item.sizeBytes) / 1024)),
+    largeur: 0,
+    hauteur: 0,
+    createdAt: item.createdAt,
+    file: admin
+      ? `/admin/content/media/${item.id}/file?v=${item.updatedAt.getTime()}`
+      : `/media/${item.id}?v=${item.updatedAt.getTime()}`,
+  };
 }

@@ -10,12 +10,12 @@ import { passwordMinimumMessage, useCountdown, validateEmail, validatePassword }
 import { useToast } from '../../hooks/useToast'
 import { readRecovery } from '../../lib/editor-recovery'
 import { openRecoveryGoogle } from '../../lib/google-recovery'
-import { loadContent } from '../../lib/content'
+import { invalidatePublicContent } from '../../lib/publicContent'
 import type { User } from '../../types'
 
 function destinationActualisee(retour: RetourConnexion | null, compte: User) {
   const destination = destinationConnexion(retour, compte)
-  if (destination.startsWith('/actualites/')) void loadContent('public')
+  if (destination.startsWith('/actualites/')) invalidatePublicContent()
   return destination
 }
 

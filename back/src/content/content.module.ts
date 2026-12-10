@@ -9,6 +9,7 @@ import { ClassificationService } from './classification.service.js';
 import { ContentSnapshotService } from './content-snapshot.service.js';
 import { DocumentsService } from './documents.service.js';
 import { MediaService } from './media.service.js';
+import { PublicArticlesService } from './public-articles.service.js';
 import { PublicContentController } from './public-content.controller.js';
 import { TrailsService } from './trails.js';
 
@@ -29,6 +30,7 @@ import { TrailsService } from './trails.js';
     DocumentsService,
     DocumentUploadLimit,
     ContentSnapshotService,
+    PublicArticlesService,
   ],
 })
 export class ContentModule {}

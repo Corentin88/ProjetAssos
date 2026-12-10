@@ -1,18 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronDown, RotateCcw, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
-import { publicContent, useDbVersion } from '../../lib/contentStore'
-import { publishedYears, searchArticles } from '../../lib/selectors'
+import { publicContent } from '../../lib/contentStore'
+import { articlesListPath, borneRecherche, longueurMaxRecherche, usePublicResource } from '../../lib/publicContent'
+import type { ArticlesPage } from '../../lib/publicContent'
 import { formatArticleDate, validCivilDay } from '../../lib/article-date'
 import { articleSortOptions, articleSortPatch, articleSortSelection, normaliserParametresArticles } from '../../lib/articleSearchParams'
 import { categoryGroupLabels, categoryGroups, expandedCategoryGroup, groupCategories } from '../../lib/categoryOrganization'
 import { Button, Field, Input, Select } from '../ui/form'
-import { EmptyState } from '../ui/feedback'
+import { Alert, EmptyState } from '../ui/feedback'
 import { Pagination } from '../ui/nav'
 import { ArticleCard } from './ArticleCard'
 import { ArticleCategories, articleResultsHash } from './ArticleCategories'
 
-const PAR_PAGE = 12
+/** Délai de saisie avant d’interroger l’API : une requête par pause de frappe, pas par caractère. */
+const DELAI_SAISIE = 250
+
+const texteRecherche = (path: string) => new URLSearchParams(path.split('?')[1] ?? '').get('q') ?? ''
 
 /** Recherche progressive intégrée à la page des actualités (§24, §25) :
  *  une barre de recherche toujours visible, un panneau de filtres dépliable
@@ -21,7 +25,6 @@ const PAR_PAGE = 12
  *  page) : retour depuis un article restaure la recherche, les filtres, le
  *  tri, la page de pagination et la position de défilement. */
 export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }) {
-  const version = useDbVersion()
   const [params, setParams] = useSearchParams()
   const { hash, key } = useLocation()
   const navigate = useNavigate()
@@ -61,38 +64,46 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
     if (next.toString() !== params.toString()) setParams(next, { replace })
   }
 
-  const resultats = useMemo(
-    () =>
-      searchArticles({
-        q,
-        annee: annee || undefined,
-        du,
-        au,
-        categorieId: cat || undefined,
-        tagId: tag || undefined,
-        tri,
-        ordre,
-      }),
-    [version, q, annee, du, au, cat, tag, tri, ordre],
-  )
-
-  const totalPages = Math.max(1, Math.ceil(resultats.length / PAR_PAGE))
-  const pageCourante = Math.min(page, totalPages)
-  const visibles = resultats.slice((pageCourante - 1) * PAR_PAGE, pageCourante * PAR_PAGE)
+  // Recherche, filtres, tri et pagination sont calculés par l’API. Seule la saisie du texte est
+  // différée ; filtres, tri et pages sont demandés immédiatement.
+  const cible = articlesListPath(params)
+  const [stabilise, setStabilise] = useState(cible)
+  const saisieEnCours = texteRecherche(cible) !== texteRecherche(stabilise)
+  useEffect(() => {
+    if (cible === stabilise) return
+    const minuterie = window.setTimeout(() => setStabilise(cible), saisieEnCours ? DELAI_SAISIE : 0)
+    return () => window.clearTimeout(minuterie)
+  }, [cible, stabilise, saisieEnCours])
+  const chemin = saisieEnCours ? stabilise : cible
+  const ressource = usePublicResource<ArticlesPage>(chemin)
+  // Pendant le chargement d’un nouveau critère, les résultats précédents restent affichés. Seule la
+  // réponse du chemin courant est retenue : une réponse plus ancienne ne peut pas la remplacer.
+  const [affiches, setAffiches] = useState<ArticlesPage | undefined>(ressource.data)
+  if (ressource.data && ressource.data !== affiches) setAffiches(ressource.data)
+  const resultats = ressource.data ?? affiches
+  const aJour = Boolean(ressource.data) && chemin === cible
+  const total = resultats?.total ?? 0
+  const totalPages = Math.max(1, resultats?.pages ?? 1)
+  const pageCourante = resultats?.page ?? page
+  const visibles = resultats?.articles ?? []
 
   // Les anciens liens restent valides. Une page hors plage est ramenée à celle affichée.
   useEffect(() => {
-    const pageInvalide = params.has('page') && params.get('page') !== String(pageCourante)
-    if (!params.has('avancee') && !params.has('categorie') && !pageInvalide) return
+    // La page n’est corrigée que d’après la réponse correspondant à l’URL courante.
+    const pageInvalide = aJour && params.has('page') && params.get('page') !== String(pageCourante)
+    // Une adresse portant une recherche trop longue affiche le texte réellement recherché.
+    const rechercheTropLongue = q !== borneRecherche(q)
+    if (!params.has('avancee') && !params.has('categorie') && !pageInvalide && !rechercheTropLongue) return
     if (params.has('avancee') && !versResultats) setPanneauOuvert(true)
     const next = normaliserParametresArticles(params)
     next.delete('avancee')
+    if (rechercheTropLongue) next.set('q', borneRecherche(q))
     if (pageInvalide) {
       if (pageCourante > 1) next.set('page', String(pageCourante))
       else next.delete('page')
     }
     navigate({ search: next.toString(), hash }, { replace: true })
-  }, [params, navigate, hash, versResultats, pageCourante])
+  }, [params, navigate, hash, versResultats, pageCourante, aJour])
 
   useEffect(() => {
     if (pageDemandee.current !== pageCourante) return
@@ -101,7 +112,7 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
     titreListe.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [pageCourante])
 
-  const annees = useMemo(() => publishedYears(), [version])
+  const annees = publicContent.years ?? []
   const groups = groupCategories(publicContent.categories)
   const selectedCategory = publicContent.categories.find(category => category.id === cat)
   const selectedTag = publicContent.tags.find(item => item.id === tag)
@@ -152,10 +163,11 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
               id="recherche-q"
               type="search"
               value={q}
+              maxLength={longueurMaxRecherche}
               placeholder="Rechercher un article"
               aria-label="Rechercher dans les articles (titre, contenu, auteur, catégories et tags)"
               className="min-h-[52px] pl-12"
-              onChange={(e) => maj({ q: e.target.value }, true)}
+              onChange={(e) => maj({ q: borneRecherche(e.target.value) }, true)}
             />
           </div>
           <button
@@ -275,8 +287,8 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
             {titreResultats ?? selectedCategory?.nom ?? 'Résultats'}
           </h2>
           <p className="text-[0.9375rem] text-mist" role="status">
-            {resultats.length === 0 ? 'Aucun article trouvé' :
-              `${resultats.length.toLocaleString('fr-FR')} ${resultats.length === 1 ? 'article trouvé' : 'articles trouvés'}`}
+            {total === 0 ? 'Aucun article trouvé' :
+              `${total.toLocaleString('fr-FR')} ${total === 1 ? 'article trouvé' : 'articles trouvés'}`}
           </p>
         </div>
         <Field label="Trier les résultats" htmlFor="recherche-tri" className="min-w-0 max-w-full" showOptional={false}>
@@ -290,7 +302,13 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         </Field>
       </div>
 
-      {visibles.length === 0 ? (
+      {ressource.error ? (
+        <div className="mt-4">
+          <Alert kind="erreur" title="Contenus indisponibles">
+            <Button variant="secondaire" onClick={ressource.retry}>Réessayer</Button>
+          </Alert>
+        </div>
+      ) : visibles.length === 0 ? (
         <div className="mt-4">
           <EmptyState
             icon={SearchX}
@@ -306,7 +324,7 @@ export function ArticlesExplorer({ titreResultats }: { titreResultats?: string }
         </div>
       ) : (
         <>
-          <ul className="mt-4 grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="mt-4 grid gap-6 sm:grid-cols-2 xl:grid-cols-3" aria-busy={!aJour || undefined}>
             {visibles.map((a, index) => (
               <li key={a.id} className="h-full min-w-0">
                 <ArticleCard article={a} decorationIndex={index} />

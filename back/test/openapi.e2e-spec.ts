@@ -149,6 +149,16 @@ describe('Spécification OpenAPI', () => {
     const accounts = (byId.UsersController_list.parameters as ParameterObject[]).map(parameter => parameter.name);
     expect(accounts).toEqual(expect.arrayContaining(['page', 'limit', 'q', 'role', 'status']));
 
+    // Contenu public découpé : liste paginée filtrable, revalidation 304, plus d'instantané monolithique.
+    const publicList = (byId.PublicContentController_list.parameters as ParameterObject[]).map(parameter => parameter.name);
+    expect(publicList).toEqual(expect.arrayContaining(['q', 'annee', 'du', 'au', 'cat', 'tag', 'tri', 'ordre', 'page', 'limit']));
+    for (const id of ['PublicContentController_site', 'PublicContentController_home', 'PublicContentController_list', 'PublicContentController_article']) {
+      expect(byId[id].responses['200'].headers, id).toHaveProperty(['ETag']);
+      expect(byId[id].responses, id).toHaveProperty(['304']);
+    }
+    expect(byId.PublicContentController_article.responses).toHaveProperty(['404']);
+    expect(document.paths).not.toHaveProperty(['/api/v1/content']);
+
     const upload = byId.AdminMediaController_upload.requestBody as { content: Record<string, { schema: { properties: Record<string, unknown> } }> };
     expect(upload.content['multipart/form-data'].schema.properties.image).toEqual(expect.objectContaining({ type: 'string', format: 'binary' }));
     expect(byId.AdminMediaController_upload.responses).toHaveProperty(['413']);

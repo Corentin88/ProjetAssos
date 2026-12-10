@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { loadNotifications } from './lib/community'
-import { matchPath, Route, Routes, useLocation } from 'react-router-dom'
+import { matchPath, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { ErreurBoundary } from './components/ErreurBoundary'
 import { ToastProvider } from './hooks/useToast'
 import { PublicLayout } from './components/layout/PublicLayout'
@@ -10,7 +10,8 @@ import { observeBrowserSession, restoreSession, revalidateSession, trackSessionA
 import { clearAdminContent, ensureContent } from './lib/content'
 import { SessionWarnings } from './components/auth/SessionWarnings'
 import { memoriserRetourGoogle } from './lib/auth-return'
-import { ContentGate } from './components/content/ContentGate'
+import { ContentGate, ContentLoading } from './components/content/ContentGate'
+import { articleContentPath, articlesListPath, homeContentPath, loadPublic, siteContentPath } from './lib/publicContent'
 import { PwaUpdate } from './components/layout/PwaUpdate'
 
 // Pages publiques
@@ -50,8 +51,14 @@ const StatistiquesAdmin = lazy(() => import('./pages/admin/StatistiquesAdmin').t
 const DecorationsAdmin = lazy(() => import('./pages/admin/DecorationsAdmin').then(module => ({ default: module.DecorationsAdmin })))
 const JournalAdmin = lazy(() => import('./pages/admin/JournalAdmin').then(module => ({ default: module.JournalAdmin })))
 
+/** Actualités : la première page de résultats est attendue avec les données communes. */
+function ActualitesRoute() {
+  const [params] = useSearchParams()
+  return <ContentGate resources={[articlesListPath(params)]}><Actualites /></ContentGate>
+}
+
 export default function App() {
-  const { key, pathname } = useLocation()
+  const { key, pathname, search } = useLocation()
   const user = useCurrentUser()
   const adminOwner = useRef<string>()
   useEffect(() => {
@@ -79,10 +86,18 @@ export default function App() {
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [key, pathname, notificationOwner])
+  const searchRef = useRef(search)
+  searchRef.current = search
   useEffect(() => {
-    if (matchPath('/', pathname) || matchPath('/actualites/*', pathname) || matchPath('/association', pathname)) {
-      void ensureContent('public')
-    }
+    // Ressources de la page demandées en parallèle dès la navigation, sans attendre le rendu de la
+    // page ni le chargement différé de son code : pas de cascade réseau.
+    const article = matchPath('/actualites/:slug', pathname)
+    const page = matchPath('/', pathname) ? homeContentPath
+      : matchPath('/actualites', pathname) ? articlesListPath(new URLSearchParams(searchRef.current))
+        : article?.params.slug ? articleContentPath(article.params.slug) : undefined
+    if (!page) return
+    void loadPublic(siteContentPath)
+    void loadPublic(page)
   }, [pathname])
   useEffect(() => {
     const owner = user?.role === 'administrateur' && user.statut === 'actif' ? user.id : undefined
@@ -101,11 +116,11 @@ export default function App() {
         <Routes>
           {/* Site public */}
           <Route element={<PublicLayout />}>
-            <Route path="/" element={<ContentGate><Accueil /></ContentGate>} />
+            <Route path="/" element={<ContentGate resources={[homeContentPath]}><Accueil /></ContentGate>} />
             <Route path="/association" element={<AssociationPage />} />
-            <Route path="/actualites" element={<ContentGate><Actualites /></ContentGate>} />
+            <Route path="/actualites" element={<ActualitesRoute />} />
             <Route path="/actualites/:slug" element={<ContentGate>
-              <Suspense fallback={<p className="mx-auto max-w-4xl px-4 py-10" role="status">Chargement de l’article…</p>}>
+              <Suspense fallback={<ContentLoading label="Chargement de l’article…" />}>
                 <ArticleDetail />
               </Suspense>
             </ContentGate>} />

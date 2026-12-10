@@ -211,8 +211,8 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     const edited = await as(api().patch(path), adminA).send(changed).expect(200);
     expect(edited.body.blocks[0].text).toBe('Version de travail');
     expect(edited.body.publicSnapshot[0].format).toEqual(format);
-    const publicContent = await api().get('/api/v1/content').expect(200);
-    const publicArticle = publicContent.body.articles.find((item: { id: string }) => item.id === articleId);
+    const publicArticle = (await api().get(`/api/v1/content/articles/${created.body.slug}`).expect(200)).body.article;
+    expect(publicArticle.blocks).toHaveLength(2);
     expect(publicArticle.blocks[0].format).toEqual(format);
     expect(publicArticle.blocks[1].format).toEqual(list);
 
@@ -232,6 +232,60 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
     await fixture.query("UPDATE articles SET scheduled_at = now() - interval '1 second' WHERE id = $1", [legacy]);
     await (app.get(ArticlesService) as unknown as { publishDue(): Promise<void> }).publishDue();
     expect(await getAdmin(legacy)).toMatchObject({ statut: 'publie', blocks: [{ format }, { format: list }] });
+  });
+
+  it('met à jour immédiatement les ressources publiques après publication, modification, dépublication et suppression', async () => {
+    const root = `${admin}/content/articles`;
+    const photo = (await as(api().post(`${admin}/content/media`), adminA)
+      .attach('image', await png(), 'lavoir.png').field('nom', `Lavoir ${randomUUID()}`).field('alt', 'Lavoir').expect(201)).body as { id: string };
+    const image = () => api().get(`/api/v1/media/${photo.id}`);
+    const input = (text: string) => ({
+      titre: 'Annonce éphémère', categorieIds: [], tagIds: [], coverMediaId: null,
+      blocks: [{ type: 'paragraphe', text }, { type: 'image', mediaId: photo.id, alt: 'Lavoir' }],
+    });
+    const created = await as(api().post(root), adminA).send(input('Marché de printemps au lavoir.')).expect(201);
+    const { id, slug } = created.body as { id: string; slug: string };
+    const action = (name: string, extra = {}) => as(api().post(`${root}/${id}/actions`), adminA).send({ action: name, ...extra }).expect(200);
+    const found = async (q: string) => (await api().get(`/api/v1/content/articles?q=${encodeURIComponent(q)}`).expect(200))
+      .body.articles.map((card: { id: string }) => card.id);
+    const detail = () => api().get(`/api/v1/content/articles/${slug}`);
+    // Brouillon : ni dans la liste, ni par son adresse, ni dans les données communes.
+    expect(await found('marché de printemps')).toEqual([]);
+    await detail().expect(404);
+    await image().expect(404);
+    await action('publish');
+    expect(await found('MARCHÉ DE PRINTEMPS')).toEqual([id]);
+    const first = await detail().expect(200);
+    expect(first.headers['cache-control']).toBe('no-cache');
+    expect(first.body.medias.map((media: { id: string }) => media.id)).toEqual([photo.id]);
+    await detail().set('If-None-Match', first.headers.etag).expect(304);
+    // Réponse indépendante de la session : un administrateur connecté reçoit exactement la même réponse publique.
+    const authenticated = await as(detail(), adminA).expect(200);
+    expect(authenticated.headers.etag).toBe(first.headers.etag);
+    expect(authenticated.text).toBe(first.text);
+    const published = await image().expect(200);
+    // Version de travail : le public garde la version publiée (même ETag) jusqu'à la nouvelle publication.
+    await as(api().patch(`${root}/${id}`), adminA).send(input('Marché d’automne au lavoir.')).expect(200);
+    await detail().set('If-None-Match', first.headers.etag).expect(304);
+    expect(await found('automne')).toEqual([]);
+    await action('publish');
+    const second = await detail().set('If-None-Match', first.headers.etag).expect(200);
+    expect(second.body.article.blocks[0].text).toBe('Marché d’automne au lavoir.');
+    expect(await found('automne')).toEqual([id]);
+    expect(await found('printemps')).toEqual([]);
+    await action('unpublish');
+    expect(await found('automne')).toEqual([]);
+    await detail().expect(404);
+    // Média redevenu privé : l'ancien identifiant public et son ETag ne donnent plus rien (ni 200 ni 304).
+    await image().set('If-None-Match', published.headers.etag).expect(404);
+    await action('publish');
+    await detail().expect(200);
+    await action('trash');
+    await detail().expect(404);
+    await action('delete', { confirmed: true });
+    expect(await found('automne')).toEqual([]);
+    await detail().expect(404);
+    await image().expect(404);
   });
 
   describe('Commentaires', () => {
@@ -456,10 +510,12 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       reordered.SECTIONS = reordered.SECTIONS.filter(id => id !== section.id);
       reordered.ARCHIVES = [section.id, ...reordered.ARCHIVES];
       await organize(reordered).expect(204);
-      const published = await api().get('/api/v1/content').expect(200);
+      const published = await api().get('/api/v1/content/site').expect(200);
       expect(published.body).not.toHaveProperty('categoryOrganizationRevision');
       expect(published.body.categories).toContainEqual(expect.objectContaining({ id: section.id, navigationGroup: 'ARCHIVES', displayOrder: 0 }));
-      const visible = (published.body.articles as { id: string }[]).find(row => row.id === article.id);
+      expect(published.body.usedCategoryIds).toContain(section.id);
+      const filtered = await api().get(`/api/v1/content/articles?cat=${section.id}`).expect(200);
+      const visible = (filtered.body.articles as { id: string }[]).find(row => row.id === article.id);
       expect(visible).toMatchObject({ categorieIds: [section.id], publishedAt: '2024-01-15T00:00:00.000Z' });
       const after = await snapshot();
       expect(after.INDEPENDENT).toEqual(reordered.INDEPENDENT);
@@ -568,8 +624,9 @@ describe.skipIf(!isolatedUrl || !fixtureUrl)('Invariants ACID sur PostgreSQL iso
       const downloaded = await as(api().get(`${path(media.id)}/file`).set('Range', 'bytes=0-9'), member).expect(200);
       expect(downloaded.headers['cache-control']).toBe('private, no-store');
       expect(downloaded.headers['content-disposition']).toMatch(/^attachment;/);
-      const publicContent = await api().get('/api/v1/content').expect(200);
-      const document = publicContent.body.articles.find((item: { id: string }) => item.id === articleId).blocks[0].document;
+      const { slug } = await prisma.article.findUniqueOrThrow({ where: { id: articleId }, select: { slug: true } });
+      const publicContent = await api().get(`/api/v1/content/articles/${slug}`).expect(200);
+      const document = publicContent.body.article.blocks[0].document;
       expect(document.items).toMatchObject([{ mediaId: media.id, name: media.name, extension: 'txt' }]);
       expect(JSON.stringify(document)).not.toContain('Texte privé');
       expect(JSON.stringify(document)).not.toContain(media.path);

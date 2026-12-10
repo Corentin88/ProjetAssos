@@ -33,6 +33,7 @@ import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { blockInput, presentBlocks } from '../content/articles.service.js';
 import { BlockDto } from '../content/content.dto.js';
+import { publicMedias } from '../content/media.service.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -99,12 +100,13 @@ export class AssociationService {
   ) {}
 
   async read() {
-    return represent(
-      await this.prisma.association.findFirst({
-        include,
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      }),
-    );
+    const entity = await this.prisma.association.findFirst({
+      include,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    // Les images de la page sont publiées avec elle : leurs métadonnées accompagnent la réponse
+    // (elles venaient auparavant de l'instantané public global, retiré au lot PERF-1).
+    return { ...represent(entity), medias: await publicMedias(this.prisma, entity?.blocks.map(block => block.mediaId) ?? []) };
   }
 
   write(actor: Principal, input: AssociationDto) {
