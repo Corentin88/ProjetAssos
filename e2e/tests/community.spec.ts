@@ -17,7 +17,7 @@ function thread(page: Page, text: string) {
 }
 
 test.describe('Commentaires et notifications', () => {
-  test('réponse d’un autre membre : notification, cloche, accès direct, lecture', { annotation: { type: 'quota', description: '14' } }, async ({ page, browser }, testInfo) => {
+  test('réponse d’un autre membre : notification, cloche, accès direct, lecture', { annotation: { type: 'quota', description: 'auth 7, general 90' } }, async ({ page, browser }, testInfo) => {
     const text = `Question de Jules sur l’assemblée (${uniqueSuffix()})`;
     const reply = `Réponse de Karine (${uniqueSuffix()})`;
 
@@ -88,7 +88,7 @@ test.describe('Commentaires et notifications', () => {
     await expect(page.getByText(original, { exact: true })).toHaveCount(0);
   });
 
-  test('la modération supprime un commentaire avec un motif obligatoire', async ({ page }) => {
+  test('la modération supprime un commentaire avec un motif obligatoire', { annotation: { type: 'quota', description: 'general 50' } }, async ({ page }) => {
     await signIn(page, accounts.admin);
     await page.goto('/#/admin/commentaires');
     await page.getByRole('searchbox', { name: 'Rechercher' }).fill('modérer pendant la recette');

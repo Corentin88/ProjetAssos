@@ -15,7 +15,7 @@ async function openPublicArticle(page: Page, title: string, query: string) {
 }
 
 test.describe('Parcours GPX', () => {
-  test('import d’un GPX, association à un article, carte, profil et téléchargement', { annotation: { type: 'quota', description: '6' } }, async ({ page, externalRequests }) => {
+  test('import d’un GPX, association à un article, carte, profil et téléchargement', { annotation: { type: 'quota', description: 'general 70' } }, async ({ page, externalRequests }) => {
     const suffix = uniqueSuffix();
     const fileName = `boucle-recette-${suffix}.gpx`;
     const title = `Randonnée GPX de recette ${suffix}`;

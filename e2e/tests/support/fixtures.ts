@@ -1,7 +1,7 @@
 import { expect, test as base, type APIRequestContext, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { readState } from '../../scripts/state.mjs';
 import { accounts } from '../../seed/dataset.mjs';
-import { pacedQuotas, savedSession, saveSession } from './quotas.mjs';
+import { pacedQuotas, recordUsage, savedSession, saveSession, takeUsage } from './quotas.mjs';
 
 const state = readState();
 const appHost = `localhost:${state.E2E_HTTPS_PORT}`;
@@ -113,6 +113,28 @@ export function uniqueSuffix() {
   return `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 }
 
+type QuotaBudget = { auth: number; general: number };
+
+/**
+ * Budget par défaut, mesuré sur la recette (requêtes réelles par test, voir test-results/quotas.jsonl) :
+ * il couvre la plupart des scénarios avec une marge. Un scénario plus gourmand le déclare par l'annotation
+ * `{ type: 'quota', description: 'auth 10, general 60' }` (consommation mesurée + 2 en auth, + 20 % et 3
+ * en général). Les quotas du backend, eux, ne changent jamais.
+ */
+const defaultBudget: QuotaBudget = { auth: 5, general: 40 };
+
+function quotaBudget(testInfo: TestInfo): QuotaBudget {
+  const declared = testInfo.annotations.find(annotation => annotation.type === 'quota')?.description;
+  if (!declared) return { ...defaultBudget };
+  const budget = { ...defaultBudget };
+  for (const part of declared.split(',')) {
+    const match = part.trim().match(/^(auth|general) (\d+)$/);
+    if (!match) throw new Error(`Annotation « quota » invalide : « ${declared} » (attendu : « auth 10, general 60 »).`);
+    budget[match[1] as keyof QuotaBudget] = Number(match[2]);
+  }
+  return budget;
+}
+
 /** Une attente imposée par les quotas n'est pas imputée au délai du test. */
 function extendTimeout(testInfo: TestInfo) {
   return (milliseconds: number) => testInfo.setTimeout(testInfo.timeout + milliseconds);
@@ -150,11 +172,26 @@ export async function secondContext(browser: Browser, testInfo: TestInfo) {
 
 export const test = base.extend<{ mailpit: Mailpit; externalRequests: string[] }>({
   externalRequests: [async ({ context }, use, testInfo) => {
-    // Budget de requêtes réservé avant le test (annotation « quota » pour un scénario plus gourmand).
-    const declared = Number(testInfo.annotations.find(annotation => annotation.type === 'quota')?.description);
-    const waited = await pacedQuotas.reserve({ auth: declared || 12, general: 60 }, extendTimeout(testInfo));
+    // Budget réservé avant le test : il doit couvrir toute sa consommation, sinon une requête attendrait la
+    // fenêtre suivante en plein parcours. Trop large, il fait attendre une fenêtre inutilement.
+    const budget = quotaBudget(testInfo);
+    const waited = await pacedQuotas.reserve(budget, extendTimeout(testInfo));
     if (waited) testInfo.annotations.push({ type: 'attente-quota', description: `${Math.round(waited / 1000)} s avant le test` });
+    takeUsage();
     await use(await guardContext(context, testInfo));
+    // Consommation réelle, comparable au budget réservé : base des annotations « quota » des scénarios.
+    const used = takeUsage();
+    const requests: Record<string, number> = used.requests;
+    testInfo.annotations.push({ type: 'quota-utilisé', description: Object.entries(requests).map(([name, count]) => `${name} ${count}`).join(', ') });
+    const exceeded = (Object.keys(budget) as (keyof QuotaBudget)[]).filter(name => (requests[name] ?? 0) > budget[name]);
+    if (exceeded.length) {
+      // Signalé sans faire échouer le test : le budget du scénario est à relever (annotation « quota »).
+      const detail = exceeded.map(name => `${name} ${requests[name]} > ${budget[name]}`).join(', ');
+      testInfo.annotations.push({ type: 'quota-dépassé', description: detail });
+      console.warn(`[quota] Budget dépassé (${detail}) : ${testInfo.titlePath.join(' › ')}`);
+    }
+    recordUsage({ project: testInfo.project.name, file: testInfo.file.split(/[\\/]/).pop(), title: testInfo.title, status: testInfo.status,
+      requests: used.requests, paths: used.paths, waitedBeforeMs: waited, waitedDuringMs: used.waitedMs });
     // La session en rotation est transmise au prochain test du même compte.
     const owner = sessionOwners.get(context);
     if (owner) saveSession(owner, await context.cookies());

@@ -63,7 +63,7 @@ test.describe('Infrastructure E2E', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Mon compte' })).toHaveCount(0);
   });
 
-  test('les workers convertissent et affichent le document joint', async ({ page }) => {
+  test('les workers convertissent et affichent le document joint', { annotation: { type: 'quota', description: 'general 45' } }, async ({ page }) => {
     await login(page, accounts.member);
     await page.goto('/');
     await page.getByRole('link', { name: articles.assembly.title }).first().click();

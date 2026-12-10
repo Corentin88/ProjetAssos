@@ -14,7 +14,7 @@ async function openAccount(page: Page, account: { email: string; firstName: stri
 }
 
 test.describe('Administration des utilisateurs', () => {
-  test('recherche, filtres, pagination et taille de page conservés dans l’adresse', async ({ page }) => {
+  test('recherche, filtres, pagination et taille de page conservés dans l’adresse', { annotation: { type: 'quota', description: 'auth 13, general 60' } }, async ({ page }) => {
     await signIn(page, accounts.admin);
     await page.goto('/#/admin/utilisateurs');
     const table = page.getByRole('table', { name: 'Liste des comptes utilisateurs' });
@@ -58,7 +58,7 @@ test.describe('Administration des utilisateurs', () => {
     await expect(table.getByRole('row').filter({ hasText: 'Actif' })).toHaveCount(0);
   });
 
-  test('invitation d’un membre reçue dans Mailpit puis premier mot de passe', async ({ page, mailpit, browser }, testInfo) => {
+  test('invitation d’un membre reçue dans Mailpit puis premier mot de passe', { annotation: { type: 'quota', description: 'auth 10, general 45' } }, async ({ page, mailpit, browser }, testInfo) => {
     const email = `nina.invitee.${uniqueSuffix()}@projetassos.test`;
     await mailpit.clear(email);
     await signIn(page, accounts.admin);
@@ -96,7 +96,7 @@ test.describe('Administration des utilisateurs', () => {
     await other.close();
   });
 
-  test('promotion puis rétrogradation avec confirmation explicite', async ({ page }) => {
+  test('promotion puis rétrogradation avec confirmation explicite', { annotation: { type: 'quota', description: 'auth 10, general 45' } }, async ({ page }) => {
     const account = accounts.promoted;
     await signIn(page, accounts.admin);
     await openAccount(page, account);
@@ -119,7 +119,7 @@ test.describe('Administration des utilisateurs', () => {
     await expect(page.getByRole('main').getByRole('listitem').filter({ hasText: fullName(account) })).toHaveCount(2);
   });
 
-  test('suspension puis réactivation d’un compte', async ({ page }) => {
+  test('suspension puis réactivation d’un compte', { annotation: { type: 'quota', description: 'auth 10' } }, async ({ page }) => {
     const account = accounts.toSuspend;
     await signIn(page, accounts.admin);
     await openAccount(page, account);
@@ -134,7 +134,7 @@ test.describe('Administration des utilisateurs', () => {
     await expect(page.getByRole('button', { name: 'Suspendre le compte' })).toBeEnabled();
   });
 
-  test('le dernier administrateur ne peut être ni rétrogradé ni suspendu', async ({ page }) => {
+  test('le dernier administrateur ne peut être ni rétrogradé ni suspendu', { annotation: { type: 'quota', description: 'auth 6' } }, async ({ page }) => {
     await signIn(page, accounts.admin);
     await openAccount(page, accounts.admin);
     await expect(page.getByText('Ce compte est le dernier compte administrateur')).toBeVisible();

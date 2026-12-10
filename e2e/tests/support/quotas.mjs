@@ -4,7 +4,7 @@
 //
 // État conservé dans e2e/.state (survit au redémarrage d'un worker Playwright et aux campagnes successives) ;
 // le seed le supprime, car il redémarre le backend et remet ainsi ses compteurs en mémoire à zéro.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { statePath } from '../../scripts/state.mjs';
 
@@ -27,8 +27,11 @@ const authLimited = [
   ['POST', /^\/profiles\/me\/avatar$/],
   ['*', /^\/users(\/.*)?$/],
 ];
-/** Lectures d'images comptées à part par le backend (600 par minute). */
-const mediaRead = /^\/(media\/[0-9a-f-]{36}|admin\/content\/media\/[0-9a-f-]{36}\/(thumbnail|file))$/i;
+/**
+ * Lectures d'images comptées à part par le backend (600 par minute), déclinaisons comprises : même motif
+ * que `mediaReadPath` (back/src/auth/request-limit.ts), sans quoi elles grèveraient à tort le quota général.
+ */
+const mediaRead = /^\/(media\/[0-9a-f-]{36}(\/variants\/\d{1,4})?|admin\/content\/media\/[0-9a-f-]{36}\/(thumbnail|file))$/i;
 
 // Limites retenues sous les valeurs du backend (30, 180, 600, 6, 30), pour absorber les écarts d'horloge.
 const families = {
@@ -38,6 +41,27 @@ const families = {
   registration: { limit: 5, applies: (method, path) => method === 'POST' && path === '/auth/register' },
   traffic: { limit: 26, applies: (method, path) => method === 'POST' && path.startsWith('/traffic/') },
 };
+
+// Consommation réelle du test en cours (un seul worker par processus) : requêtes par famille et par point
+// d'accès, attentes imposées pendant le test.
+let usage = { requests: {}, waitedMs: 0, paths: {} };
+
+/** Renvoie puis remet à zéro la consommation mesurée depuis le dernier appel (début du test). */
+export function takeUsage() {
+  const current = usage;
+  usage = { requests: {}, waitedMs: 0, paths: {} };
+  return current;
+}
+
+/**
+ * Consigne la consommation d'un test dans test-results/quotas.jsonl (titre, projet, nombres et durées
+ * uniquement : aucun cookie, jeton ni identifiant). Sert à suivre la part des quotas dans la durée de la recette.
+ */
+export function recordUsage(entry) {
+  const file = join(dirname(statePath), '..', 'test-results', 'quotas.jsonl');
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify(entry) + '\n');
+}
 
 function load() {
   try {
@@ -97,7 +121,14 @@ export const pacedQuotas = {
         if (next > time) { time = next; changed = true; }
       }
     }
-    for (const name of names) commit(windows, name, time);
+    for (const name of names) {
+      commit(windows, name, time);
+      usage.requests[name] = (usage.requests[name] ?? 0) + 1;
+    }
+    usage.waitedMs += time - now;
+    // Point d'accès sans identifiant (UUID ou numéro) : synthèse lisible des requêtes de chaque test.
+    const key = `${method} ${path.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, ':id').replace(/\/\d+(?=\/|$)/g, '/:n')}`;
+    usage.paths[key] = (usage.paths[key] ?? 0) + 1;
     mkdirSync(dirname(quotaFile), { recursive: true });
     writeFileSync(quotaFile, JSON.stringify(windows));
     if (time > now) {
