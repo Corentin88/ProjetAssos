@@ -57,7 +57,7 @@ async function openArticle(page: Page) {
 
 test.describe('Accessibilité automatique (axe-core)', { tag: '@a11y' }, () => {
   for (const [mode, preferences] of Object.entries(MODES)) {
-    test(`pages représentatives en mode ${mode}`, async ({ page }, testInfo) => {
+    test(`pages représentatives en mode ${mode}`, { annotation: { type: 'quota', description: 'general 45' } }, async ({ page }, testInfo) => {
       test.slow();
       await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [PREFERENCES, JSON.stringify(preferences)]);
 

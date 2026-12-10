@@ -382,7 +382,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
               <div role="group" aria-label="Rédaction" className="flex flex-wrap items-center gap-2">
                 <Button size="petit" onClick={() => enregistrer()} disabled={actionsBloquees}>
                   <Save aria-hidden="true" className="h-4 w-4" />
-                  {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
+                  Enregistrer le brouillon
                 </Button>
                 <Button
                   size="petit"
@@ -403,7 +403,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
                       variant="ocre"
                       onClick={publier} disabled={actionsBloquees}
                     >
-                      Valider la nouvelle version
+                      Publier les modifications
                     </Button>
                   ) : (
                     <Button
@@ -446,8 +446,8 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
             <Alert kind="info" title="Version en préparation">
               <p>
                 Vous modifiez une nouvelle version de l'article. La version actuellement publiée
-                reste visible par le public tant que vous n'avez pas validé la nouvelle version.
-                Utilisez « Valider la nouvelle version » dans la barre d'actions pour la remplacer,
+                reste visible par le public tant que vous n'avez pas publié les modifications.
+                Utilisez « Publier les modifications » dans la barre d'actions pour la remplacer,
                 ou « Annuler les modifications » pour revenir à la version publiée.
               </p>
             </Alert>
@@ -522,7 +522,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
             <div className="flex flex-wrap gap-3">
               <Button onClick={() => enregistrer()} disabled={actionsBloquees}>
                 <Save aria-hidden="true" className="h-5 w-5" />
-                {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
+                Enregistrer le brouillon
               </Button>
               <Button
                 variant="secondaire"

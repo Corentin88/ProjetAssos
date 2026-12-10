@@ -10,8 +10,11 @@ const state = readState();
 export default defineConfig({
   testDir: './tests',
   outputDir: './test-results',
-  // Exécution séquentielle : comptes partagés et quotas de connexion par adresse IP (30 par minute).
-  fullyParallel: false,
+  // Exécution séquentielle : comptes partagés et quotas par adresse IP (un seul compteur pour la recette).
+  // Avec un seul worker, `fullyParallel` ne parallélise rien : les tests gardent l'ordre du fichier. Il
+  // permet seulement à `--shard` (CI) de répartir les tests d'un même fichier entre plusieurs environnements
+  // E2E distincts, chacun avec sa base, son seed et ses compteurs. Les fichiers en mode `serial` restent groupés.
+  fullyParallel: true,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

@@ -17,7 +17,7 @@ function libraryItem(page: Page, name: string) {
 }
 
 test.describe('Médiathèque', () => {
-  test('import multiple avec refus partiel, dossier, déplacement et suppression', { annotation: { type: 'quota', description: '6' } }, async ({ page }) => {
+  test('import multiple avec refus partiel, dossier, déplacement et suppression', async ({ page }) => {
     const suffix = uniqueSuffix();
     const folder = `Dossier de recette ${suffix}`;
     const imageName = `image-recette-${suffix}`;
@@ -81,7 +81,7 @@ test.describe('Médiathèque', () => {
     await expect(page.getByText('Ce média est utilisé. Retirez ses références avant de le supprimer.')).toBeVisible();
   });
 
-  test('PDF et document bureautique : conversion asynchrone, aperçu et téléchargement', { annotation: { type: 'quota', description: '6' } }, async ({ page }) => {
+  test('PDF et document bureautique : conversion asynchrone, aperçu et téléchargement', async ({ page }) => {
     test.setTimeout(150_000);
     const suffix = uniqueSuffix();
     const pdfName = `programme-recette-${suffix}`;

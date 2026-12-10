@@ -19,7 +19,7 @@ function row(page: Page, title: string) {
 }
 
 test.describe('Gestion des articles', () => {
-  test('brouillon, blocs, classement, image, publication, retrait, corbeille et suppression définitive', { annotation: { type: 'quota', description: '6' } }, async ({ page }) => {
+  test('brouillon, blocs, classement, image, publication, retrait, corbeille et suppression définitive', { annotation: { type: 'quota', description: 'general 95' } }, async ({ page }) => {
     const suffix = uniqueSuffix();
     const title = `Article éditorial de recette ${suffix}`;
     const heading = `Programme ${suffix}`;

@@ -109,7 +109,7 @@ export function ArticlesAdmin() {
                     toast('La nouvelle version est publiée : elle remplace la version précédente.')
                   })}
                 >
-                  Valider la nouvelle version
+                  Publier les modifications
                 </Button>
                 <Button
                   size="petit"

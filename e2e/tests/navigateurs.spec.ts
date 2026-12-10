@@ -5,7 +5,7 @@ import { articles } from '../seed/dataset.mjs';
 // dans Chromium. WebKit sous Windows n'est pas Safari : la validation Safari réelle reste manuelle.
 
 test.describe('Smoke multinavigateur @navigateurs', () => {
-  test('accueil, article avec carte, connexion, administration et déconnexion', async ({ page }) => {
+  test('accueil, article avec carte, connexion, administration et déconnexion', { annotation: { type: 'quota', description: 'auth 6' } }, async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('main')).toBeVisible();
     await page.goto('/#/actualites');

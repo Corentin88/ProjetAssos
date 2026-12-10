@@ -73,7 +73,7 @@ test.describe('Authentification', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Connexion impossible' })).toBeVisible();
   });
 
-  test('connexion, persistance de session, option « Rester connecté » et déconnexion', async ({ page, context }) => {
+  test('connexion, persistance de session, option « Rester connecté » et déconnexion', { annotation: { type: 'quota', description: 'auth 9, general 60' } }, async ({ page, context }) => {
     const refresh = async () => (await context.cookies()).find(cookie => cookie.name === refreshCookie);
 
     // Sans « Rester connecté » : cookie de session (supprimé à la fermeture du navigateur).
@@ -127,7 +127,7 @@ test.describe('Authentification', () => {
 });
 
 test.describe('Mot de passe', () => {
-  test('réinitialisation complète par le lien reçu dans Mailpit', async ({ page, mailpit }) => {
+  test('réinitialisation complète par le lien reçu dans Mailpit', { annotation: { type: 'quota', description: 'auth 10' } }, async ({ page, mailpit }) => {
     const account = accounts.resetter;
     await mailpit.clear(account.email);
     await page.goto('/#/connexion');
@@ -159,7 +159,7 @@ test.describe('Mot de passe', () => {
     await login(page, account, { password });
   });
 
-  test('modification du mot de passe depuis l’espace personnel', { annotation: { type: 'quota', description: '16' } }, async ({ page }) => {
+  test('modification du mot de passe depuis l’espace personnel', { annotation: { type: 'quota', description: 'auth 9, general 45' } }, async ({ page }) => {
     const account = accounts.password;
     const changePassword = async (current: string, next: string) => {
       await page.goto('/#/mon-compte/securite');
@@ -228,7 +228,7 @@ test.describe('Compte', () => {
     await expect(page.getByRole('region', { name: 'Identité publique' }).getByRole('combobox')).toHaveValue(chosen);
   });
 
-  test('consultation et fermeture des sessions actives', { annotation: { type: 'quota', description: '14' } }, async ({ page, browser }, testInfo) => {
+  test('consultation et fermeture des sessions actives', { annotation: { type: 'quota', description: 'auth 7, general 50' } }, async ({ page, browser }, testInfo) => {
     const account = accounts.sessions;
     await login(page, account);
     // Un second appareil ouvre une autre session du même compte.

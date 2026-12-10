@@ -46,7 +46,7 @@ test.describe('Application installable (PWA) @pwa', () => {
     expect(worker.headers()['cache-control']).toBe('no-cache');
   });
 
-  test('enregistrement, activation, précache public et comportement hors connexion', async ({ page, context }) => {
+  test('enregistrement, activation, précache public et comportement hors connexion', { annotation: { type: 'quota', description: 'auth 6' } }, async ({ page, context }) => {
     test.slow();
     // Session de membre ouverte : ses réponses ne doivent jamais entrer dans Cache Storage.
     await signIn(page, accounts.member);

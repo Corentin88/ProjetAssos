@@ -8,7 +8,7 @@ import { journalFixtures } from '../seed/dataset.mjs';
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Journal d’activité', () => {
-  test('pagination, filtres et suppression filtrée avec confirmation renforcée', async ({ page }) => {
+  test('pagination, filtres et suppression filtrée avec confirmation renforcée', { annotation: { type: 'quota', description: 'general 75' } }, async ({ page }) => {
     await signIn(page, accounts.admin);
     await page.goto('/#/admin/journal');
     await expect(page.getByRole('heading', { level: 1, name: 'Journal d\'activité' })).toBeVisible();
