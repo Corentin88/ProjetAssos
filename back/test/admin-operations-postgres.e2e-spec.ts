@@ -94,10 +94,14 @@ describe.skipIf(!isolatedUrl)('Opérations d’administration sur PostgreSQL iso
     await own(target.token).expect(401);
     const { body } = await api().get(`${apiPrefix}/articles/${article.id}/comments`).expect(200);
     expect(body.map((entry: { auteurLabel: string }) => entry.auteurLabel)).toEqual(expect.arrayContaining(['Émilie A.', 'Admin']));
-    const content = await api().get(`${apiPrefix}/content`).expect(200);
-    const publicArticle = content.body.articles.find((entry: { id: string }) => entry.id === article.id);
-    expect(publicArticle).toMatchObject({ auteurId: '', auteurLabel: 'Admin' });
-    expect(publicArticle).not.toHaveProperty('auteurNom');
+    // Même libellé public dans le détail de l'article et dans sa carte (calculée en SQL pour la liste).
+    const detail = await api().get(`${apiPrefix}/content/articles/${article.slug}`).expect(200);
+    expect(detail.body.article).toMatchObject({ auteurId: '', auteurLabel: 'Admin' });
+    expect(detail.body.article).not.toHaveProperty('auteurNom');
+    const cards = await api().get(`${apiPrefix}/content/articles?q=${encodeURIComponent('Article signé')}`).expect(200);
+    const card = cards.body.articles.find((entry: { id: string }) => entry.id === article.id);
+    expect(card).toMatchObject({ auteurId: '', auteurLabel: 'Admin' });
+    expect(card).not.toHaveProperty('auteurNom');
     await changeStatus('ACTIVE');
     expect((await profile(targetId)).body.publicName).toBe('Admin');
     expect((await own((await connect(targetId)).token).expect(200)).body.publicNameFormat).toBe('ADMIN');

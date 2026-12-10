@@ -22,7 +22,7 @@ export class AdminArticlesController {
 
   @Get()
   content(@Query('metadata') metadata?: string) {
-    return this.snapshots.build(true, metadata === '1');
+    return this.snapshots.build(metadata === '1');
   }
 
   @Get('articles')

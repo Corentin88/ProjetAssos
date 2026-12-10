@@ -227,7 +227,7 @@ describe.skipIf(!isolatedUrl)('Administration des articles sur PostgreSQL isolé
       where: { article: { slug: 'articles-volume-996' }, kind: 'PUBLISHED' },
     });
     await updateCategory(categoryId, 'Aquarelle de recette', image.id).expect(200);
-    const snapshot = await api().get(`${prefix}/content`).expect(200);
+    const snapshot = await api().get(`${prefix}/content/site`).expect(200);
     expect(snapshot.body.categories).toContainEqual(expect.objectContaining({ id: categoryId, defaultCoverMediaId: image.id }));
     const first = await api().get(`${prefix}/media/${image.id}`).expect(200);
     const refusal = await remove(image.id).expect(409);
@@ -282,30 +282,38 @@ describe.skipIf(!isolatedUrl)('Administration des articles sur PostgreSQL isolé
     const draft = (await create('2013-09-20').expect(201)).body;
     const id = draft.id as string;
     expect(draft).toMatchObject({ statut: 'brouillon', publishedAt: historical, editorialDate: historical });
-    const details = () => api().get(`${prefix}/content`);
-    const publicArticle = (body: { articles: { id: string }[] }) => body.articles.find(article => article.id === id);
-    expect(publicArticle((await details().expect(200)).body)).toBeUndefined();
+    // Détail public par slug : absent (404) tant que l'article n'est pas publié.
+    const publicArticle = async () => {
+      const { slug } = await prisma.article.findUniqueOrThrow({ where: { id }, select: { slug: true } });
+      const response = await api().get(`${prefix}/content/articles/${encodeURIComponent(slug)}`);
+      expect([200, 404]).toContain(response.status);
+      return response.status === 200 ? response.body.article as Record<string, unknown> : undefined;
+    };
+    expect(await publicArticle()).toBeUndefined();
     const scheduledAt = new Date(Date.now() + 60 * 60_000).toISOString();
     await as(api().post(`${admin}/articles/${id}/actions`)).send({ action: 'schedule', at: scheduledAt }).expect(200);
     const save = (date?: string | null, revision?: string) => as(api().patch(`${admin}/articles/${id}`))
       .send({ ...payload, titre: 'Recette éditoriale corrigée', editorialDate: date, expectedRevision: revision });
     const scheduled = (await save().expect(200)).body;
     expect(scheduled).toMatchObject({ statut: 'programme', programmeAt: scheduledAt, publishedAt: historical });
-    expect(publicArticle((await details().expect(200)).body)).toBeUndefined();
+    expect(await publicArticle()).toBeUndefined();
     await action(id, 'cancel-schedule').expect(200);
     await action(id, 'publish').expect(200);
-    const publicOriginal = publicArticle((await details().expect(200)).body);
+    const publicOriginal = await publicArticle();
     expect(publicOriginal).toMatchObject({ publishedAt: historical });
     expect(publicOriginal).not.toHaveProperty('editorialDate');
+    // La carte de la liste publique porte la même date effective et se place selon elle.
+    const cards = (await api().get(`${prefix}/content/articles?cat=${categoryId}&tri=date&ordre=croissant`).expect(200)).body;
+    expect(cards.articles[0]).toMatchObject({ id, publishedAt: historical });
     expect((await page({ category: categoryId, limit: 20 }).expect(200)).body.articles.at(-1)).toMatchObject({ id });
     const changed = (await save('2013-09-21').expect(200)).body;
     expect(changed).toMatchObject({ publishedAt: '2013-09-20T22:00:00.000Z', publicEditorialDate: historical });
-    expect(publicArticle((await details().expect(200)).body)).toMatchObject({ publishedAt: historical });
+    expect(await publicArticle()).toMatchObject({ publishedAt: historical });
     const cleared = (await save(null, changed.revision as string).expect(200)).body;
     expect(cleared).toMatchObject({ publishedAt: draft.createdAt, editorialDate: null });
     await save('2013-09-21', changed.revision as string).expect(409);
     await action(id, 'publish').expect(200);
-    expect(publicArticle((await details().expect(200)).body)).toMatchObject({ publishedAt: draft.createdAt });
+    expect(await publicArticle()).toMatchObject({ publishedAt: draft.createdAt });
   });
 
   it('conserve à la microseconde la date d’une archive lors d’une correction', async () => {
@@ -365,7 +373,7 @@ describe.skipIf(!isolatedUrl)('Administration des articles sur PostgreSQL isolé
         scheduledAt: status === 'SCHEDULED' ? new Date(Date.now() + 3600000) : null,
         versions: { create: { kind: 'WORKING', title: status, categories: { create: { categoryId: related.id } } } },
       } });
-      expect((await api().get(`${prefix}/articles/${invisible.id}/suggestions`).expect(200)).body).toEqual([]);
+      expect((await api().get(`${prefix}/articles/${invisible.id}/suggestions`).expect(200)).body).toEqual({ articles: [], medias: [] });
     }
     await prisma.$executeRaw`
       INSERT INTO article_tags (version_id, tag_id)
@@ -378,15 +386,17 @@ describe.skipIf(!isolatedUrl)('Administration des articles sur PostgreSQL isolé
     const first = await get(981).expect(200);
     const elapsed = performance.now() - started;
     const tie = [item(5).id, item(6).id].sort()[0];
-    expect((first.body as Row[]).map(row => row.id)).toEqual([item(2).id, item(3).id, item(4).id, tie]);
-    expect(first.body[0]).toMatchObject({ firstImageMediaId: image.id, categorieIds: [related.id] });
-    expect(Object.keys(first.body[0]).sort()).toEqual(['categorieIds', 'coverMediaId', 'firstImageMediaId', 'id', 'publishedAt', 'slug', 'titre']);
+    expect((first.body.articles as Row[]).map(row => row.id)).toEqual([item(2).id, item(3).id, item(4).id, tie]);
+    expect(first.body.articles[0]).toMatchObject({ firstImageMediaId: image.id, categorieIds: [related.id] });
+    expect(Object.keys(first.body.articles[0]).sort()).toEqual(['categorieIds', 'coverMediaId', 'firstImageMediaId', 'id', 'publishedAt', 'slug', 'titre']);
+    // Les médias des mini-cartes accompagnent la réponse, sans données d'administration.
+    expect(first.body.medias.map((media: { id: string }) => media.id)).toEqual([image.id]);
     expect((await get(981).expect(200)).body).toEqual(first.body);
-    expect((await get(999).expect(200)).body).toEqual([]);
+    expect((await get(999).expect(200)).body).toEqual({ articles: [], medias: [] });
     const unique = await prisma.tag.create({ data: { name: 'Duo', slug: 'duo-9e' } });
     await match(999, '2015-09-20', [], [unique.id]);
     await match(1000, '2015-09-20', [], [unique.id]);
-    expect((await get(999).expect(200)).body).toMatchObject([{ id: item(1000).id }]);
+    expect((await get(999).expect(200)).body.articles).toMatchObject([{ id: item(1000).id }]);
     console.info(`Suggestions sur ${publishedCount} articles : ${elapsed.toFixed(1)} ms, ${Buffer.byteLength(first.text)} octets.`);
   });
 

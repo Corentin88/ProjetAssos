@@ -277,7 +277,9 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
     await api().get(`/api/v1${path(carousel.id, 'view?slide=1')}`).expect(404);
     await api().get(`/api/v1${path(carousel.id, 'download?slide=1')}`).expect(200);
     await api().get(`/api/v1/media/${source.id}`).expect(404);
-    const published = await api().get('/api/v1/content').expect(200);
+    // Le détail public ne fournit que les médias affichés par l'article, jamais le PDF source.
+    const published = await api().get(`/api/v1/content/articles/${draft.body.slug}`).expect(200);
+    expect(published.body.medias.map(({ id }: { id: string }) => id).sort()).toEqual([image.id, preview.id].sort());
     const visual = published.body.medias.find(({ id }: { id: string }) => id === preview.id);
     expect(visual).toMatchObject({ fromPdf: true });
     expect(visual).not.toHaveProperty('sourcePdfId');

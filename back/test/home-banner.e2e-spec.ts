@@ -325,11 +325,9 @@ describe('Bannière et localisation (e2e HTTP)', () => {
       defaultArticleCoverId: first,
     }).expect(200);
     await carousel(20).expect(204);
-    const content = await api().get('/api/v1/content').expect(200);
-    expect(content.body).toMatchObject({
-      featuredSeconds: 20,
-      defaultArticleCoverId: first,
-    });
+    // Durée du carrousel sur l'accueil public, couverture par défaut dans les données communes.
+    expect((await api().get('/api/v1/content/home').expect(200)).body.featuredSeconds).toBe(20);
+    expect((await api().get('/api/v1/content/site').expect(200)).body.defaultArticleCoverId).toBe(first);
     expect((await api().get(publicEndpoint)).body.banner.photoSeconds).toBe(15);
     await api()
       .delete(`/api/v1/admin/content/media/${first}`)
@@ -339,7 +337,7 @@ describe('Bannière et localisation (e2e HTTP)', () => {
     await save({ defaultArticleCoverId: unknown }).expect(400);
     await save({ defaultArticleCoverId: null }).expect(200);
     expect(
-      (await api().get('/api/v1/content')).body.defaultArticleCoverId,
+      (await api().get('/api/v1/content/site')).body.defaultArticleCoverId,
     ).toBeNull();
   });
 

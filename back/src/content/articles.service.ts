@@ -269,30 +269,22 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       });
   }
 
-  async list(admin: boolean, client: Prisma.TransactionClient = this.prisma) {
-    const items = await client.article.findMany({
-      ...(admin
-        ? {}
-        : {
-            where: {
-              status: 'PUBLISHED',
-              versions: { some: { kind: 'PUBLISHED' } },
-            },
-          }),
-      include: admin
-        ? articleInclude
-        : {
-            ...articleInclude,
-            versions: {
-              ...articleInclude.versions,
-              where: { kind: 'PUBLISHED' },
-            },
-          },
-    });
+  /** Tous les articles, version de travail comprise (instantané d'administration). */
+  async list(client: Prisma.TransactionClient = this.prisma) {
+    const items = await client.article.findMany({ include: articleInclude });
     return items
       .filter((article) => article.versions.length)
-      .map((article) => present(article, admin))
+      .map((article) => present(article, true))
       .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime() || a.id.localeCompare(b.id));
+  }
+
+  /** Article publié présenté comme dans l'ancien instantané public (version publiée uniquement). */
+  async publishedBySlug(slug: string, client: Prisma.TransactionClient = this.prisma) {
+    const article = await client.article.findFirst({
+      where: { slug, status: 'PUBLISHED', versions: { some: { kind: 'PUBLISHED' } } },
+      include: { ...articleInclude, versions: { ...articleInclude.versions, where: { kind: 'PUBLISHED' } } },
+    });
+    return article ? present(article, false) : null;
   }
 
   async adminDetail(id: string) {

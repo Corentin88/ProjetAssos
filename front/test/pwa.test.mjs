@@ -163,7 +163,7 @@ test('le repli HTML est limité aux navigations publiques hors réseau', async (
   for (const path of ['', 'actualites/un-article']) {
     assert.equal(await (await navigate(scope + path)).text(), scope + offline)
   }
-  for (const path of ['api/v1/content', 'api/v1/auth/google/callback', '?code=fixture', 'mon-compte', 'admin',
+  for (const path of ['api/v1/content/site', 'api/v1/content/articles?q=fixture', 'api/v1/auth/google/callback', '?code=fixture', 'mon-compte', 'admin',
     'profil/123', 'reinitialiser-mot-de-passe', 'actualites/fichier.pdf', 'pwa/retry.js']) {
     assert.equal(navigate(scope + path), undefined, path)
   }

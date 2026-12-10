@@ -1,21 +1,22 @@
 import type { Article } from '../../types'
-import type { ArticleSuggestion } from '../../types'
+import type { ArticleSummary } from '../../lib/publicContent'
 import { resolveArticleListCover } from '../../lib/articleListCover'
 import { mediaUrl } from '../../lib/assets'
-import { db, publicContent } from '../../lib/contentStore'
+import { db, publicContent, publicMedia } from '../../lib/contentStore'
 import { firstArticleImage, getMedia, publicBlocks } from '../../lib/selectors'
 import { categoryIcons } from './categoryIcons'
 import { ContentImage } from './ContentImage'
 import { NeutralArticleVisual } from './NeutralArticleVisual'
 
 export function ArticleListVisual({ article, className, photoClassName = 'object-cover', admin = false }: {
-  article: Article | Pick<ArticleSuggestion, 'coverMediaId' | 'firstImageMediaId' | 'categorieIds'>
+  article: Article | Pick<ArticleSummary, 'coverMediaId' | 'firstImageMediaId' | 'categorieIds'>
   className: string
   photoClassName?: string
   admin?: boolean
 }) {
   const snapshot = admin ? db : publicContent
-  const findImage = (id: string) => snapshot.medias.find(media => media.id === id) ?? (admin ? getMedia(id) : undefined)
+  // Public : uniquement les médias reçus avec les réponses publiques (jamais ceux de l’administration).
+  const findImage = (id: string) => admin ? db.medias.find(media => media.id === id) ?? getMedia(id) : publicMedia(id)
   const { media, visual, pictogram } = resolveArticleListCover(
     {
       ...article,

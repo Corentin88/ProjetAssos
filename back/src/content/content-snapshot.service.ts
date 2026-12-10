@@ -6,12 +6,11 @@ import { categoryOrganizationRevision, categoryVisual } from './classification.s
 import { MediaService } from './media.service.js';
 
 /**
- * Instantané du contenu servi par GET /content (public, mis en cache) et GET /admin/content.
+ * Instantané d'administration servi par GET /admin/content (le site public utilise depuis le lot
+ * PERF-1 des réponses découpées, voir PublicArticlesService).
  * Articles, catégories, tags, médias et réglages d'accueil sont lus dans UNE transaction REPEATABLE READ :
  * toutes les lectures voient le même état de la base, si bien qu'un article ne peut pas référencer une
  * catégorie ou un média absent de la même réponse, même pendant des écritures concurrentes.
- * La vue publique omet les compteurs d'usage ; le visuel et la couverture par défaut d'une catégorie n'y
- * figurent que si elle contient un article visible (un visuel de type icône reste toujours publié).
  */
 @Injectable()
 export class ContentSnapshotService {
@@ -21,7 +20,7 @@ export class ContentSnapshotService {
     private readonly media: MediaService,
   ) {}
 
-  build(admin: boolean, metadataOnly = false) {
+  build(metadataOnly = false) {
     const { articles, media } = this;
     return this.prisma.$transaction(
       async (tx) => {
@@ -32,7 +31,7 @@ export class ContentSnapshotService {
           articles: { select: { version: { select: { articleId: true } } } },
           _count: { select: { media: true } },
         } as const;
-        const items = metadataOnly ? [] : await articles.list(admin, tx);
+        const items = metadataOnly ? [] : await articles.list(tx);
         const trashCount = metadataOnly ? await tx.article.count({
           where: { status: 'TRASHED', versions: { some: {} } },
         }) : undefined;
@@ -41,7 +40,7 @@ export class ContentSnapshotService {
           orderBy: { name: 'asc' },
         });
         const tags = await tx.tag.findMany({ select, orderBy: { name: 'asc' } });
-        const medias = await media.list(admin, tx);
+        const medias = await media.list(tx);
         const home = await tx.homeBanner.findUnique({
           where: { id: 1 },
           select: { defaultArticleCoverId: true, featuredSeconds: true },
@@ -50,26 +49,19 @@ export class ContentSnapshotService {
           id: item.id,
           nom: item.name,
           slug: item.slug,
-          ...(admin
-            ? {
-                articleCount: new Set(
-                  item.articles.map((a) => a.version.articleId),
-                ).size,
-                mediaCount: item._count.media,
-              }
-            : {}),
+          articleCount: new Set(item.articles.map((a) => a.version.articleId)).size,
+          mediaCount: item._count.media,
         });
-        const visibleCategories = new Set(items.flatMap(article => article.categorieIds));
         return {
           articles: items,
           trashCount,
-          categoryOrganizationRevision: admin ? categoryOrganizationRevision(categories) : undefined,
+          categoryOrganizationRevision: categoryOrganizationRevision(categories),
           categories: categories.map(item => ({
             ...classify(item),
             navigationGroup: item.navigationGroup,
             displayOrder: item.displayOrder,
-            visual: admin || visibleCategories.has(item.id) || item.icon ? categoryVisual(item) : null,
-            defaultCoverMediaId: admin || visibleCategories.has(item.id) ? item.defaultCoverMediaId : null,
+            visual: categoryVisual(item),
+            defaultCoverMediaId: item.defaultCoverMediaId,
           })),
           tags: tags.map(classify),
           medias,

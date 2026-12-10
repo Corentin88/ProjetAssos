@@ -2,17 +2,20 @@ import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
 import type { Article, Block, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import type { CategoryArrangement } from './categoryOrganization'
-import { ApiError, apiUrl, authErrorMessage, protectedRequest } from './auth'
+import { ApiError, authErrorMessage, protectedRequest } from './auth'
+import { invalidatePublicContent } from './publicContent'
 import { setContent, setContentError, useDbVersion } from './contentStore'
 import { clearProtectedImages } from './protectedImages'
 import type { ContentSnapshot } from './contentStore'
 import { imageTransferTimeoutMs } from './imageFiles'
 import { useResource } from './community'
 
-type Scope = 'public' | 'admin'
-const requests = { public: 0, admin: 0 }
-const current: Record<Scope, Promise<ContentSnapshot | undefined> | undefined> = { public: undefined, admin: undefined }
-const loadedAt = { public: 0, admin: 0 }
+// Le contenu public est chargé par ressources découpées (publicContent.ts) ; ce module ne garde
+// que les métadonnées d’administration.
+type Scope = 'admin'
+const requests = { admin: 0 }
+const current: Record<Scope, Promise<ContentSnapshot | undefined> | undefined> = { admin: undefined }
+const loadedAt = { admin: 0 }
 
 export function ensureContent(scope: Scope) {
   if (current[scope]) return current[scope]
@@ -23,12 +26,7 @@ export function loadContent(scope: Scope) {
   const revision = ++requests[scope]
   const task = (async () => {
     try {
-      const data = scope === 'admin'
-        ? await protectedRequest<ContentSnapshot>('/admin/content?metadata=1')
-        : await fetch(apiUrl('/content'), { signal: AbortSignal.timeout(20000) }).then(async response => {
-          if (!response.ok) throw new Error()
-          return await response.json() as ContentSnapshot
-        })
+      const data = await protectedRequest<ContentSnapshot>('/admin/content?metadata=1')
       if (revision === requests[scope]) {
         loadedAt[scope] = Date.now()
         setContent(scope, data)
@@ -37,7 +35,7 @@ export function loadContent(scope: Scope) {
     } catch (error) {
       if (revision !== requests[scope]) return
       loadedAt[scope] = 0
-      if (scope === 'admin' && error instanceof ApiError && [401, 403].includes(error.status)) setContent('admin')
+      if (error instanceof ApiError && [401, 403].includes(error.status)) setContent('admin')
       setContentError(scope)
     } finally {
       if (revision === requests[scope]) current[scope] = undefined
@@ -89,10 +87,8 @@ async function mutate<T>(path: string, method: string, body?: object, timeoutMs?
 }
 
 export function refreshAfterAdminChange() {
-  // La prochaine navigation publique recharge l’instantané, sans le transférer à chaque action admin.
-  requests.public += 1
-  current.public = undefined
-  loadedAt.public = 0
+  // Les pages publiques relisent leurs ressources à leur prochain affichage, sans transfert immédiat.
+  invalidatePublicContent()
   return loadContent('admin')
 }
 

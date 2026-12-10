@@ -125,6 +125,10 @@ function storage() {
         return article;
       }),
       findUnique: vi.fn(() => article),
+      // Lecture publique par slug : article publié avec une version publiée uniquement.
+      findFirst: vi.fn(({ where }) =>
+        where.slug === article.slug && article.status === 'PUBLISHED' && version.kind === 'PUBLISHED' ? article : null,
+      ),
       findMany: vi.fn(({ where }) =>
         where && article.status !== 'PUBLISHED' ? [] : [article],
       ),
@@ -392,9 +396,15 @@ describe('Visuels de catégories et blocs article (e2e)', () => {
       .set('Authorization', authorization)
       .send({ action: 'cancel-schedule' })
       .expect(200);
-    const hidden = await api().get('/api/v1/content').expect(200);
-    expect(hidden.body.articles).toEqual([]);
-    expect(hidden.body.categories[0].visual).toBeNull();
+    // Données communes simulées : la catégorie ne contient un article visible qu'une fois celui-ci publié.
+    const site = async () => {
+      db.tx.$queryRaw.mockImplementation((query?: TemplateStringsArray) => Promise.resolve(
+        query?.join('').includes('article_categories') && db.tx.article.findUnique().status === 'PUBLISHED'
+          ? [{ id: categoryId }] : []));
+      return api().get('/api/v1/content/site').expect(200);
+    };
+    await api().get('/api/v1/content/articles/fete').expect(404);
+    expect((await site()).body.categories[0].visual).toBeNull();
     await api()
       .delete(`${adminUrl}/media/${mediaOne}`)
       .set('Authorization', authorization)
@@ -405,32 +415,15 @@ describe('Visuels de catégories et blocs article (e2e)', () => {
       .set('Authorization', authorization)
       .send({ action: 'publish' })
       .expect(200);
-    const publicContent = await api().get('/api/v1/content').expect(200);
-    expect(publicContent.body.articles[0].blocks[1].slides).toEqual(
-      slides.toReversed(),
-    );
-    expect(publicContent.body.categories[0].visual).toEqual({
-      mediaId: mediaTwo,
-    });
-    expect(db.tx.media.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          OR: expect.arrayContaining([
-            {
-              articleBlockImages: {
-                some: {
-                  block: {
-                    version: {
-                      kind: 'PUBLISHED',
-                      article: { status: 'PUBLISHED' },
-                    },
-                  },
-                },
-              },
-            },
-          ]),
-        }),
-      }),
-    );
+    const published = await api().get('/api/v1/content/articles/fete').expect(200);
+    expect(published.body.article.blocks[1].slides).toEqual(slides.toReversed());
+    // Seuls les médias affichés par l'article sont demandés, par identifiant.
+    expect(db.tx.media.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: expect.arrayContaining([mediaOne, ...slides.map(slide => slide.mediaId)]) } }),
+    }));
+    expect((await site()).body.categories[0].visual).toEqual({ mediaId: mediaTwo });
+    expect(db.tx.media.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: [mediaTwo] } }),
+    }));
   });
 });

@@ -15,7 +15,7 @@ export const tags = [
   { name: 'Sessions', description: 'Sessions ouvertes du compte connecté, échéances et activité.' },
   { name: 'Profils', description: 'Profil du compte connecté, avatar et profils publics.' },
   { name: 'Comptes', description: 'Administration des comptes : invitations, rôles, statuts, suppressions.' },
-  { name: 'Contenu public', description: 'Instantané du site public, suggestions et images publiques.' },
+  { name: 'Contenu public', description: 'Données communes, accueil, liste et recherche, articles publiés, suggestions et images publiques.' },
   { name: 'Articles', description: 'Rédaction, publication et carrousel des articles (administration).' },
   { name: 'Catégories et étiquettes', description: 'Classification des articles (administration).' },
   { name: 'Commentaires', description: 'Commentaires des articles et modération.' },
@@ -108,6 +108,14 @@ const journalActor: ParamDoc = {
   required: false,
   schema: { anyOf: [{ type: 'string', format: 'uuid' }, { type: 'string', enum: ['none'] }] },
 };
+/** Réponses publiques découpées : revalidation systématique et réponse 304 si rien n'a changé. */
+const publicRevalidation =
+  'Seul le contenu publié est renvoyé. Réponse `Cache-Control: no-cache` avec un ETag : le navigateur ' +
+  'revalide chaque lecture et reçoit 304 sans corps si le contenu n’a pas changé.';
+const publicCacheHeaders = {
+  ETag: { description: 'Empreinte de la réponse, à renvoyer dans If-None-Match.', schema: { type: 'string' } },
+  'Cache-Control': { description: '`no-cache` : réponse réutilisable après revalidation.', schema: { type: 'string' } },
+} as const;
 const etag = {
   ETag: { description: 'Empreinte du fichier, à renvoyer dans If-None-Match.', schema: { type: 'string' } },
 } as const;
@@ -432,19 +440,49 @@ export const routeDocs: Record<string, RouteDoc> = {
   },
 
   // ─── Contenu public ─────────────────────────────────────────────────────────
-  PublicContentController_content: {
+  PublicContentController_site: {
     tag: 'Contenu public',
-    summary: 'Instantané du site public',
+    summary: 'Données communes du site public',
     description:
-      'Articles publiés, catégories, étiquettes, réglages de l’accueil et carrousel, lus dans un même instantané ' +
-      'cohérent et mis en cache côté serveur jusqu’à la prochaine modification.',
-    ok: json('Instantané du contenu public.'),
+      'Catégories, étiquettes, années de publication, catégories contenant un article publié, couverture ' +
+      'par défaut et médias correspondants. ' + publicRevalidation,
+    ok: { ...json('Données communes du site public.'), headers: publicCacheHeaders },
+    errors: { 304: 'Données inchangées depuis la dernière lecture (If-None-Match).' },
+  },
+  PublicContentController_home: {
+    tag: 'Contenu public',
+    summary: 'Accueil public',
+    description:
+      'Six derniers articles publiés, articles du carrousel (sélection complétée par les plus récents), durée ' +
+      'd’affichage et médias des cartes. ' + publicRevalidation,
+    ok: { ...json('Cartes de l’accueil.'), headers: publicCacheHeaders },
+    errors: { 304: 'Accueil inchangé depuis la dernière lecture (If-None-Match).' },
+  },
+  PublicContentController_list: {
+    tag: 'Contenu public',
+    summary: 'Liste paginée et recherche des articles publiés',
+    description:
+      'Recherche dans le titre, le contenu, l’auteur, les catégories et les étiquettes (sans distinction de casse, ' +
+      'accents respectés), filtres par année, période (jours civils Europe/Paris), catégorie et étiquette, tri et ' +
+      'pagination (12 cartes par défaut). Une page au-delà de la dernière est ramenée à la dernière. Chaque carte ' +
+      'contient l’extrait et les identifiants de ses médias, fournis dans `medias`. ' + publicRevalidation,
+    ok: { ...json('Page de cartes d’articles, total et nombre de pages.'), headers: publicCacheHeaders },
+    errors: { 304: 'Page inchangée depuis la dernière lecture (If-None-Match).' },
+  },
+  PublicContentController_article: {
+    tag: 'Contenu public',
+    summary: 'Article publié',
+    description:
+      'Version publiée d’un article et ses seuls médias (couverture, images, carrousels). ' + publicRevalidation,
+    params: { slug: { description: 'Slug de l’article.' } },
+    ok: { ...json('Article publié et médias affichés.'), headers: publicCacheHeaders },
+    errors: { 304: 'Article inchangé depuis la dernière lecture (If-None-Match).', 404: 'Article introuvable ou non publié.' },
   },
   PublicContentController_suggested: {
     tag: 'Contenu public',
     summary: 'Articles suggérés',
     params: { id: uuidOf('de l’article') },
-    ok: list('Articles publiés proches de l’article.'),
+    ok: json('Articles publiés proches de l’article (`articles`) et médias de leurs cartes (`medias`).'),
     errors: { 404: 'Article introuvable ou non publié.' },
   },
   PublicContentController_image: {

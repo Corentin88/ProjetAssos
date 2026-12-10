@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Clock, Facebook, Instagram, Mail, MapPin, Phone, Send, Youtube } from 'lucide-react'
-import type { AssociationPage as AssociationData, Coordonnees } from '../../types'
+import type { AssociationPage as AssociationData, Coordonnees, Media } from '../../types'
+import { updatePublicContent, useDbVersion } from '../../lib/contentStore'
 import { sendContact, useResource } from '../../lib/community'
 import { authErrorMessage } from '../../lib/auth'
 import { BlockRenderer } from '../../components/content/BlockRenderer'
@@ -204,7 +205,12 @@ export function Contact() {
 // Page « L'association » rendue depuis le contenu administrable (§32, §33).
 export function AssociationPage() {
   usePublicPageView('ASSOCIATION')
-  const { data: association, error: erreurAssociation } = useResource<AssociationData>('/association')
+  useDbVersion()
+  const { data: association, error: erreurAssociation } = useResource<AssociationData & { medias?: Media[] }>('/association')
+  // La réponse transporte les seuls médias de la présentation : ils sont enregistrés avant l’affichage.
+  useLayoutEffect(() => {
+    if (association?.medias?.length) updatePublicContent({}, association.medias)
+  }, [association])
 
   return (
     <>

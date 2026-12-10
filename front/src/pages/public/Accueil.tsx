@@ -3,9 +3,8 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, Newspaper, Search, SlidersHorizontal } from 'lucide-react'
-import { publicContent, useDb } from '../../lib/contentStore'
-import { articlesDuCarrousel } from '../../lib/carousel'
-import { publishedArticles } from '../../lib/selectors'
+import { borneRecherche, homeContentPath, longueurMaxRecherche, usePublicResource } from '../../lib/publicContent'
+import type { HomeContent } from '../../lib/publicContent'
 import { ArticleCarousel } from '../../components/content/ArticleCarousel'
 import { ArticleCard } from '../../components/content/ArticleCard'
 import { ArticleCategories } from '../../components/content/ArticleCategories'
@@ -14,7 +13,7 @@ import { EmptyState } from '../../components/ui/feedback'
 import { mediaUrl } from '../../lib/assets'
 import { useScrollMemory } from '../../hooks/common'
 import { useResource } from '../../lib/community'
-import { defaultBanner } from '../../lib/homeBanner'
+import { defaultBanner, defaultFeaturedSeconds } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
 import { usePublicPageView } from '../../lib/traffic'
@@ -23,14 +22,15 @@ import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage 
 /** Accueil (§26) : présentation, recherche, catégories, carrousel et dernières actualités. */
 export function Accueil() {
   usePublicPageView('HOME')
-  useDb()
   useScrollMemory('accueil')
   const navigate = useNavigate()
   const utilisateur = useCurrentUser()
 
-  const articles = publishedArticles()
-  const derniers = articles.slice(0, 6)
-  const aLaUne = articlesDuCarrousel(articles)
+  // Six derniers articles et carrousel (sélection complétée par les récents) calculés par l’API ;
+  // ContentGate attend cette ressource avant le premier affichage.
+  const { data: accueil } = usePublicResource<HomeContent>(homeContentPath)
+  const derniers = accueil?.recents ?? []
+  const aLaUne = accueil?.carrousel ?? []
   const [recherche, setRecherche] = useState('')
   const criteres = new URLSearchParams()
   if (recherche.trim()) criteres.set('q', recherche.trim())
@@ -110,7 +110,8 @@ export function Accueil() {
               name="q"
               type="search"
               value={recherche}
-              onChange={e => setRecherche(e.target.value)}
+              maxLength={longueurMaxRecherche}
+              onChange={e => setRecherche(borneRecherche(e.target.value))}
               placeholder="Rechercher un article"
               className="min-w-0"
             />
@@ -134,7 +135,7 @@ export function Accueil() {
       {aLaUne.length > 0 ? (
         <section aria-labelledby="titre-une">
           <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
-          <ArticleCarousel articles={aLaUne} seconds={publicContent.featuredSeconds} />
+          <ArticleCarousel articles={aLaUne} seconds={accueil?.featuredSeconds ?? defaultFeaturedSeconds} />
         </section>
       ) : null}
 

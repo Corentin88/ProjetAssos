@@ -387,6 +387,68 @@ export class MediaDto extends NamedDto {
   decorative?: boolean;
 }
 
+const civilDay = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const optional = (_dto: object, value: unknown) => value !== undefined;
+const integerParam = ({ value }: { value: unknown }) => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+
+/**
+ * Liste publique des articles (§24, §25) : mêmes paramètres que l'adresse de la page des actualités.
+ * `cat` et `tag` restent des textes libres : un identifiant inconnu ou mal formé donne une liste vide,
+ * comme l'ancienne recherche du navigateur, au lieu d'une erreur.
+ */
+export class PublicArticlesQuery {
+  @ValidateIf(optional)
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[^\p{Cc}]*$/u)
+  q?: string;
+
+  @ValidateIf(optional)
+  @IsString()
+  @MaxLength(10)
+  annee?: string;
+
+  @ValidateIf(optional)
+  @Matches(civilDay)
+  du?: string;
+
+  @ValidateIf(optional)
+  @Matches(civilDay)
+  au?: string;
+
+  @ValidateIf(optional)
+  @IsString()
+  @MaxLength(100)
+  cat?: string;
+
+  @ValidateIf(optional)
+  @IsString()
+  @MaxLength(100)
+  tag?: string;
+
+  @ValidateIf(optional)
+  @IsIn(['date', 'titre', 'auteur'])
+  tri?: 'date' | 'titre' | 'auteur';
+
+  @ValidateIf(optional)
+  @IsIn(['croissant', 'decroissant'])
+  ordre?: 'croissant' | 'decroissant';
+
+  @ValidateIf(optional)
+  @Transform(integerParam)
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  page?: number;
+
+  @ValidateIf(optional)
+  @Transform(integerParam)
+  @IsInt()
+  @Min(1)
+  @Max(48)
+  limit?: number;
+}
+
 export class MediaLibraryQuery {
   @ValidateIf((_dto, value) => value !== undefined)
   @IsUUID()
