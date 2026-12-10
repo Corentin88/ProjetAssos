@@ -59,7 +59,7 @@ describe('Quota en mémoire', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('compte les lectures d’images dans un quota distinct du quota général (AN-01)', () => {
+  it('compte les lectures d’images dans un quota distinct du quota général', () => {
     const limit = new HttpRequestLimit();
     const id = '0b7c5d0e-7a52-4d9f-9a8a-0d6b8a3c2f11';
     // 600 miniatures pour une même IP : le quota général reste intact pour les autres appels de l’API.

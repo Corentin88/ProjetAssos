@@ -17,12 +17,18 @@ import {
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 
+/**
+ * Notifications de l'utilisateur connecté. Chaque requête est filtrée sur `userId` : un identifiant
+ * appartenant à un autre compte répond 404, sans révéler son existence.
+ */
 @Controller('me/notifications')
 @UseGuards(AccessGuard, BrowserOriginGuard)
 export class NotificationsController {
   constructor(private readonly prisma: PrismaService) {}
   @Get()
   async list(@CurrentUser() actor: Principal) {
+    // Durée de conservation d'un an (cahier des charges). L'horloge de PostgreSQL est la même que celle
+    // de la purge (DataRetentionService) : une notification en attente de purge n'est déjà plus listée.
     const [period] = await this.prisma.$queryRaw<
       { since: Date }[]
     >`SELECT now() - INTERVAL '1 year' AS since`;
@@ -47,6 +53,8 @@ export class NotificationsController {
       texte: n.message,
       at: n.createdAt,
       lue: n.isRead,
+      // Lien seulement vers un contenu encore public : article publié, et ancre vers un commentaire
+      // uniquement s'il est toujours visible.
       link:
         n.article?.status === 'PUBLISHED'
           ? `/actualites/${n.article.slug}${n.comment?.status === 'PUBLISHED' ? `#commentaire-${n.comment.id}` : ''}`

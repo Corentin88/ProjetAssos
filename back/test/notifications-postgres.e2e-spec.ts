@@ -6,7 +6,7 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { hashPassword } from '../src/auth/auth.service.js';
-import { AuthRetentionService } from '../src/auth/auth-retention.service.js';
+import { DataRetentionService } from '../src/data-retention.service.js';
 import { SessionService } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
@@ -354,7 +354,7 @@ describe.skipIf(!isolatedUrl)('Notifications sur PostgreSQL isolé', () => {
       expect(visible).not.toContain(twoYears);
 
       const before = await businessCounts();
-      const retention = app.get(AuthRetentionService);
+      const retention = app.get(DataRetentionService);
       await retention['purge']();
       const remaining = async () => (await stored(owner.id)).map(item => item.id).sort();
       expect(await remaining()).toEqual([almost, recent.id].sort());

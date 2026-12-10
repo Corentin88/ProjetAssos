@@ -13,7 +13,7 @@ import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { testRuntimeConfig } from './support/runtime-config.js';
 
-const isolatedUrl = process.env.PROJETASSOS_2B3_TEST_DATABASE_URL;
+const isolatedUrl = process.env.PROJETASSOS_ACCOUNT_TRANSITIONS_TEST_DATABASE_URL;
 const auth = '/api/v1/auth';
 const users = '/api/v1/users';
 const profile = '/api/v1/profiles/me';
@@ -36,8 +36,8 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
 
   beforeAll(async () => {
     const databaseUrl = new URL(isolatedUrl!);
-    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_2b3_test')
-      throw new Error('Cette suite exige la base locale jetable projetassos_2b3_test.');
+    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_account_transitions_test')
+      throw new Error('Cette suite exige la base locale jetable projetassos_account_transitions_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue(testRuntimeConfig({
         databaseUrl, jwtSecret: randomBytes(32).toString('hex'), frontOrigin, apiOrigin, trustProxyIp,
@@ -308,7 +308,7 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
   });
 
   // ------------------------------------------------------------------
-  // Phase 7B.2 : renvoi d'invitation (AN-09) et notification de retrait d'avatar (AN-10).
+  // Renvoi d'invitation et notification de retrait d'avatar.
   // Chaque appel utilise une IP de recette distincte pour ne pas consommer le quota d'authentification des autres tests.
   // ------------------------------------------------------------------
   describe('7B.2 — invitations et avatars', () => {

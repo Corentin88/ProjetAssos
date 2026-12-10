@@ -54,7 +54,7 @@ function ftyp(major: string, ...compatible: string[]) {
   return Buffer.concat([box, Buffer.alloc(32)]);
 }
 
-describe('Contrôle des images importées (AN-07)', () => {
+describe('Contrôle des images importées', () => {
   it('distingue fichier vide, format refusé et fichier endommagé', async () => {
     const empty = await rejection(openImageInput(Buffer.alloc(0), library));
     expect(empty.getStatus()).toBe(HttpStatus.BAD_REQUEST);
@@ -267,7 +267,7 @@ describe('Ressources et affichage des images animées (IMG-07, IMG-09)', () => {
   });
 });
 
-describe('Limite propre aux AVIF fixes (lot 3, ajustement)', () => {
+describe('Limite propre aux AVIF fixes', () => {
   // Aplat de couleur à l'effort minimal : encodage rapide, seules les métadonnées sont lues ensuite.
   const avif = (width: number, height: number) =>
     sharp({ create: { width, height, channels: 4, background: { r: 10, g: 80, b: 40, alpha: 0.5 } } }).avif({ effort: 0 }).toBuffer();

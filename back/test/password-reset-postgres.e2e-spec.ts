@@ -13,7 +13,7 @@ import { AccountsService } from '../src/users/accounts.service.js';
 const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
 vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail }) }));
 
-const isolatedUrl = process.env.PROJETASSOS_2B1_TEST_DATABASE_URL;
+const isolatedUrl = process.env.PROJETASSOS_PASSWORD_RESET_TEST_DATABASE_URL;
 const route = '/api/v1/auth/password/forgot';
 
 describe.skipIf(!isolatedUrl)('Récupération avec PostgreSQL isolé et SMTP simulé', () => {
@@ -23,8 +23,8 @@ describe.skipIf(!isolatedUrl)('Récupération avec PostgreSQL isolé et SMTP sim
 
   beforeAll(async () => {
     const databaseUrl = new URL(isolatedUrl!);
-    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_2b1_test')
-      throw new Error('Cette suite exige la base locale jetable projetassos_2b1_test.');
+    if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_password_reset_test')
+      throw new Error('Cette suite exige la base locale jetable projetassos_password_reset_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue({
         databaseUrl, jwtSecret: randomBytes(32).toString('hex'),

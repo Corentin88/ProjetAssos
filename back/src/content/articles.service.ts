@@ -21,7 +21,8 @@ import {
   blockTypes,
 } from './content.dto.js';
 import { editorialDate, effectiveArticleDate, effectiveArticleDateSql } from './article-date.js';
-import { contentLog, contentSlug, lockAdmin } from './content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog, contentSlug } from './content.shared.js';
 import { initialHomeBanner } from './home-settings.js';
 import { ContentInputError } from './content-input.error.js';
 import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';

@@ -19,6 +19,16 @@ const refusals: Record<number, string> = {
 // Motif 7 (validation.PAGES) : aperçu de plus de 200 pages, refus métier distinct des motifs de sécurité.
 const pageLimit = 7;
 
+/**
+ * Analyse (et, si `convert`, conversion en PDF d'aperçu) d'un document bureautique par le worker isolé.
+ *
+ * Le worker s'exécute dans un conteneur séparé, sans réseau, joint par une socket Unix : un document
+ * malveillant n'est jamais ouvert par l'API. Protocole binaire minimal, une requête par connexion :
+ * - requête : `PD01`, mode (1 analyse, 2 conversion), extension sur 4 octets, longueur (uint32), contenu ;
+ * - réponse : `PD01`, statut (0 succès, 1 refus avec un octet de motif, 2 erreur), longueur, données.
+ * Toute réponse inattendue, tout dépassement de délai ou de taille devient « indisponible » (503) :
+ * l'API ne fait jamais confiance au worker au-delà de ce contrat.
+ */
 export async function inspectDocument(data: Buffer, extension: DocumentExtension, convert = false) {
   const unavailable = () => new ServiceUnavailableException('Le traitement documentaire est indisponible.');
   if (!documentWorkerSocket) throw unavailable();

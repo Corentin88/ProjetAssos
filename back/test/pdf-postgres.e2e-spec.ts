@@ -223,7 +223,7 @@ describe.skipIf(!databaseUrl)('Bloc PDF sur PostgreSQL réel (e2e)', () => {
   it('conserve le PDF source des visuels et contrôle les accès de chaque bloc publié', async () => {
     const makeMedia = (type: 'IMAGE' | 'PDF', previewOfId?: string) => prisma.media.create({
       data: {
-        // Noms distincts : la source et l'image libre sont soumises à l'unicité des noms (lot 4).
+        // Noms distincts : la source et l'image libre sont soumises à l'unicité des noms (voir media-names.ts).
         name: `Visuel de recette ${randomUUID()}`, type, format: type === 'PDF' ? 'PDF' : 'PNG',
         path: `content/${randomUUID()}.${type === 'PDF' ? 'pdf' : 'png'}`,
         sizeBytes: 1, previewOfId,

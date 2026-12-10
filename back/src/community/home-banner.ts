@@ -32,7 +32,8 @@ import {
 } from '../auth/access.guard.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
-import { contentLog, lockAdmin } from '../content/content.shared.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { contentLog } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
 import { animatedImagePaths } from '../content/animated-image.js';

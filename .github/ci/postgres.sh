@@ -5,6 +5,14 @@ container=${1:?Indiquer le conteneur PostgreSQL temporaire}
 port=${2:?Indiquer le port PostgreSQL temporaire}
 : "${APP_DB_PASSWORD:?}" "${MIGRATOR_DB_PASSWORD:?}"
 
+# Suites PostgreSQL isolées (back/test/*-postgres.e2e-spec.ts).
+# Chaque suite a SA base jetable, créée ici et migrée comme en production, puis reçoit son URL par
+# PROJETASSOS_<VARIABLE>_TEST_DATABASE_URL (compte API restreint). Sans cette variable, la suite est ignorée ;
+# avec une autre base que la sienne sur 127.0.0.1, elle refuse de s'exécuter : aucune suite ne peut
+# écrire dans une base de développement. Ajouter une suite = ajouter une ligne au tableau BASES ci-dessous.
+# Les variables *_FIXTURE_DATABASE_URL donnent le compte propriétaire du schéma aux suites qui installent
+# des déclencheurs de test (injection de pannes).
+
 cd "$(dirname "$0")/../../back"
 
 # Évite d'exécuter la préparation sur un service de développement ou de production.
@@ -61,23 +69,23 @@ SQL
 
   export "PROJETASSOS_${variable}_TEST_DATABASE_URL=$app_url"
   case "$variable" in
-    ACID|R02) export "PROJETASSOS_${variable}_FIXTURE_DATABASE_URL=$migrator_url" ;;
+    ACID|CONTACT_REPLY) export "PROJETASSOS_${variable}_FIXTURE_DATABASE_URL=$migrator_url" ;;
   esac
   suites+=("test/$suite.e2e-spec.ts")
 done 3<<'BASES'
-account-transitions-postgres 2B3 projetassos_2b3_test
+admin-operations-postgres ADMIN_OPERATIONS projetassos_admin_operations_test
+account-transitions-postgres ACCOUNT_TRANSITIONS projetassos_account_transitions_test
 admin-statistics-postgres STATISTICS projetassos_statistics_test
+articles-admin-postgres ARTICLES_ADMIN projetassos_articles_admin_test
 acid-postgres ACID projetassos_acid_test
-contact-reply-postgres R02 projetassos_r02_diagnostic
+contact-reply-postgres CONTACT_REPLY projetassos_contact_reply_test
 decorations-postgres DECORATIONS projetassos_decorations_test
 media-names-postgres MEDIA_NAMES projetassos_media_names_test
-lot8-postgres LOT8 projetassos_lot8_test
 notifications-postgres NOTIFICATIONS projetassos_notifications_test
-password-reset-postgres 2B1 projetassos_2b1_test
+password-reset-postgres PASSWORD_RESET projetassos_password_reset_test
 pdf-postgres PDF projetassos_pdf_diagnostic
 session-policy-postgres SESSION_POLICY projetassos_session_policy_test
 public-content-volume-postgres VOLUME projetassos_volume_test
-v1b-postgres V1B projetassos_v1b_diagnostic
 BASES
 
 npm run test:e2e -- "${suites[@]}" \

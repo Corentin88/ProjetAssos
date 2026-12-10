@@ -15,7 +15,7 @@ import { PrismaService } from '../src/prisma/prisma.module.js';
 import { openStoredFile, writeStoredFileDurably } from '../src/stored-file.js';
 import { testRuntimeConfig } from './support/runtime-config.js';
 
-// Contrôles d'unicité des noms (lot 4) : aucun homonyme dans ces scénarios simulés.
+// Contrôles d'unicité des noms (voir media-names.ts) : aucun homonyme dans ces scénarios simulés.
 const nameCheck = (query?: TemplateStringsArray) => Boolean(query?.join('').includes('lower(btrim('));
 
 vi.mock('node:fs/promises', async (importOriginal) => ({

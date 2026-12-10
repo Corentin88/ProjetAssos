@@ -7,16 +7,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AppModule } from '../src/app.module.js';
 import { TrafficService, trafficDay, trafficPeriodStart } from '../src/admin/traffic.js';
 import { SessionService } from '../src/auth/session.service.js';
-import { AuthRetentionService } from '../src/auth/auth-retention.service.js';
+import { DataRetentionService } from '../src/data-retention.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 
-const isolatedUrl = process.env.PROJETASSOS_V1B_TEST_DATABASE_URL;
+const isolatedUrl = process.env.PROJETASSOS_ADMIN_OPERATIONS_TEST_DATABASE_URL;
 const origin = 'http://localhost:5173';
 const apiPrefix = '/api/v1';
 
-describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
+describe.skipIf(!isolatedUrl)('Opérations d’administration sur PostgreSQL isolé', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let sessions: SessionService;
@@ -30,8 +30,8 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
 
   beforeAll(async () => {
     const database = new URL(isolatedUrl!);
-    if (database.hostname !== '127.0.0.1' || database.pathname !== '/projetassos_v1b_diagnostic')
-      throw new Error('Utiliser exclusivement la base locale jetable projetassos_v1b_diagnostic.');
+    if (database.hostname !== '127.0.0.1' || database.pathname !== '/projetassos_admin_operations_test')
+      throw new Error('Utiliser exclusivement la base locale jetable projetassos_admin_operations_test.');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RuntimeConfig).useValue({
         databaseUrl: database, jwtSecret: randomBytes(32).toString('hex'),
@@ -219,7 +219,7 @@ describe.skipIf(!isolatedUrl)('Recette V1B sur PostgreSQL isolé', () => {
     await traffic.record({ page: 'ASSOCIATION', newVisit: true, consent: true }, expired);
     await traffic.record({ page: 'ASSOCIATION', newVisit: true, consent: true }, retained);
     expect(await count(expired)).toBe(1);
-    const retention = new AuthRetentionService(prisma);
+    const retention = new DataRetentionService(prisma);
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       retention.onModuleInit();

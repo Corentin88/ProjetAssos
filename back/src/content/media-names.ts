@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 
 /**
- * Unicité des noms dans la médiathèque (lot 4).
+ * Unicité des noms dans la médiathèque.
  * - Un nom de média est unique par emplacement : un dossier, ou la racine (folder_id NULL).
  * - Un nom de dossier est unique sous un même parent, la racine comprise (parent_id NULL).
  * - Comparaison insensible à la casse et aux espaces de début et de fin : lower(btrim(name)).
