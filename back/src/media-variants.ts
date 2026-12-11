@@ -1,4 +1,4 @@
-// Commande ponctuelle de maintenance des déclinaisons d'images (lot PERF-2) :
+// Commande ponctuelle de maintenance des déclinaisons WebP des images publiques (content-variants) :
 //   node dist/src/media-variants.js                      inventaire en lecture seule (par défaut)
 //   node dist/src/media-variants.js --generate --limit=N génère au plus N déclinaisons manquantes
 //   node dist/src/media-variants.js --purge              supprime les déclinaisons orphelines et temporaires

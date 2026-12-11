@@ -82,7 +82,7 @@ function parseTrack(file: Buffer) {
     const segments: GpxPoint[][] = [];
     let segment: GpxPoint[] | undefined;
     const names = new Map<string, string>();
-    // Informations présentes dans les octets d'origine mais absentes de la carte (SEC-014).
+    // Informations présentes dans les octets d'origine mais absentes de la carte publique (données personnelles possibles).
     const metadata = { times: false, author: false, creator: '', waypoints: 0, notes: false, extensions: false };
     let content = '';
     let namespace = '';

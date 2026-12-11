@@ -3,7 +3,7 @@ import { lazy, Suspense } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Lot PERF-4 : pages chargées à la demande. Chaque route doit toujours afficher sa page (ou la redirection
+// Pages chargées à la demande. Chaque route doit toujours afficher sa page (ou la redirection
 // prévue par les gardes), avec un état de chargement accessible. Un module introuvable (fenêtre restée sur un
 // build précédent) aboutit à un écran de récupération, jamais à une page blanche ni à un rechargement imposé.
 

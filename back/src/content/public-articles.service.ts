@@ -28,7 +28,7 @@ type SummaryRow = {
 };
 
 /**
- * Contenu public découpé (lot PERF-1) : données communes du site, accueil, liste paginée avec
+ * Contenu public découpé : données communes du site, accueil, liste paginée avec
  * recherche, détail d'un article. Chaque réponse est lue dans une transaction REPEATABLE READ,
  * comme l'ancien instantané : un article ne référence jamais une catégorie, un tag ou un média
  * absent de la même réponse. Seuls les articles publiés (statut et version publiés) sont lus.

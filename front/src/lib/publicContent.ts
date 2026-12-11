@@ -1,5 +1,5 @@
 // ============================================================
-// Contenu public découpé (PERF-1) : données communes du site, accueil, liste paginée avec
+// Contenu public découpé : données communes du site, accueil, liste paginée avec
 // recherche côté serveur, détail d’un article. Chaque ressource est mise en cache par chemin :
 // - une requête en cours est partagée entre ses lecteurs (pas de doublon) ;
 // - une ressource lue depuis moins de 15 s n’est pas redemandée ; au-delà, elle reste affichée

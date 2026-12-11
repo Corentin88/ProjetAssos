@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Lot PERF-2 : déclinaisons d'images (srcset), attente de la bannière d'accueil et lecteur PDF différé.
+// Déclinaisons d'images (srcset), attente de la bannière d'accueil et lecteur PDF différé.
 
 type Pending = { url: string; resolve: (response: Response) => void; reject: () => void }
 let pending: Pending[] = []

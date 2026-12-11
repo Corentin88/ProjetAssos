@@ -4,9 +4,7 @@ import { effectiveArticleDateSql } from './article-date.js';
 /**
  * Requêtes SQL de la liste et de la recherche publiques des articles.
  *
- * Jusqu'au lot PERF-1, la recherche était faite dans le navigateur sur l'instantané complet
- * (front/src/lib/selectors.ts, `articleText` + `searchArticles`). Elle est désormais exécutée par
- * PostgreSQL avec EXACTEMENT la même sémantique, sans index dédié ni migration :
+ * La recherche est exécutée par PostgreSQL avec la sémantique suivante, sans index dédié ni migration :
  * - document = [titre, texte des blocs, libellé de l'auteur, noms des catégories, noms des tags]
  *   joints par une espace, dans cet ordre ;
  * - texte d'un bloc = [text, ...items, trail.name, trail.description, location.title,
@@ -123,7 +121,7 @@ export function publicArticleConditions({ q, annee, du, au, cat, tag }: PublicAr
 export type PublicArticleSort = { tri?: 'date' | 'titre' | 'auteur'; ordre?: 'croissant' | 'decroissant' };
 
 /**
- * Ordre de searchArticles : identifiant croissant en cas d'égalité, quel que soit le sens.
+ * Ordre de la recherche : identifiant croissant en cas d'égalité, quel que soit le sens.
  * Titre : `localeCompare(…, 'fr')`, reproduit par la collation ICU « fr-x-icu ».
  * Auteur : `Intl.Collator('fr', { sensitivity: 'accent' })`, insensible à la casse : la casse est
  * neutralisée par `lower` avant la même collation.
