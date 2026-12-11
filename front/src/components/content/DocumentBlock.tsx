@@ -6,15 +6,20 @@ import { retourDepuis } from '../../lib/auth-return'
 import { formatTaille } from '../../lib/format'
 import { DocumentActions, DocumentIcon } from './DocumentActions'
 
-export function DocumentBlock({ document, articleId, blockId, adminPreview }: {
-  document: DocumentBlockConfig; articleId?: string; blockId: string; adminPreview?: boolean
+/**
+ * `titleTag` suit le niveau des autres titres de blocs (voir BlockView) : h2 directement sous le titre
+ * de l'article ou de la page, h3 dans l'aperçu d'administration. Les classes fixent l'apparence, identique
+ * quel que soit le niveau.
+ */
+export function DocumentBlock({ document, articleId, blockId, adminPreview, titleTag: Title = 'h2' }: {
+  document: DocumentBlockConfig; articleId?: string; blockId: string; adminPreview?: boolean; titleTag?: 'h2' | 'h3'
 }) {
   const user = useCurrentUser()
   const location = useLocation()
   const heading = useId()
   const allowed = user?.statut === 'actif' && (adminPreview ? user.role === 'administrateur' : Boolean(articleId))
   return <section aria-labelledby={heading} className="grid min-w-0 gap-3 rounded-xl border border-line bg-sand p-4">
-    <h3 id={heading} className="mt-0! text-xl text-forest">{document.title || 'Documents'}</h3>
+    <Title id={heading} className="mt-0! text-xl text-forest">{document.title || 'Documents'}</Title>
     {document.description && <p className="whitespace-pre-line">{document.description}</p>}
     <ul className="grid gap-3 !list-none !p-0">
       {document.items.map(item => {

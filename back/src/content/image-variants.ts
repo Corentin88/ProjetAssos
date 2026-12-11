@@ -8,7 +8,7 @@ import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../store
 import { storedFilePath, variantStorageDirectory } from '../storage-paths.js';
 
 /**
- * Déclinaisons publiques des images de la médiathèque (lot PERF-2).
+ * Déclinaisons WebP publiques des images de la médiathèque (360, 768 et 1200 px).
  *
  * - Les originaux ne sont jamais modifiés : une déclinaison est un fichier dérivé, rangé à part
  *   (`storage/content-variants`), jamais exposé directement et jamais enregistré comme média.

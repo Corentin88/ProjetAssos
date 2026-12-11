@@ -6,8 +6,8 @@ import { categoryOrganizationRevision, categoryVisual } from './classification.s
 import { MediaService } from './media.service.js';
 
 /**
- * Instantané d'administration servi par GET /admin/content (le site public utilise depuis le lot
- * PERF-1 des réponses découpées, voir PublicArticlesService).
+ * Instantané d'administration servi par GET /admin/content (le site public utilise des réponses
+ * découpées, voir PublicArticlesService).
  * Articles, catégories, tags, médias et réglages d'accueil sont lus dans UNE transaction REPEATABLE READ :
  * toutes les lectures voient le même état de la base, si bien qu'un article ne peut pas référencer une
  * catégorie ou un média absent de la même réponse, même pendant des écritures concurrentes.

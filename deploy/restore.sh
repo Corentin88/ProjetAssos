@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restauration d'une sauvegarde ProjetAssos vers une destination Compose VIDE : hôte neuf ou projet dédié.
-# Automatise la procédure de deploy/README.md (« Restaurer sur une destination dédiée »).
+# Procédure et précautions : deploy/README.md, section « Restauration ».
 #
 #   bash deploy/restore.sh --project projetassos-production /srv/projetassos-backups/projetassos-daily-…
 #

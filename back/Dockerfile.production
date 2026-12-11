@@ -29,7 +29,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
 COPY prisma ./prisma
 COPY prisma7.config.ts ./
 USER node
-# Les droits du compte applicatif sont réappliqués après chaque migration (SEC-003).
+# Après chaque migration, les droits limités du compte applicatif sont réappliqués à toutes les tables
+# (créées par une migration ou restaurées depuis une sauvegarde) : l'API ne peut pas modifier la structure.
 CMD ["sh", "-ec", "./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts && ./node_modules/.bin/prisma db execute --config prisma7.config.ts --file prisma/app-privileges.sql"]
 
 FROM dependencies AS build

@@ -14,7 +14,7 @@ import { TrailsService } from './trails.js';
 
 /**
  * Lecture publique du contenu ; le GPX brut et les documents exigent une session (AccessGuard).
- * Le contenu public est découpé (lot PERF-1) : aucune réponse ne transporte plus le corps de tous les
+ * Le contenu public est découpé : aucune réponse ne transporte plus le corps de tous les
  * articles. Les lectures `content/*` sont anonymes, mises en cache et revalidables par ETag (304).
  */
 @Controller()

@@ -2,6 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DocumentActions } from '../../src/components/content/DocumentActions'
+import { BlockRenderer, BlockView } from '../../src/components/content/BlockRenderer'
+import type { Block } from '../../src/types'
+import { MemoryRouter } from 'react-router-dom'
 import { ApiError, protectedRequest } from '../../src/lib/auth'
 
 // Seule la couche réseau est simulée : statut de conversion et fichier sont fournis par l'API.
@@ -96,5 +99,23 @@ describe('DocumentActions', () => {
     renderActions()
     expect(await screen.findByText('Document indisponible.')).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+// Hiérarchie des titres : le titre du bloc document suit le niveau des autres titres de blocs.
+describe('DocumentBlock : niveau du titre', () => {
+  const block: Block = {
+    id: 'bloc-doc', type: 'document',
+    document: { title: 'Comptes rendus', items: [{ mediaId: 'doc-1', name: 'ag.docx', extension: 'docx', sizeBytes: 2048 }] },
+  }
+
+  it('article public : h2 directement sous le titre de l’article', () => {
+    render(<MemoryRouter><BlockRenderer blocks={[block]} articleId="article-1" /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: 'Comptes rendus' }).tagName).toBe('H2')
+  })
+
+  it('aperçu d’administration : h3, comme les autres titres de blocs', () => {
+    render(<MemoryRouter><BlockView block={block} adminPreview /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: 'Comptes rendus' }).tagName).toBe('H3')
   })
 })

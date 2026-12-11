@@ -148,7 +148,7 @@ Renseigner ensuite `.env`. Ce fichier n’est jamais versionné.
 | `SMTP_URL`, `MAIL_FROM` | Facultatifs, nécessaires aux invitations, liens de sécurité et réponses au contact. `smtps://` ou `smtp://` avec STARTTLS. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Facultatifs. URI de redirection à déclarer : `http://localhost:3000/api/v1/auth/google/callback`. |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_FIRST_NAME`, `BOOTSTRAP_ADMIN_LAST_NAME` | Invitation du premier administrateur. |
-| `OPENAPI_DOCS` | Absente de l’exemple. `true` active la documentation Swagger locale. |
+| `OPENAPI_DOCS` | `false` par défaut. `true` active la documentation Swagger locale. |
 
 Les variables `POSTGRES_*` n’agissent qu’à la création du volume. Les modifier ensuite ne change pas les identifiants d’une base existante.
 

@@ -105,7 +105,7 @@ export class AssociationService {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     // Les images de la page sont publiées avec elle : leurs métadonnées accompagnent la réponse
-    // (elles venaient auparavant de l'instantané public global, retiré au lot PERF-1).
+    // (aucun instantané public global ne les fournit : chaque ressource publique porte ses médias).
     return { ...represent(entity), medias: await publicMedias(this.prisma, entity?.blocks.map(block => block.mediaId) ?? []) };
   }
 
