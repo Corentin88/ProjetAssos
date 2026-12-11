@@ -43,7 +43,7 @@ export function BlockView({ block, sousPage = false, articleId, adminPreview = f
   const retours = format?.richText ? 'whitespace-pre-line' : ''
   switch (block.type) {
     case 'document':
-      return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} /> : null
+      return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} titleTag={Titre} /> : null
     case 'randonnee':
       return block.trail ? <TrailDetails trail={block.trail} mapPreview={block.mapPreview} visibility={block.visibility}
         mapSettings={block.mapSettings} mediaId={block.mediaId} gpxAvailable={block.gpxAvailable}
