@@ -1,5 +1,5 @@
 import { Component } from 'react'
-import type { ErrorInfo, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { Button } from '../components/ui/form'
 import { useCurrentUser } from '../lib/auth'
@@ -54,11 +54,6 @@ export class ErreurBoundary extends Component<ErreurBoundaryProps, ErreurBoundar
 
   static getDerivedStateFromError(erreur: Error): ErreurBoundaryState {
     return { erreur }
-  }
-
-  componentDidCatch(erreur: Error, info: ErrorInfo) {
-    // En production, ceci serait envoyé au système de suivi du backend
-    console.error('Erreur capturée par la barrière :', erreur, info.componentStack)
   }
 
   render() {
