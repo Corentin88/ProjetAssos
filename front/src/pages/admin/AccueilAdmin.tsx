@@ -180,7 +180,7 @@ function BannerForm({ initial }: { initial: AdminHomeBanner }) {
           <section aria-labelledby="article-default-cover" className="grid gap-3 border-t border-line pt-5">
             <h3 id="article-default-cover" className="text-lg text-forest">Image par défaut des articles</h3>
             {banner.defaultArticleCover ? (
-              <ContentImage src={mediaUrl(banner.defaultArticleCover.file)} alt="" className="h-28 w-48 rounded-lg object-cover" />
+              <ContentImage src={mediaUrl(banner.defaultArticleCover.file)} alt="" matchBackground className="h-28 w-48 rounded-lg bg-sand object-contain" />
             ) : <NeutralArticleVisual className="h-28 w-48 rounded-lg" />}
             <p>{banner.defaultArticleCover?.nom ?? 'Visuel neutre'}</p>
             <div className="flex flex-wrap gap-2">

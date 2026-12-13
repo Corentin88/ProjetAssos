@@ -30,5 +30,6 @@ export function resolveArticleListCover(
     }
   }
 
-  return { media: defaultCoverId ? findMedia(defaultCoverId) : undefined }
+  const media = defaultCoverId ? findMedia(defaultCoverId) : undefined
+  return { media, isDefaultCover: Boolean(media) }
 }

@@ -22,7 +22,7 @@ import type { EditorialFields, EditorRecovery } from '../../lib/editor-recovery'
 import { publicNameOptions } from '../../lib/publicName'
 import { db, rememberMedia, useDb } from '../../lib/contentStore'
 import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
-import { articleAuthorLabel, articleExcerpt, firstArticleImage, getMedia } from '../../lib/selectors'
+import { articleAuthorLabel, articleExcerpt, getMedia, resolveArticleCover } from '../../lib/selectors'
 import { articleDate, formatArticleDate, parisDay } from '../../lib/article-date'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
@@ -849,7 +849,7 @@ export function ArticlePreview() {
   if (!article) return <ArticleIntrouvable />
 
   const blocks = article.blocks
-  const cover = getMedia(article.coverMediaId ?? firstArticleImage(blocks) ?? db.defaultArticleCoverId)
+  const { media: cover, isDefaultCover } = resolveArticleCover(article.coverMediaId, blocks, db.defaultArticleCoverId)
 
   return (
     <div>
@@ -891,7 +891,9 @@ export function ArticlePreview() {
           <ContentImage
             src={mediaUrl(cover.file)}
             alt={cover.alt}
-            className={`mt-6 aspect-[16/8] w-full rounded-2xl border border-line ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
+            matchBackground={isDefaultCover}
+            className={`mt-6 w-full rounded-2xl border border-line ${isDefaultCover ? 'h-[clamp(11rem,55vw,18rem)]' : 'aspect-[16/8]'}
+              ${cover.fromPdf || isDefaultCover ? 'bg-sand object-contain' : 'object-cover'}`}
           />
         ) : <NeutralArticleVisual className="mt-6 h-24 w-full rounded-2xl border border-line sm:h-32" />}
         <div className="mt-8 rounded-2xl border border-line bg-white p-6 md:p-10">

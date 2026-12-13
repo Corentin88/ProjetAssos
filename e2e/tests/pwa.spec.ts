@@ -62,7 +62,7 @@ test.describe('Application installable (PWA) @pwa', () => {
     expect(cached.length).toBeGreaterThan(3);
     expect(cached.some(entry => entry.endsWith('/pwa/offline.html'))).toBe(true);
     for (const entry of cached) {
-      expect(entry, 'entrée de cache inattendue').toMatch(/ https:\/\/[^/]+\/(assets\/[\w.-]+|pwa\/offline\.html|pwa\/retry\.js|favicon\.svg)$/);
+      expect(entry, 'entrée de cache inattendue').toMatch(/ https:\/\/[^/]+\/(assets\/[\w.-]+|pwa\/offline\.html|pwa\/retry\.js|pwa\/capsc-logo\.webp)$/);
     }
     // Précache limité au site public : ni modules d'administration ni polices .woff de repli.
     expect(cached.filter(entry => /\/assets\/(AdminLayout|RichBlockEditor|ArticleEditor)-/.test(entry))).toEqual([]);

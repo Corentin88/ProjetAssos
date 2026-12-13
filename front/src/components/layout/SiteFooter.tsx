@@ -4,12 +4,11 @@ import { Facebook, Instagram, Mail, MapPin, Phone } from 'lucide-react'
 import { useResource } from '../../lib/community'
 import type { AssociationPage } from '../../types'
 import { asset } from '../../lib/assets'
-import { siteName } from '../../lib/siteIdentity'
+import { siteLogoPath, siteName } from '../../lib/siteIdentity'
 import { LIENS_PUBLICS } from './siteNavigation'
 import { DecorationFooter } from '../../decorations/Decorations'
 import { PwaInstallAction } from './PwaInstallAction'
 
-const FAVICON = asset('favicon.svg')
 const CLASSE_LIEN = 'inline-flex min-h-8 items-center rounded text-white/90 underline-offset-4 hover:text-white hover:underline'
 
 function lienActif({ isActive }: { isActive: boolean }) {
@@ -29,7 +28,7 @@ export function SiteFooter() {
       <div className="relative mx-auto grid max-w-7xl gap-6 px-4 py-8 md:grid-cols-[1.15fr_0.75fr_1fr] md:gap-8">
         <section aria-labelledby="footer-assoc">
           <h2 id="footer-assoc" className="flex items-center gap-3 text-lg font-bold">
-            <img src={FAVICON} alt="" className="h-10 w-10 rounded-lg" />
+            <img src={asset(siteLogoPath)} alt="" width={40} height={40} className="h-10 w-10 rounded-lg" />
             {siteName}
           </h2>
           {c && <ul className="mt-4 space-y-2 text-base text-white/85">

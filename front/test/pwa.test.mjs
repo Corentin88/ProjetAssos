@@ -141,12 +141,13 @@ async function worker(fetch, initialCaches = []) {
 
 test('précache uniquement les ressources déclarées et conserve le build précédent', async () => {
   const oldAsset = scope + 'assets/index-ABCD0000.js'
+  const oldLogo = scope + 'favicon.svg'
   const caches = [['autre-application', new Map()], [prefix + 'ancien', new Map()],
-    [prefix + 'v1', new Map([[oldAsset, new Response('ancien module')]])]]
+    [prefix + 'v1', new Map([[oldAsset, new Response('ancien module')], [oldLogo, new Response('ancien logo')]])]]
   const w = await worker(() => assert.fail('Ressource déclarée absente du cache'), caches)
   await w.dispatch('install')
   // Les modules d'administration ne font pas partie du précache des visiteurs.
-  assert.deepEqual(w.precached.map(request => request.url), [asset, offline, 'pwa/retry.js', 'favicon.svg'].map(path => scope + path))
+  assert.deepEqual(w.precached.map(request => request.url), [asset, offline, 'pwa/retry.js', 'pwa/capsc-logo.webp'].map(path => scope + path))
   assert.ok(w.precached.every(request => request.credentials === 'omit' && request.redirect === 'error'))
   assert.equal(w.activated(), false)
   await w.dispatch('message', { data: 'activate-update', source: { url: origin + '/ailleurs' } })
@@ -158,6 +159,8 @@ test('précache uniquement les ressources déclarées et conserve le build préc
   assert.deepEqual([...w.entries.keys()], ['autre-application', prefix + 'v1', prefix + 'v2'])
   const response = await w.dispatch('fetch', { request: { url: oldAsset, method: 'GET', mode: 'cors' } })
   assert.equal(await response.text(), 'ancien module')
+  const logo = await w.dispatch('fetch', { request: { url: oldLogo, method: 'GET', mode: 'cors' } })
+  assert.equal(await logo.text(), 'ancien logo')
 })
 
 test('le repli HTML est limité aux navigations publiques hors réseau', async () => {

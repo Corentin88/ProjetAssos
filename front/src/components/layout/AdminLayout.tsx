@@ -22,12 +22,11 @@ import { useResource } from '../../lib/community'
 import { db, useDb } from '../../lib/contentStore'
 import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { asset } from '../../lib/assets'
-import { siteName } from '../../lib/siteIdentity'
+import { siteLogoPath, siteName } from '../../lib/siteIdentity'
 import { Avatar } from '../ui/misc'
 import { fullName } from '../../lib/format'
 import { useToast } from '../../hooks/useToast'
 
-const FAVICON = asset('favicon.svg')
 
 interface LienAdmin {
   to: string
@@ -194,7 +193,7 @@ export function AdminLayout() {
           <span className="sr-only sm:not-sr-only">Menu</span>
         </button>
         <Link to="/admin" className="flex min-w-0 items-center gap-2 rounded-lg py-1 font-bold">
-          <img src={FAVICON} alt="" className="h-9 w-9 shrink-0 rounded-lg" />
+          <img src={asset(siteLogoPath)} alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-lg" />
           <span className="sr-only sm:not-sr-only">Administration</span>
         </Link>
         <div className="flex shrink-0 items-center gap-1">
@@ -215,7 +214,7 @@ export function AdminLayout() {
         <aside className={`focus-inverse sticky top-0 hidden max-h-dvh min-h-0 w-80 shrink-0 flex-col self-start bg-forest-dark p-3 lg:h-dvh ${navigationCompacte ? '' : 'lg:flex'}`}>
           <div className="scrollzone min-h-0 flex-1 overflow-y-auto p-2">
             <Link to="/admin" className="flex items-center gap-3 rounded-xl p-2 hover:bg-white/10">
-              <img src={FAVICON} alt="" className="h-11 w-11 rounded-xl" />
+              <img src={asset(siteLogoPath)} alt="" width={44} height={44} className="h-11 w-11 rounded-xl" />
               <span className="leading-tight text-white">
                 <span className="block font-bold">{siteName}</span>
                 <span className="block text-[0.875rem] text-white/70">Espace d'administration</span>

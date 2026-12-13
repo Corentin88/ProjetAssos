@@ -26,8 +26,16 @@ export function getMedia(id: string | null | undefined): Media | undefined {
 
 /** Visuel d'un article : couverture choisie > première image de l'article >
  *  visuel par défaut (§22) */
-export function articleCoverMediaId(article: Article, defaultCoverId = publicContent.defaultArticleCoverId): string | null {
-  return article.coverMediaId ?? firstArticleImage(publicBlocks(article)) ?? defaultCoverId
+export function resolveArticleCover(
+  coverMediaId: string | null,
+  blocks: Block[],
+  defaultCoverId = publicContent.defaultArticleCoverId,
+) {
+  const articleMedia = getMedia(coverMediaId) ?? getMedia(firstArticleImage(blocks))
+  if (articleMedia) return { media: articleMedia, isDefaultCover: false }
+
+  const media = getMedia(defaultCoverId)
+  return { media, isDefaultCover: Boolean(media) }
 }
 
 export function firstArticleImage(blocks: Block[]) {

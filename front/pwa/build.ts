@@ -52,13 +52,15 @@ export function buildPwa(): Plugin {
     },
     async generateBundle(_, bundle) {
       const read = (file: string) => readFile(new URL(file, import.meta.url), 'utf8')
-      const [worker, offline, retry, icon, html, manifest] = await Promise.all([
+      const [worker, offline, retry, logo, html, manifest] = await Promise.all([
         read('service-worker.js'), read('offline.html'), read('../public/pwa/retry.js'),
-        read('../public/favicon.svg'), read('../index.html'), read('../public/manifest.webmanifest'),
+        readFile(new URL('../public/pwa/capsc-logo.webp', import.meta.url)),
+        read('../index.html'), read('../public/manifest.webmanifest'),
       ])
       const { assets, admin } = precacheGroups(bundle)
       const version = createHash('sha256')
-        .update(JSON.stringify([base, assets, admin, worker, offline, retry, icon, html, manifest]))
+        .update(JSON.stringify([base, assets, admin, worker, offline, retry, html, manifest]))
+        .update(logo)
         .digest('hex').slice(0, 20)
       this.emitFile({ type: 'asset', fileName: 'pwa/offline.html', source: offline.replaceAll('__PWA_BASE__', base) })
       this.emitFile({

@@ -2,19 +2,28 @@ import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { loadProtectedImage } from '../../lib/protectedImages'
+import { apiUrl } from '../../lib/auth'
+import { imageEdgeBackground } from '../../lib/imageEdgeBackground'
 import { useAffichage } from '../layout/Affichage'
 import { Button } from '../ui/form'
+
+const publicMediaApi = apiUrl('/media/')
 
 type ContentImageProps = ComponentProps<'img'> & {
   /** WebP animé : peut être figé sur une image fixe. */
   animated?: boolean
   /** Animation suspendue par l'utilisateur, ou aperçu volontairement fixe. */
   paused?: boolean
+  /** Prolonge une bordure opaque et uniforme quand le cadre affiche l'image entière. */
+  matchBackground?: boolean
 }
 
-export function ContentImage({ src, animated, paused, loading: requestedLoading, ...props }: ContentImageProps) {
+export function ContentImage({
+  src, animated, paused, matchBackground, style, onLoad, loading: requestedLoading, ...props
+}: ContentImageProps) {
   const protectedPath = src?.startsWith('/admin/content/media/') ? src : undefined
   const [loaded, setLoaded] = useState<{ path: string; url: string }>()
+  const [background, setBackground] = useState<{ source: string | undefined; color: string | undefined }>()
   const ref = useRef<HTMLImageElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const { reduireAnimations } = useAffichage()
@@ -23,6 +32,11 @@ export function ContentImage({ src, animated, paused, loading: requestedLoading,
   // Une image masquée n'est jamais « proche de l'écran » : le chargement différé ne se déclencherait pas.
   const loading = frozen ? undefined : requestedLoading
   const source = protectedPath ? (loaded?.path === protectedPath ? loaded.url : undefined) : src
+  // En développement, l'API média peut être sur une autre origine et autorise la lecture par le front.
+  const crossOrigin = matchBackground && source?.startsWith(publicMediaApi) &&
+    new URL(source, window.location.href).origin !== window.location.origin ? 'anonymous' : props.crossOrigin
+  const color = matchBackground && background?.source === source ? background?.color : undefined
+  const imageStyle = color ? { ...style, backgroundColor: color } : style
   useEffect(() => {
     if (!protectedPath) return
     let alive = true
@@ -66,13 +80,17 @@ export function ContentImage({ src, animated, paused, loading: requestedLoading,
     image.addEventListener('load', draw)
     return () => image.removeEventListener('load', draw)
   }, [frozen, source])
-  const image = <img {...props} ref={ref} src={source} loading={loading} hidden={frozen || props.hidden} />
+  const image = <img {...props} ref={ref} crossOrigin={crossOrigin} src={source} style={imageStyle} loading={loading}
+    hidden={frozen || props.hidden} onLoad={matchBackground ? event => {
+      setBackground({ source, color: imageEdgeBackground(event.currentTarget) })
+      onLoad?.(event)
+    } : onLoad} />
   if (!frozen) return image
-  const { alt, className, style, width, height, ...attributes } = props
+  const { alt, className, width, height, ...attributes } = props
   const dataAttributes = Object.fromEntries(Object.entries(attributes).filter(([key]) => key.startsWith('data-')))
   return <>
     {image}
-    <canvas ref={canvas} width={width} height={height} className={className} style={style} {...dataAttributes}
+    <canvas ref={canvas} width={width} height={height} className={className} style={imageStyle} {...dataAttributes}
       role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true} />
   </>
 }

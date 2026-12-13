@@ -16,7 +16,7 @@ const scope = new URL(self.registration.scope)
 const cachePrefix = `projetassos-pwa:${scope.pathname}:`
 const cacheName = cachePrefix + version
 const offlinePage = new URL('pwa/offline.html', scope).href
-const supportFiles = ['pwa/offline.html', 'pwa/retry.js', 'favicon.svg']
+const supportFiles = ['pwa/offline.html', 'pwa/retry.js', 'pwa/capsc-logo.webp']
 const precache = new Set([...assets, ...supportFiles].map(path => new URL(path, scope).href))
 const administration = new Set(admin.map(path => new URL(path, scope).href))
 const staticRequest = url => new Request(url, { credentials: 'omit', cache: 'reload', redirect: 'error' })
@@ -86,8 +86,8 @@ self.addEventListener('fetch', event => {
   } else if (administration.has(url.href)) {
     event.respondWith(caches.match(url.href, { cacheName }).then(response => response ?? fetch(request)))
     event.waitUntil(cacheAdministration())
-  } else if (path.startsWith('assets/')) {
-    // Les seuls succès possibles ici sont des ressources exactes d'un build précédent.
+  } else if (path.startsWith('assets/') || path === 'favicon.svg') {
+    // Servir aussi l'ancien logo aux fenêtres de la version précédente qui le référencent encore.
     event.respondWith((async () => {
       for (const name of await caches.keys()) {
         if (!name.startsWith(cachePrefix) || name === cacheName) continue
