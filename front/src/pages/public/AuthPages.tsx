@@ -1,143 +1,144 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
-import { login, loginGoogle, register, useDb } from '../../lib/db'
-import { Button, Field, Input } from '../../components/ui/form'
+import { ArrowLeft, CheckCircle2, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
+import { announceBrowserSession, ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, restoreSession, startGoogle, useAuthSession } from '../../lib/auth'
+import { articleStateAfterLogin, consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
+import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
+import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
-import { useCountdown, validateEmail, validatePassword } from '../../hooks/common'
+import { passwordMinimumMessage, useCountdown, validateEmail, validatePassword } from '../../hooks/common'
 import { useToast } from '../../hooks/useToast'
+import { readRecovery } from '../../lib/editor-recovery'
+import { openRecoveryGoogle } from '../../lib/google-recovery'
+import { invalidatePublicContent } from '../../lib/publicContent'
+import type { User } from '../../types'
 
-const champClasse = 'relative'
-
-function ChampMotDePasse({
-  id,
-  value,
-  onChange,
-  invalid,
-  describedBy,
-  label,
-  autoComplete = 'current-password',
-}: {
-  id: string
-  value: string
-  onChange: (v: string) => void
-  invalid?: boolean
-  describedBy?: string
-  label: string
-  autoComplete?: string
-}) {
-  const [visible, setVisible] = useState(false)
-  return (
-    <div className={champClasse}>
-      <Field label={label} htmlFor={id} required error={undefined}>
-        <div className="relative">
-          <Input
-            id={id}
-            type={visible ? 'text' : 'password'}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            invalid={invalid}
-            describedBy={describedBy}
-            autoComplete={autoComplete}
-            className="pr-14"
-          />
-          <button
-            type="button"
-            onClick={() => setVisible((v) => !v)}
-            aria-pressed={visible}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-mist hover:text-forest"
-          >
-            {visible ? <EyeOff aria-hidden="true" className="h-5 w-5" /> : <Eye aria-hidden="true" className="h-5 w-5" />}
-            <span className="sr-only">{visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}</span>
-          </button>
-        </div>
-      </Field>
-    </div>
-  )
+function destinationActualisee(retour: RetourConnexion | null, compte: User) {
+  const destination = destinationConnexion(retour, compte)
+  if (destination.startsWith('/actualites/')) invalidatePublicContent()
+  return destination
 }
+
+const CLASSE_PAGE = 'mx-auto max-w-xl px-4 py-6 sm:py-10'
+const CLASSE_FORMULAIRE = 'carte mt-5 flex flex-col gap-4 p-4 sm:gap-5 sm:p-6'
 
 /** Connexion classique + Google (§4, §5) */
 export function Connexion() {
-  useDb()
+  const { user, status, expired } = useAuthSession()
   const navigate = useNavigate()
   const location = useLocation()
   const { toast } = useToast()
   const [email, setEmail] = useState('')
   const [motdepasse, setMotdepasse] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
-  const [globalErreur, setGlobalErreur] = useState('')
+  const [globalErreur, setGlobalErreur] = useState<string>()
+
+  const [delai, setDelai] = useState(0)
   const [enCours, setEnCours] = useState(false)
+  const restant = useCountdown(delai, delai > 0)
+  useEffect(() => {
+    if (!delai) return
+    const timer = window.setTimeout(() => setDelai(0), delai * 1000)
+    return () => window.clearTimeout(timer)
+  }, [delai])
 
-  // §9 : après plusieurs échecs consécutifs, le délai augmente progressivement
-  const [echecs, setEchecs] = useState(0)
-  const [attente, setAttente] = useState(false)
-  const restant = useCountdown(Math.min(10, 2 * echecs), attente)
-
-  const depuis = (location.state as { from?: string } | null)?.from
-
-  const soumettre = (e: React.FormEvent) => {
-    e.preventDefault()
-    const errs: Record<string, string> = {}
-    if (!email.trim()) errs.email = 'Veuillez saisir votre adresse e-mail.'
-    else {
-      const errEmail = validateEmail(email)
-      if (errEmail) errs.email = errEmail
+  const retour = location.state as (RetourConnexion & { erreurGoogle?: string }) | null
+  const messageErreur = globalErreur ?? retour?.erreurGoogle
+  const resultatGoogle = new URLSearchParams(location.search).get('google')
+  const retourGoogle = resultatGoogle === 'ok'
+  const retourGoogleTraite = useRef<string>()
+  const popup = useRef<() => void>()
+  const [attenteGoogle, setAttenteGoogle] = useState(false)
+  useEffect(() => () => popup.current?.(), [])
+  useEffect(() => {
+    if (status === 'loading' || retourGoogleTraite.current === location.key) return
+    retourGoogleTraite.current = location.key
+    const destination = consommerRetourGoogle()
+    if (retourGoogle && user) {
+      announceBrowserSession('login')
+      const target = destinationActualisee(destination, user)
+      navigate(target, { replace: true, state: articleStateAfterLogin(target, destination) })
+    } else if (resultatGoogle) {
+      const erreurGoogle = resultatGoogle === 'annule' ? 'Connexion Google annulée.' : 'La session Google est indisponible. Réessayez.'
+      navigate('/connexion', { replace: true, state: { ...(destination ?? retour), erreurGoogle } })
     }
+  }, [retourGoogle, resultatGoogle, status, user, location.key, navigate, retour])
+
+  const soumettre = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (delai || enCours || attenteGoogle) return
+    setGlobalErreur('')
+    const errs: Record<string, string> = {}
+    const errEmail = validateEmail(email)
+    if (errEmail) errs.email = errEmail
     if (!motdepasse) errs.motdepasse = 'Veuillez saisir votre mot de passe.'
     if (Object.keys(errs).length > 0) {
       setErreurs(errs)
+      focusChampInvalide(e.currentTarget)
       return
     }
-    setGlobalErreur('')
+    setErreurs({})
     setEnCours(true)
-    setTimeout(() => {
-      const res = login(email, motdepasse)
+    try {
+      const compte = await login(email, motdepasse, rememberMe)
+      memoriserRetourGoogle(null)
+      toast('Vous êtes connecté.')
+      const target = destinationActualisee(retour, compte)
+      navigate(target, { replace: true, state: articleStateAfterLogin(target, retour) })
+    } catch (error) {
+      setGlobalErreur(authErrorMessage(error))
+      if (error instanceof ApiError && error.retryAfter) setDelai(error.retryAfter)
+    } finally {
       setEnCours(false)
-      if (!res.ok) {
-        setGlobalErreur(res.error)
-        const nouveauxEchecs = echecs + 1
-        setEchecs(nouveauxEchecs)
-        if (nouveauxEchecs >= 3) {
-          setAttente(true)
-          setGlobalErreur(
-            `${res.error} Pour protéger le service, une nouvelle tentative sera possible dans ${Math.min(10, 2 * nouveauxEchecs)} secondes.`,
-          )
-        }
-        return
-      }
-      setEchecs(0)
-      setAttente(false)
-      toast('Connexion réussie. Bienvenue !')
-      navigate(depuis && depuis.startsWith('/') ? depuis : '/mon-compte')
-    }, 500)
+    }
   }
 
-  const surGoogle = () => {
+  const surGoogle = async () => {
+    setErreurs({})
+    setGlobalErreur('')
     setEnCours(true)
-    setTimeout(() => {
-      const res = loginGoogle()
-      setEnCours(false)
-      if (res.ok) {
-        toast('Connexion avec Google réussie.')
-        navigate(depuis && depuis.startsWith('/') ? depuis : '/mon-compte')
+    try {
+      if (readRecovery(retour?.accountId)) {
+        popup.current = openRecoveryGoogle(window => startGoogle(false, rememberMe, window), async result => {
+          popup.current = undefined
+          setAttenteGoogle(false)
+          if (result === 'ok') {
+            const compte = await restoreSession()
+            if (compte) {
+              announceBrowserSession('login')
+              const target = destinationActualisee(retour, compte)
+              navigate(target, { replace: true, state: articleStateAfterLogin(target, retour) })
+              return
+            }
+          }
+          setGlobalErreur(result === 'annule' ? 'Connexion Google annulée.' : 'La connexion Google n’a pas abouti. Réessayez.')
+        })
+        setAttenteGoogle(true)
       } else {
-        setGlobalErreur(res.error)
+        memoriserRetourGoogle(retour?.from ? { from: retour.from, accountId: retour.accountId,
+          articleFrom: retour.articleFrom, articlePrevious: retour.articlePrevious } : null)
+        await startGoogle(false, rememberMe)
       }
-    }, 600)
+    } catch (error) {
+      memoriserRetourGoogle(null)
+      setGlobalErreur(authErrorMessage(error))
+    } finally {
+      setEnCours(false)
+    }
   }
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-14">
+    <div className={CLASSE_PAGE}>
       <h1 className="text-forest">Connexion</h1>
       <p className="mt-2 text-mist">
-        Connectez-vous pour commenter les articles, participer aux discussions et accéder à votre
-        espace personnel.
+        Connectez-vous pour commenter les articles et accéder à votre espace personnel.
       </p>
 
-      {depuis ? (
+      {expired || retour?.from ? (
         <div className="mt-4">
-          <Alert kind="info" title="Connexion requise">
-            La page demandée nécessite d'être connecté.
+          <Alert kind="info" title={expired ? 'Session expirée' : 'Connexion requise'}>
+            {expired ? 'Votre session a expiré. Veuillez vous reconnecter.' : 'La page demandée nécessite d’être connecté.'}
           </Alert>
         </div>
       ) : null}
@@ -145,15 +146,13 @@ export function Connexion() {
       <form
         onSubmit={soumettre}
         noValidate
-        className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8"
+        className={CLASSE_FORMULAIRE}
         aria-label="Formulaire de connexion"
       >
-        {globalErreur ? (
-          <div role="alert">
-            <Alert kind="erreur" title="Connexion impossible">
-              {globalErreur}
-            </Alert>
-          </div>
+        {messageErreur || retourGoogle && status !== 'loading' && !user ? (
+          <Alert kind="erreur" title="Connexion impossible">
+            {messageErreur || 'La session Google est indisponible. Réessayez.'}
+          </Alert>
         ) : null}
 
         <Field
@@ -165,10 +164,12 @@ export function Connexion() {
           <Input
             id="co-email"
             type="email"
+            required
             value={email}
             onChange={(e) => {
               setEmail(e.target.value)
               setErreurs((er) => ({ ...er, email: '' }))
+              setGlobalErreur('')
             }}
             invalid={!!erreurs.email}
             describedBy={erreurs.email ? 'co-email-err' : undefined}
@@ -176,7 +177,6 @@ export function Connexion() {
           />
         </Field>
 
-        <div>
           <ChampMotDePasse
             id="co-mdp"
             label="Mot de passe"
@@ -184,25 +184,25 @@ export function Connexion() {
             onChange={(v) => {
               setMotdepasse(v)
               setErreurs((er) => ({ ...er, motdepasse: '' }))
+              setGlobalErreur('')
             }}
-            invalid={!!erreurs.motdepasse}
-            describedBy={erreurs.motdepasse ? 'co-mdp-err' : undefined}
+            erreur={erreurs.motdepasse}
           />
-          {erreurs.motdepasse ? (
-            <p id="co-mdp-err" role="alert" className="mt-2 rounded-lg bg-brique-pale px-3 py-2 font-bold text-brique">
-              {erreurs.motdepasse}
-            </p>
-          ) : null}
+
+        <div>
+          <Checkbox id="co-rester-connecte" label="Rester connecté" aria-describedby="co-rester-connecte-aide"
+            checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} />
+          <p id="co-rester-connecte-aide" className="mt-1 text-sm text-mist">À éviter si vous utilisez un ordinateur partagé.</p>
         </div>
 
         <div>
-          <Button type="submit" disabled={attente || enCours} className="w-full">
+          <Button type="submit" disabled={delai > 0 || enCours || attenteGoogle} className="w-full">
             <LogIn aria-hidden="true" className="h-5 w-5" />
-            {enCours ? 'Connexion en cours…' : 'Se connecter'}
+            Se connecter
           </Button>
-          {attente ? (
+          {delai > 0 ? (
             <p role="status" className="mt-2 text-center font-bold text-ocre">
-              Trop de tentatives : réessayez dans {restant} secondes.
+              Trop de tentatives : réessayez dans {restant || delai} secondes.
             </p>
           ) : null}
         </div>
@@ -217,7 +217,7 @@ export function Connexion() {
         <button
           type="button"
           onClick={surGoogle}
-          disabled={enCours}
+          disabled={enCours || attenteGoogle}
           className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl border border-line bg-white px-6 font-bold text-bark hover:bg-sand disabled:opacity-50"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6">
@@ -228,6 +228,14 @@ export function Connexion() {
           </svg>
           Se connecter avec Google
         </button>
+        {attenteGoogle && <div>
+          <p role="status">Terminez la connexion dans la fenêtre Google. Votre rédaction reste dans cet onglet.</p>
+          <Button size="petit" variant="blanc" onClick={() => {
+            popup.current?.()
+            popup.current = undefined
+            setAttenteGoogle(false)
+          }}>Annuler la connexion Google</Button>
+        </div>}
         <p className="text-[0.9375rem] text-mist">
           L'association entre un compte local existant et Google est toujours explicite : elle se
           fait depuis votre espace personnel, jamais automatiquement.
@@ -248,17 +256,6 @@ export function Connexion() {
           </li>
         </ul>
 
-        {/* Aide à la prise en main de la maquette */}
-        <aside className="rounded-xl bg-sand p-4 text-[0.9375rem] text-mist" aria-label="Comptes de démonstration de la maquette">
-          <p className="font-bold text-bark">Comptes de démonstration (maquette)</p>
-          <p className="mt-1">
-            Administratrice : <strong>admin@foyer-rural-arches.fr</strong>
-            <br />
-            Adhérente : <strong>marie.dupont@example.fr</strong>
-            <br />
-            Mot de passe pour tous les comptes : <strong>demo1234</strong>
-          </p>
-        </aside>
       </form>
     </div>
   )
@@ -271,6 +268,7 @@ export function Inscription() {
   const [valeurs, setValeurs] = useState({ prenom: '', nom: '', email: '', mdp: '', confirmation: '' })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [cgv, setCgv] = useState(false)
+  const [enCours, setEnCours] = useState(false)
 
   const set = (champ: string, val: string) => {
     setValeurs((v) => ({ ...v, [champ]: val }))
@@ -281,8 +279,10 @@ export function Inscription() {
     })
   }
 
-  const soumettre = (e: React.FormEvent) => {
+  const soumettre = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (enCours) return
+    const formulaire = e.currentTarget
     const errs: Record<string, string> = {}
     if (!valeurs.prenom.trim()) errs.prenom = 'Veuillez saisir votre prénom.'
     if (!valeurs.nom.trim()) errs.nom = 'Veuillez saisir votre nom.'
@@ -290,89 +290,103 @@ export function Inscription() {
     if (errEmail) errs.email = errEmail
     const errMdp = validatePassword(valeurs.mdp)
     if (errMdp) errs.mdp = errMdp
-    if (valeurs.confirmation !== valeurs.mdp) {
+    if (!valeurs.confirmation) {
+      errs.confirmation = 'Veuillez confirmer votre mot de passe.'
+    } else if (valeurs.confirmation !== valeurs.mdp) {
       errs.confirmation = 'La confirmation ne correspond pas au mot de passe saisi.'
     }
     if (!cgv) errs.cgv = 'Merci d\'accepter la politique de confidentialité pour créer votre compte.'
     if (Object.keys(errs).length > 0) {
       setErreurs(errs)
+      focusChampInvalide(e.currentTarget)
       return
     }
-    const res = register(valeurs.prenom, valeurs.nom, valeurs.email)
-    if (!res.ok) {
-      setErreurs({ email: res.error })
-      return
+    setErreurs({})
+    setEnCours(true)
+    try {
+      await register(valeurs.prenom, valeurs.nom, valeurs.email, valeurs.mdp)
+      toast('Votre compte est activé.')
+      navigate('/mon-compte')
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setErreurs({ email: 'Cette adresse e-mail est déjà utilisée.' })
+        focusChampInvalide(formulaire)
+      } else {
+        setErreurs({ formulaire: authErrorMessage(error) })
+      }
+    } finally {
+      setEnCours(false)
     }
-    toast('Votre compte a été créé et activé. Bienvenue dans l\'association !')
-    navigate('/mon-compte')
   }
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-14">
+    <div className={CLASSE_PAGE}>
       <h1 className="text-forest">Créer mon compte</h1>
       <p className="mt-2 text-mist">
-        Gratuit, immédiat : le compte est activé dès l'inscription. Il vous permet de commenter les
-        articles et d'accéder à votre espace personnel.
+        Votre compte est activé dès l’inscription. Il permet de commenter
+        les articles et d’accéder à votre espace personnel.
       </p>
       <form
         onSubmit={soumettre}
         noValidate
-        className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8"
+        className={CLASSE_FORMULAIRE}
         aria-label="Formulaire d'inscription"
       >
-        <div className="grid gap-6 md:grid-cols-2">
+        {erreurs.formulaire ? <Alert kind="erreur" title="Inscription impossible">{erreurs.formulaire}</Alert> : null}
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Prénom" htmlFor="in-prenom" required error={erreurs.prenom}>
-            <Input id="in-prenom" value={valeurs.prenom} onChange={(e) => set('prenom', e.target.value)} invalid={!!erreurs.prenom} describedBy={erreurs.prenom ? 'in-prenom-err' : undefined} autoComplete="given-name" />
+            <Input id="in-prenom" required value={valeurs.prenom} onChange={(e) => set('prenom', e.target.value)} invalid={!!erreurs.prenom} describedBy={erreurs.prenom ? 'in-prenom-err' : undefined} autoComplete="given-name" />
           </Field>
           <Field label="Nom" htmlFor="in-nom" required error={erreurs.nom}>
-            <Input id="in-nom" value={valeurs.nom} onChange={(e) => set('nom', e.target.value)} invalid={!!erreurs.nom} describedBy={erreurs.nom ? 'in-nom-err' : undefined} autoComplete="family-name" />
+            <Input id="in-nom" required value={valeurs.nom} onChange={(e) => set('nom', e.target.value)} invalid={!!erreurs.nom} describedBy={erreurs.nom ? 'in-nom-err' : undefined} autoComplete="family-name" />
           </Field>
         </div>
         <Field label="Adresse e-mail" htmlFor="in-email" required error={erreurs.email}>
-          <Input id="in-email" type="email" value={valeurs.email} onChange={(e) => set('email', e.target.value)} invalid={!!erreurs.email} describedBy={erreurs.email ? 'in-email-err' : undefined} autoComplete="email" />
+          <Input id="in-email" type="email" required value={valeurs.email} onChange={(e) => set('email', e.target.value)} invalid={!!erreurs.email} describedBy={erreurs.email ? 'in-email-err' : undefined} autoComplete="email" />
         </Field>
-        <Field
+        <ChampMotDePasse
+          id="in-mdp"
           label="Mot de passe"
-          htmlFor="in-mdp"
-          required
-          error={erreurs.mdp}
-          hint="8 caractères minimum, avec au moins une lettre et un chiffre."
-        >
-          <Input id="in-mdp" type="password" value={valeurs.mdp} onChange={(e) => set('mdp', e.target.value)} invalid={!!erreurs.mdp} describedBy={erreurs.mdp ? 'in-mdp-err' : undefined} autoComplete="new-password" />
-        </Field>
-        <Field label="Confirmer le mot de passe" htmlFor="in-mdp2" required error={erreurs.confirmation}>
-          <Input id="in-mdp2" type="password" value={valeurs.confirmation} onChange={(e) => set('confirmation', e.target.value)} invalid={!!erreurs.confirmation} describedBy={erreurs.confirmation ? 'in-mdp2-err' : undefined} autoComplete="new-password" />
-        </Field>
+          aide={passwordMinimumMessage}
+          erreur={erreurs.mdp}
+          value={valeurs.mdp}
+          onChange={(v) => set('mdp', v)}
+          autoComplete="new-password"
+        />
+        <ChampMotDePasse
+          id="in-mdp2"
+          label="Confirmer le mot de passe"
+          erreur={erreurs.confirmation}
+          value={valeurs.confirmation}
+          onChange={(v) => set('confirmation', v)}
+          autoComplete="new-password"
+        />
 
         <div>
-          <label htmlFor="in-cgv" className="flex items-start gap-3 text-[1.0625rem]">
-            <input
+            <Checkbox
               id="in-cgv"
-              type="checkbox"
+              required
               checked={cgv}
               onChange={(e) => {
                 setCgv(e.target.checked)
                 setErreurs((er) => ({ ...er, cgv: '' }))
               }}
-              className="mt-2 h-6 w-6 shrink-0 accent-forest"
+              aria-invalid={!!erreurs.cgv || undefined}
+              aria-describedby={erreurs.cgv ? 'in-cgv-err' : undefined}
+              label="J’ai lu et j’accepte la politique de confidentialité."
             />
-            <span>
-              J'ai lu et j'accepte la{' '}
-              <Link to="/confidentialite" className="font-bold underline underline-offset-4">
-                politique de confidentialité
-              </Link>{' '}
-              (collecte des données du compte, notifications internes, statistiques).
-            </span>
-          </label>
+            <Link to="/confidentialite" className="ml-9 text-sm font-bold text-forest underline underline-offset-4">
+              Lire la politique de confidentialité
+            </Link>
           {erreurs.cgv ? (
-            <p role="alert" className="mt-2 rounded-lg bg-brique-pale px-3 py-2 font-bold text-brique">
+            <p id="in-cgv-err" role="alert" className="mt-2 rounded-lg bg-brique-pale px-3 py-2 text-sm font-bold text-brique">
               {erreurs.cgv}
             </p>
           ) : null}
         </div>
 
         <div>
-          <Button type="submit" variant="ocre" className="w-full">
+          <Button type="submit" disabled={enCours} className="w-full">
             <UserPlus aria-hidden="true" className="h-5 w-5" />
             Créer mon compte
           </Button>
@@ -393,49 +407,54 @@ export function MotDePasseOublie() {
   const [email, setEmail] = useState('')
   const [erreur, setErreur] = useState('')
   const [envoye, setEnvoye] = useState(false)
+  const [enCours, setEnCours] = useState(false)
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-14">
+    <div className={CLASSE_PAGE}>
       <h1 className="text-forest">Mot de passe oublié</h1>
       {envoye ? (
-        <div className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8">
-          <Alert kind="succes" title="Courriel envoyé">
+        <div className={CLASSE_FORMULAIRE}>
+          <Alert kind="info" title="Demande enregistrée">
             <p>
-              Si un compte existe pour l'adresse <strong>{email}</strong>, un courriel contenant un
-              lien de réinitialisation vient d'être envoyé. Ce lien est temporaire et à usage unique.
-            </p>
-            <p className="mt-2">
-              Dans la maquette, ouvrez la page de réinitialisation pour continuer :
+              Si cette adresse correspond à un compte, vous recevrez un lien temporaire par e-mail.
             </p>
             <p className="mt-3">
               <Link
-                to="/reinitialiser-mot-de-passe"
+                to="/connexion"
                 className="inline-flex min-h-[48px] items-center rounded-xl bg-forest px-6 font-bold text-white hover:bg-forest-dark"
               >
-                Définir un nouveau mot de passe
+                Retour à la connexion
               </Link>
             </p>
           </Alert>
         </div>
       ) : (
         <form
-          className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8"
-          onSubmit={(e) => {
+          className={CLASSE_FORMULAIRE}
+          onSubmit={async (e) => {
             e.preventDefault()
+            if (enCours) return
             const err = validateEmail(email)
             if (err) {
               setErreur(err)
+              focusChampInvalide(e.currentTarget)
               return
             }
             setErreur('')
-            setEnvoye(true)
+            setEnCours(true)
+            try {
+              await requestPasswordReset(email)
+              setEnvoye(true)
+            } catch (error) {
+              setErreur(authErrorMessage(error))
+            } finally {
+              setEnCours(false)
+            }
           }}
           noValidate
         >
           <p className="text-mist">
-            Saisissez l'adresse e-mail de votre compte : nous vous enverrons un lien pour définir un
-            nouveau mot de passe. Votre ancien mot de passe sera invalidé, ainsi que toutes les
-            sessions ouvertes.
+            Saisissez l’adresse e-mail du compte pour demander un lien de réinitialisation.
           </p>
           <Field label="Adresse e-mail du compte" htmlFor="mdp-email" required error={erreur}>
             <Input
@@ -451,9 +470,9 @@ export function MotDePasseOublie() {
               autoComplete="email"
             />
           </Field>
-          <Button type="submit">
+          <Button type="submit" disabled={enCours}>
             <Mail aria-hidden="true" className="h-5 w-5" />
-            Envoyer le lien de réinitialisation
+            Envoyer la demande
           </Button>
           <p className="border-t border-line pt-5">
             <Link to="/connexion" className="inline-flex min-h-[44px] items-center gap-2 font-bold text-forest underline decoration-2 underline-offset-4">
@@ -468,58 +487,112 @@ export function MotDePasseOublie() {
 }
 
 /** Réinitialisation (§7) : définition du nouveau mot de passe */
-export function ReinitialiserMotDePasse() {
+export function ConfirmerMotDePasse({ premierMotDePasse = false }: { premierMotDePasse?: boolean }) {
+  const location = useLocation()
+  return <FormulaireMotDePasse key={location.key} recherche={location.search} route={location.pathname} premierMotDePasse={premierMotDePasse} />
+}
+
+function FormulaireMotDePasse({ recherche, route, premierMotDePasse }: {
+  recherche: string
+  route: string
+  premierMotDePasse: boolean
+}) {
   const navigate = useNavigate()
-  const { toast } = useToast()
+  const titre = premierMotDePasse ? 'Définir mon premier mot de passe' : 'Nouveau mot de passe'
+  const [token] = useState(() => new URLSearchParams(recherche).get('token'))
   const [mdp, setMdp] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [termine, setTermine] = useState(false)
+  const [enCours, setEnCours] = useState(false)
+  const [lienInvalide, setLienInvalide] = useState(!token || !/^[A-Za-z0-9_-]{43}$/.test(token))
+
+  useEffect(() => {
+    // Le jeton reste en mémoire après l’ouverture du lien.
+    if (new URLSearchParams(recherche).has('token')) {
+      const { pathname, search } = window.location
+      window.history.replaceState(window.history.state, '', `${pathname}${search}#${route}`)
+    }
+  }, [recherche, route])
+
+  useEffect(() => {
+    if (!termine) return
+    const timer = window.setTimeout(() => navigate('/connexion', { replace: true }), 5000)
+    return () => window.clearTimeout(timer)
+  }, [termine, navigate])
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-14">
-      <h1 className="text-forest">Nouveau mot de passe</h1>
+    <div className={CLASSE_PAGE}>
+      <h1 className="text-forest">{titre}</h1>
       {termine ? (
-        <div className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8">
+        <div className={CLASSE_FORMULAIRE}>
           <CheckCircle2 aria-hidden="true" className="h-12 w-12 text-leaf" />
-          <Alert kind="succes" title="Mot de passe mis à jour">
+          <Alert kind="succes" title={premierMotDePasse ? 'Mot de passe défini' : 'Mot de passe modifié'}>
             <p>
-              Votre nouveau mot de passe est enregistré. Toutes les sessions ouvertes ont été
-              invalidées : connectez-vous avec votre nouveau mot de passe.
+              {premierMotDePasse
+                ? 'Vous pouvez désormais vous connecter avec votre mot de passe ou avec Google.'
+                : 'Vous allez être redirigé vers la connexion dans quelques secondes.'}
             </p>
           </Alert>
-          <Button onClick={() => navigate('/connexion')}>Aller à la connexion</Button>
+          <Button autoFocus onClick={() => navigate('/connexion', { replace: true })}>Aller à la connexion</Button>
+        </div>
+      ) : lienInvalide ? (
+        <div className={CLASSE_FORMULAIRE}>
+          <Alert kind="attention" title={premierMotDePasse ? 'Lien de définition inutilisable' : 'Lien de réinitialisation inutilisable'}>
+            Ce lien est invalide, a expiré ou a déjà été utilisé.
+          </Alert>
+          <Link to={premierMotDePasse ? '/mon-compte/securite' : '/mot-de-passe-oublie'} className="font-bold text-forest underline">
+            Demander un nouveau lien
+          </Link>
         </div>
       ) : (
         <form
-          className="mt-8 flex flex-col gap-6 rounded-2xl border border-line bg-white p-6 md:p-8"
-          onSubmit={(e) => {
+          className={CLASSE_FORMULAIRE}
+          onSubmit={async (e) => {
             e.preventDefault()
+            if (!token || enCours) return
             const errs: Record<string, string> = {}
             const errMdp = validatePassword(mdp)
             if (errMdp) errs.mdp = errMdp
             if (confirmation !== mdp) errs.confirmation = 'La confirmation ne correspond pas au mot de passe saisi.'
             if (Object.keys(errs).length > 0) {
               setErreurs(errs)
+              focusChampInvalide(e.currentTarget)
               return
             }
-            setTermine(true)
-            toast('Nouveau mot de passe enregistré. Vos sessions ont été invalidées.')
+            setEnCours(true)
+            setErreurs({})
+            try {
+              await completePassword(token, mdp, confirmation, premierMotDePasse)
+              setMdp('')
+              setConfirmation('')
+              setTermine(true)
+            } catch (error) {
+              if (error instanceof ApiError && error.status === 400) setLienInvalide(true)
+              else setErreurs({ formulaire: authErrorMessage(error) })
+            } finally {
+              setEnCours(false)
+            }
           }}
           noValidate
-          aria-label="Définition du nouveau mot de passe"
+          aria-label={titre}
         >
           <p className="text-mist">
-            Maquette : la vérification du lien reçu par courriel est simulée. Le nouveau mot de
-            passe doit contenir 8 caractères minimum, avec au moins une lettre et un chiffre.
+            Choisissez un nouveau mot de passe, puis saisissez-le une seconde fois pour le confirmer.
           </p>
-          <Field label="Nouveau mot de passe" htmlFor="r-mdp" required error={erreurs.mdp}>
-            <Input id="r-mdp" type="password" value={mdp} onChange={(e) => { setMdp(e.target.value); setErreurs((er) => ({ ...er, mdp: '' })) }} invalid={!!erreurs.mdp} describedBy={erreurs.mdp ? 'r-mdp-err' : undefined} autoComplete="new-password" />
-          </Field>
-          <Field label="Confirmer le nouveau mot de passe" htmlFor="r-mdp2" required error={erreurs.confirmation}>
-            <Input id="r-mdp2" type="password" value={confirmation} onChange={(e) => { setConfirmation(e.target.value); setErreurs((er) => ({ ...er, confirmation: '' })) }} invalid={!!erreurs.confirmation} describedBy={erreurs.confirmation ? 'r-mdp2-err' : undefined} autoComplete="new-password" />
-          </Field>
-          <Button type="submit">Enregistrer le nouveau mot de passe</Button>
+          {erreurs.formulaire ? <Alert kind="erreur" title={premierMotDePasse ? 'Mot de passe non enregistré' : 'Réinitialisation impossible'}>{erreurs.formulaire}</Alert> : null}
+          <fieldset className="flex flex-col gap-4" disabled={enCours} aria-busy={enCours}>
+            <legend className="sr-only">Nouveau mot de passe et confirmation</legend>
+            <ChampMotDePasse id="r-mdp" label="Nouveau mot de passe" value={mdp} erreur={erreurs.mdp}
+              aide={passwordMinimumMessage} autoComplete="new-password"
+              onChange={value => { setMdp(value); setErreurs(er => ({ ...er, mdp: '' })) }} />
+            <ChampMotDePasse id="r-mdp2" label="Confirmer le nouveau mot de passe" value={confirmation}
+              erreur={erreurs.confirmation} autoComplete="new-password"
+              onChange={value => { setConfirmation(value); setErreurs(er => ({ ...er, confirmation: '' })) }} />
+            <Button type="submit" disabled={enCours}>
+              {enCours ? 'Enregistrement en cours…' : 'Enregistrer le nouveau mot de passe'}
+            </Button>
+          </fieldset>
         </form>
       )}
     </div>

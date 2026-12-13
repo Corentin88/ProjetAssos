@@ -1,0 +1,94 @@
+{
+	admin off
+	email {$ACME_EMAIL}
+}
+
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+
+	@api path /api /api/*
+	@pdfUpload {
+		method POST
+		path /api/v1/admin/content/media/pdf
+	}
+	@documentUpload {
+		method POST
+		path /api/v1/admin/content/media/document
+	}
+	# Images : 20 Mio pour la médiathèque (import et remplacement), 10 Mio pour un avatar, plus l'enveloppe multipart.
+	@imageUpload {
+		method POST
+		path /api/v1/admin/content/media /api/v1/admin/content/media/*/replace
+	}
+	@avatarUpload {
+		method POST
+		path /api/v1/profiles/me/avatar
+	}
+	@otherApiRequests not {
+		method POST
+		path /api/v1/admin/content/media/pdf /api/v1/admin/content/media/document /api/v1/admin/content/media /api/v1/admin/content/media/*/replace /api/v1/profiles/me/avatar
+	}
+	handle @api {
+		request_body @imageUpload {
+			max_size 21MiB
+		}
+		request_body @avatarUpload {
+			max_size 11MiB
+		}
+		request_body @pdfUpload {
+			max_size 51MiB
+		}
+		# 50 Mio pour une présentation, 20 Mio pour les autres documents : le serveur applique la limite par format.
+		request_body @documentUpload {
+			max_size 51MiB
+		}
+		request_body @otherApiRequests {
+			max_size 10MiB
+		}
+		reverse_proxy back:3000 {
+			header_up X-Forwarded-For {http.request.remote.host}
+			header_down -Server
+		}
+	}
+
+	handle {
+		root * /srv
+		header {
+			-Server
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			Referrer-Policy strict-origin-when-cross-origin
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.googleusercontent.com https://tile.openstreetmap.org https://data.geopf.fr https://tile.openmaps.fr; font-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		}
+		handle /assets/* {
+			@immutable file
+			header @immutable Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle /manifest.webmanifest {
+			header Content-Type "application/manifest+json"
+			header Cache-Control "no-cache"
+			file_server
+		}
+		handle /service-worker.js {
+			header Content-Type "text/javascript; charset=utf-8"
+			header Cache-Control "no-cache"
+			file_server
+		}
+		handle /pwa/* {
+			header Cache-Control "no-cache"
+			file_server
+		}
+		handle {
+			header Cache-Control "no-cache"
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}

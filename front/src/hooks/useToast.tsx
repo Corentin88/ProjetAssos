@@ -51,21 +51,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ toast }), [toast])
 
+  const polies = toasts.filter((t) => t.kind !== 'erreur')
+  const erreurs = toasts.filter((t) => t.kind === 'erreur')
+
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {/* Région live : les notifications toast sont annoncées aux lecteurs d'écran */}
-      <div
-        aria-live="polite"
-        aria-label="Notifications"
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-center gap-3 p-4 sm:items-end"
-      >
+      {/* Annonces : deux régions live permanentes et invisibles, présentes avant l'arrivée des messages.
+          Confirmations et informations : role="status" (poli, n'interrompt pas la lecture).
+          Erreurs : role="alert" (assertif). Seul le texte du message est annoncé, une seule fois,
+          sans le libellé du bouton de fermeture. Le focus n'est jamais déplacé. */}
+      <div className="sr-only" role="status">
+        {polies.map((t) => <p key={t.id}>{t.message}</p>)}
+      </div>
+      <div className="sr-only" role="alert">
+        {erreurs.map((t) => <p key={t.id}>Erreur : {t.message}</p>)}
+      </div>
+      {/* Pile visuelle, sans rôle live pour éviter les annonces en double. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-center gap-3 p-4 sm:items-end">
         {toasts.map((t) => {
           const Icon = ICONS[t.kind]
           return (
             <div
               key={t.id}
-              role="status"
               className={`pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border ${STYLES[t.kind]} p-4 shadow-lg`}
             >
               <Icon aria-hidden="true" className="mt-0.5 h-6 w-6 shrink-0" />
@@ -73,7 +81,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
-                className="rounded-md p-1 text-mist hover:text-bark"
+                className="grid min-h-[44px] min-w-[44px] place-items-center rounded-md text-mist hover:text-bark"
               >
                 <X aria-hidden="true" className="h-5 w-5" />
                 <span className="sr-only">Fermer la notification</span>

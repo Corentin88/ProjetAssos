@@ -1,56 +1,103 @@
+import { PausableContentImage } from './ContentImage'
 import type { Block } from '../../types'
+import { Link } from 'react-router-dom'
 import { getMedia } from '../../lib/selectors'
-import { mediaUrl } from '../../lib/assets'
+import { imageSizes, responsiveImage } from '../../lib/assets'
+import { TrailDetails } from './TrailDetails'
+import { DocumentBlock } from './DocumentBlock'
+import { LocationDetails } from './LocationMap'
+import { BlockCarousel } from './BlockCarousel'
+import { PdfActions } from './PdfActions'
+import { PdfReader } from './PdfReader'
+import { YouTubeVideo } from './YouTubeVideo'
+import { estLienAutorise, estLienInterne, youtubeId } from '../../lib/contentLinks'
+import { RichText } from './RichText'
+import { defaultRichColor, plainRichText } from '../../lib/richText'
 
-/** Extrait l'identifiant YouTube d'une URL (§19 : vérification de l'URL) */
-export function youtubeId(url: string | undefined): string | null {
-  if (!url) return null
-  const patterns = [
-    /(?:youtube\.com\/watch\?(?:.*&)?v=)([\w-]{6,})/,
-    /(?:youtu\.be\/)([\w-]{6,})/,
-    /(?:youtube\.com\/embed\/)([\w-]{6,})/,
-    /(?:youtube\.com\/shorts\/)([\w-]{6,})/,
-  ]
-  for (const p of patterns) {
-    const m = url.match(p)
-    if (m) return m[1]
-  }
-  return null
-}
 
 /** Rendu public d'une liste de blocs (§18) */
-export function BlockRenderer({ blocks }: { blocks: Block[] }) {
+export function BlockRenderer({ blocks, articleId }: { blocks: Block[]; articleId?: string }) {
   return (
-    <div className="block-content">
+    <div className="block-content [overflow-wrap:anywhere]">
       {blocks.map((b) => (
-        <BlockView key={b.id} block={b} />
+        articleId && ['randonnee', 'document', 'pdf', 'carrousel'].includes(b.type) ? (
+          <div key={b.id} id={`bloc-${b.id}`} tabIndex={-1} className="scroll-mt-24">
+            <BlockView block={b} articleId={articleId} sousPage />
+          </div>
+        ) : <BlockView key={b.id} block={b} articleId={articleId} sousPage />
       ))}
     </div>
   )
 }
 
-export function BlockView({ block }: { block: Block }) {
+export function BlockView({ block, sousPage = false, articleId, adminPreview = false }: { block: Block; sousPage?: boolean; articleId?: string; adminPreview?: boolean }) {
+  const Titre = sousPage ? 'h2' : 'h3'
+  const SousTitre = sousPage ? 'h3' : 'h4'
+  const pdfPath = articleId ? `${adminPreview ? '/admin/content' : ''}/articles/${articleId}/blocks/${block.id}/pdf` : undefined
+  const format = block.format
+  const textAttributes = {
+    'data-rich-align': format?.alignment,
+    'data-rich-color': articleId || adminPreview ? defaultRichColor : undefined,
+  }
+  const richText = <RichText segments={format?.richText} fallback={block.text} />
+  const retours = format?.richText ? 'whitespace-pre-line' : ''
   switch (block.type) {
+    case 'document':
+      return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} titleTag={Titre} /> : null
+    case 'randonnee':
+      return block.trail ? <TrailDetails trail={block.trail} mapPreview={block.mapPreview} visibility={block.visibility}
+        mapSettings={block.mapSettings} mediaId={block.mediaId} gpxAvailable={block.gpxAvailable}
+        elevationSource={block.elevationSource}
+        articleId={articleId} blockId={block.id} /> : null
+    case 'localisation':
+      return block.location ? <LocationDetails location={block.location} /> : null
     case 'titre':
-      return <h3 className="text-forest">{block.text}</h3>
+      return <Titre {...textAttributes} className={`mt-8 text-forest first:mt-0 ${retours}`}>{richText}</Titre>
     case 'sous-titre':
-      return <h4 className="text-forest">{block.text}</h4>
+      return <SousTitre {...textAttributes} className={`text-forest ${retours}`}>{richText}</SousTitre>
     case 'paragraphe':
-      return <p className="text-[1.0625rem] leading-relaxed">{block.text}</p>
+      return <p {...textAttributes} className="whitespace-pre-line text-base leading-relaxed sm:text-lg">{richText}</p>
+    case 'carrousel':
+      return <BlockCarousel slides={block.slides ?? []} pdfPath={pdfPath} secure={adminPreview} />
+    case 'pdf': {
+      if (!pdfPath || !block.pdf || (!block.pdf.display && !block.pdf.download)) return null
+      const title = block.text || 'Document PDF'
+      return <section className="grid min-w-0 gap-3 rounded-xl border border-line bg-sand p-4">
+        <Titre className="text-xl text-forest">{title}</Titre>
+        {block.pdf.description && <p className="whitespace-pre-line text-mist">{block.pdf.description}</p>}
+        {block.pdf.display && block.pdf.presentation === 'integrated' && <PdfReader key={pdfPath} title={title} path={pdfPath} secure={adminPreview} />}
+        <PdfActions title={title} viewPath={block.pdf.display ? `${pdfPath}/view` : undefined}
+          downloadPath={block.pdf.download ? `${pdfPath}/download` : undefined} secure={adminPreview} />
+      </section>
+    }
     case 'image': {
       const media = block.mediaId ? getMedia(block.mediaId) : undefined
       if (!media) return null
-      return (
-        <figure className="overflow-hidden rounded-2xl border border-line">
-          <img
-            src={mediaUrl(media.file)}
-            alt={block.alt || media.alt}
-            className="w-full object-cover"
+      // Les anciens blocs affichaient leur texte alternatif comme légende.
+      const alt = block.decorative ? '' : (block.alt || media.alt)
+      const caption = block.text ?? alt
+      // Dimensions connues : la largeur déclarée (bornée à la colonne) et le ratio réservent la place
+      // de l'image avant son chargement ; sinon, la largeur naturelle de l'image (w-auto).
+      const sized = Boolean(media.largeur && media.hauteur)
+      const image = <PausableContentImage
+            {...responsiveImage(media, imageSizes.article)}
+            animated={media.animated}
+            alt={alt}
+            width={media.largeur || undefined}
+            height={media.hauteur || undefined}
+            className={`mx-auto h-auto max-h-[36rem] max-w-full object-contain ${sized ? '' : 'w-auto'}`}
             loading="lazy"
           />
-          {block.alt || media.alt ? (
+      const viewPath = pdfPath && media.fromPdf && block.viewPdf ? `${pdfPath}/view` : undefined
+      const downloadPath = pdfPath && media.fromPdf && block.downloadPdf ? `${pdfPath}/download` : undefined
+      return (
+        <figure className="flex flex-col overflow-hidden rounded-2xl border border-line">
+          {viewPath ? <PdfActions title={media.nom} viewPath={viewPath} downloadPath={downloadPath} secure={adminPreview}
+            preview={image} /> : image}
+          {!viewPath && downloadPath && <PdfActions title={media.nom} downloadPath={downloadPath} secure={adminPreview} />}
+          {caption ? (
             <figcaption className="bg-sand px-4 py-2 text-[0.9375rem] text-mist">
-              {block.alt || media.alt}
+              {caption}
             </figcaption>
           ) : null}
         </figure>
@@ -61,15 +108,7 @@ export function BlockView({ block }: { block: Block }) {
       return (
         <figure className="overflow-hidden rounded-2xl border border-line bg-bark">
           {id ? (
-            <div className="aspect-video w-full">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${id}`}
-                title="Vidéo YouTube intégrée à l'article"
-                allow="accelerometer; clipboard-write; encrypted-media; picture-in-picture"
-                allowFullScreen
-                className="h-full w-full"
-              />
-            </div>
+            <YouTubeVideo id={id} title={block.text || `Vidéo YouTube (${id})`} />
           ) : (
             <div className="p-6 text-white">
               <p className="font-bold">Vidéo YouTube</p>
@@ -78,40 +117,48 @@ export function BlockView({ block }: { block: Block }) {
               </p>
             </div>
           )}
-          <figcaption className="bg-white px-4 py-2 text-[0.9375rem] text-mist">
-            Vidéo hébergée sur YouTube — {block.url}
-          </figcaption>
+          {id ? (
+            <figcaption className="bg-white px-4 text-sm">
+              <a href={`https://www.youtube.com/watch?v=${id}`} className="inline-flex min-h-11 items-center font-bold text-forest underline underline-offset-4">
+                Voir sur YouTube
+              </a>
+            </figcaption>
+          ) : null}
         </figure>
       )
     }
-    case 'liste':
+    case 'liste': {
+      const List = format?.ordered ? 'ol' : 'ul'
+      const items = format?.richItems?.map(({ segments }) => ({ segments, text: plainRichText(segments) }))
+        ?? (block.items ?? []).map(text => ({ segments: undefined, text }))
       return (
-        <ul>
-          {(block.items ?? []).map((item, i) => (
-            <li key={i}>{item}</li>
+        <List {...textAttributes} start={format?.ordered ? format.start : undefined}
+          className={`text-base leading-relaxed marker:text-forest sm:text-lg ${format?.richItems ? 'whitespace-pre-line' : ''} ${format?.ordered ? 'list-decimal ps-7' : ''}`}>
+          {items.filter(item => item.text.trim() !== '').map(({ segments, text }, i) => (
+            <li key={i}><RichText segments={segments} fallback={text} /></li>
           ))}
-        </ul>
+        </List>
       )
-    case 'lien':
+    }
+    case 'lien': {
+      const url = block.url?.trim() ?? ''
+      const libelle = block.text || url
+      const classe = 'inline-flex min-h-11 items-center rounded-lg font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale'
+      // Les routes internes restent compatibles avec HashRouter. Les liens édités autorisent seulement les protocoles usuels.
+      if (estLienInterne(url)) {
+        return <p><Link to={url} className={classe}>{libelle}</Link></p>
+      }
+      if (!estLienAutorise(url)) {
+        return libelle ? <p>{libelle}</p> : null
+      }
       return (
         <p>
-          <a
-            href={block.url || '#'}
-            onClick={(e) => {
-              // Liens internes de la maquette : navigation via le routeur
-              if (block.url?.startsWith('/')) {
-                e.preventDefault()
-                window.location.hash = `#${block.url}`
-              }
-            }}
-            className="inline-flex min-h-[44px] items-center rounded-lg font-bold text-forest underline decoration-2 underline-offset-4 hover:bg-leaf-pale"
-          >
-            {block.text || block.url}
-          </a>
+          <a href={url} className={classe}>{libelle}</a>
         </p>
       )
+    }
     case 'citation':
-      return <blockquote>{block.text}</blockquote>
+      return <blockquote {...textAttributes} className={`text-base leading-relaxed sm:text-lg ${retours}`}>{richText}</blockquote>
     default:
       return null
   }

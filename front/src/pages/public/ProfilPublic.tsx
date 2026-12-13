@@ -1,120 +1,129 @@
+import { useEffect, useId, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, MessageCircle } from 'lucide-react'
-import { db, session, useDb } from '../../lib/db'
-import { getUser, userPublicComments, userPublicCommentCount } from '../../lib/selectors'
+import { ApiError, getPublicProfile, useCurrentUser } from '../../lib/auth'
+import { useResource } from '../../lib/community'
+import type { Comment } from '../../types'
 import { formatDate, formatMoisAnnee } from '../../lib/format'
 import { Avatar } from '../../components/ui/misc'
-import { ErrorState } from '../../components/ui/feedback'
+import { Alert, EmptyState, ErrorState } from '../../components/ui/feedback'
+import { Button, buttonClasses } from '../../components/ui/form'
 import { Breadcrumb } from '../../components/ui/nav'
 import { RequireAuth } from '../../components/layout/guards'
-import { useState } from 'react'
+import { PageIntrouvable } from './ErrorPages'
 
 function ProfilPublicContenu({ tousLesCommentaires }: { tousLesCommentaires?: boolean }) {
-  useDb()
   const { id } = useParams()
   // L'identifiant « moi » pointe vers la session courante
-  const sessionUser = session.current
-    ? db.users.find((u) => u.id === session.current!.userId) ?? null
-    : null
+  const sessionUser = useCurrentUser()
   const cibleId = id === 'moi' ? (sessionUser?.id ?? undefined) : id
-  const cible = getUser(cibleId ?? null)
+  const idApi = cibleId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(cibleId) ? cibleId : undefined
+  const commentairesApi = useResource<Comment[]>(idApi ? `/profiles/${idApi}/comments` : undefined, true)
+  const [profil, setProfil] = useState<{
+    id: string; data?: Awaited<ReturnType<typeof getPublicProfile>>; indisponible?: boolean
+  }>()
+  useEffect(() => {
+    if (!idApi) return
+    let actif = true
+    void getPublicProfile(idApi).then(data => {
+      if (actif) setProfil({ id: idApi, data })
+    }).catch(error => {
+      if (actif) setProfil({ id: idApi, indisponible: !(error instanceof ApiError && error.status === 404) })
+    })
+    return () => { actif = false }
+  }, [idApi, sessionUser?.id])
+  const cible = idApi && profil?.id === idApi ? profil.data : undefined
+
+  if (idApi && profil?.id !== idApi) {
+    return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Chargement du profil…</p>
+  }
 
   if (!cible) {
+    if (!idApi || !profil?.indisponible) {
+      return <PageIntrouvable description="Ce profil n’existe pas ou n’est plus disponible." />
+    }
     return (
       <div className="mx-auto max-w-3xl px-4 py-16">
         <ErrorState
-          title="Profil introuvable"
-          description="Ce profil n'existe pas ou appartient à un compte supprimé."
+          title="Profil indisponible"
+          description="Le profil n’a pas pu être chargé."
         />
       </div>
     )
   }
 
-  const nbCommentaires = userPublicCommentCount(cible.id)
-  const commentaires = tousLesCommentaires
-    ? userPublicComments(cible.id)
-    : userPublicComments(cible.id).slice(0, 5) // 5 derniers commentaires publics (§15)
+  const commentairesPublics = commentairesApi.data ?? []
+  const nbCommentaires = cible.commentCount
+  const commentaires = tousLesCommentaires ? commentairesPublics : commentairesPublics.slice(0, 5) // §15
 
   const prenom = cible.prenom
-  const initialeNom = `${cible.nom.charAt(0)}.`
+  const initialeNom = cible.nom.charAt(0)
+  const nomPublic = cible.publicName ?? (initialeNom ? `${prenom} ${initialeNom}.` : prenom)
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10">
+    <div className="mx-auto max-w-3xl px-4 py-6 [overflow-wrap:anywhere] sm:py-8">
       <Breadcrumb
         items={[
           { label: 'Accueil', to: '/' },
           ...(cibleId === sessionUser?.id
             ? [{ label: 'Mon compte', to: '/mon-compte' }]
             : []),
-          { label: `Profil de ${prenom} ${initialeNom}` },
+          { label: `Profil de ${nomPublic}` },
         ]}
       />
 
-      <header className="mt-6 flex items-center gap-6 rounded-2xl border border-line bg-white p-6">
-        <Avatar user={cible} size="lg" />
+      <header className="carte mt-4 flex items-center gap-4 p-4 sm:p-6">
+        <Avatar user={{ prenom, nom: initialeNom, avatar: cible.avatar }} />
         <div>
           <h1 className="text-2xl text-forest">
-            {prenom} <span className="font-normal">{initialeNom}</span>
+            {nomPublic}
           </h1>
-          <p className="mt-1 italic text-mist">Membre depuis {formatMoisAnnee(cible.createdAt)}</p>
-          <p className="mt-1 italic text-mist">
-            {nbCommentaires} commentaire{nbCommentaires > 1 ? 's' : ''} publié
-            {nbCommentaires > 1 ? 's' : ''}
+          <p className="mt-1 text-base text-mist">Membre depuis {formatMoisAnnee(cible.createdAt)}</p>
+          <p className="text-base text-mist">
+            {nbCommentaires} {nbCommentaires === 1 ? 'commentaire public' : 'commentaires publics'}
           </p>
         </div>
       </header>
 
-      <p className="mt-4 text-[0.9375rem] text-mist">
-        Seules les informations publiques sont affichées : aucune adresse e-mail, aucun rôle ni
-        donnée de connexion n'apparaît sur un profil.
-      </p>
-
       <section aria-labelledby="titre-commentaires-publics" className="mt-8">
         <h2 id="titre-commentaires-publics" className="flex items-center gap-2 text-2xl text-forest">
           <MessageCircle aria-hidden="true" className="h-7 w-7" />
-          {tousLesCommentaires ? 'Tous ses commentaires publics' : 'Ses 5 derniers commentaires publics'}
+          {tousLesCommentaires ? 'Tous ses commentaires publics' : 'Derniers commentaires publics'}
         </h2>
 
-        {commentaires.length === 0 ? (
-          <p className="mt-4 rounded-2xl border border-dashed border-line bg-white p-6 text-mist">
-            Aucun commentaire public pour le moment.
-          </p>
+        {commentairesApi.error ? <Alert kind="erreur" title="Commentaires indisponibles">{commentairesApi.error}</Alert>
+          : !commentairesApi.data ? <p role="status">Chargement…</p> : commentaires.length === 0 ? (
+          <div className="mt-4">
+            <EmptyState icon={MessageCircle} title="Aucun commentaire public pour le moment" />
+          </div>
         ) : (
           <ul className="mt-4 flex flex-col gap-4">
             {commentaires.map((c) => {
-              const article = db.articles.find((a) => a.id === c.articleId)
+              const slug = c.articleSlug
+              if (!slug) return null
               return (
-                <li key={c.id} className="rounded-2xl border border-line bg-white p-5">
-                  <CommentaireApercu contenu={c.contenu} />
-                  <p className="mt-2 text-[0.875rem] text-mist">
-                    Le {formatDate(c.createdAt)} —{' '}
-                    {article ? (
-                      <>
-                        dans l'article{' '}
-                        <Link
-                          to={`/actualites/${article.slug}#commentaire-${c.id}`}
-                          className="font-bold text-forest underline underline-offset-4"
-                        >
-                          {article.titre}
-                        </Link>
-                      </>
-                    ) : (
-                      '(article retiré du site)'
-                    )}
+                <li key={c.id} className="carte p-4 sm:p-5">
+                  <p className="mb-2 text-sm text-mist">
+                    <time dateTime={c.createdAt}>{formatDate(c.createdAt)}</time>
+                    {' · '}
+                    <Link to={`/actualites/${slug}#commentaire-${c.id}`} className="font-bold text-forest underline underline-offset-4">
+                      {c.articleTitre}
+                    </Link>
                   </p>
+                  <CommentaireApercu contenu={c.contenu} />
                 </li>
               )
             })}
           </ul>
         )}
 
-        {!tousLesCommentaires && nbCommentaires > 5 ? (
+        {!tousLesCommentaires && commentairesPublics.length > 5 ? (
           <p className="mt-5">
             <Link
               to={`/profil/${cible.id}/commentaires`}
-              className="inline-flex min-h-[48px] items-center rounded-xl border border-forest bg-white px-6 font-bold text-forest hover:bg-leaf-pale"
+              className={buttonClasses('secondaire')}
             >
-              Voir tous les commentaires de {prenom} {initialeNom}
+              Voir tous les commentaires
             </Link>
           </p>
         ) : null}
@@ -122,7 +131,7 @@ function ProfilPublicContenu({ tousLesCommentaires }: { tousLesCommentaires?: bo
           <p className="mt-5">
             <Link
               to={`/profil/${cible.id}`}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-forest bg-white px-6 font-bold text-forest hover:bg-leaf-pale"
+              className={buttonClasses('secondaire')}
             >
               <ArrowLeft aria-hidden="true" className="h-5 w-5" />
               Retour au profil
@@ -137,18 +146,21 @@ function ProfilPublicContenu({ tousLesCommentaires }: { tousLesCommentaires?: bo
 /** Aperçu visuellement limité à environ trois lignes (§15) */
 function CommentaireApercu({ contenu }: { contenu: string }) {
   const [complet, setComplet] = useState(false)
+  const id = useId()
   return (
     <div>
-      <p className={!complet ? 'line-clamp-3 text-[1.0625rem]' : 'text-[1.0625rem] whitespace-pre-line'}>
+      <p id={id} className={`whitespace-pre-line text-base ${complet ? '' : 'line-clamp-3'}`}>
         {contenu}
       </p>
-      <button
-        type="button"
+      <Button
+        variant="fantome"
+        size="petit"
+        aria-expanded={complet}
+        aria-controls={id}
         onClick={() => setComplet((c) => !c)}
-        className="mt-2 inline-flex min-h-[44px] items-center rounded-lg font-bold text-forest underline decoration-2 underline-offset-4 hover:bg-leaf-pale"
       >
         {complet ? 'Réduire le commentaire' : 'Voir le commentaire complet'}
-      </button>
+      </Button>
     </div>
   )
 }

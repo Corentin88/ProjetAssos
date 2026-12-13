@@ -1,0 +1,32 @@
+.home-banner-photo {
+  opacity: 0;
+}
+
+.home-banner-photo[data-active] {
+  opacity: 1;
+}
+
+.home-banner-photo[data-zoom] {
+  animation: home-banner-zoom 6s linear both;
+}
+
+.home-banner-photo[data-entering] {
+  z-index: 1;
+  animation-name: home-banner-zoom, home-banner-fade;
+  animation-timing-function: linear, ease-in-out;
+  animation-fill-mode: both;
+}
+
+.home-banner-photos[data-paused] .home-banner-photo {
+  animation-play-state: paused;
+}
+
+@keyframes home-banner-zoom {
+  from { transform: scale(1); }
+  to { transform: scale(1.04); }
+}
+
+@keyframes home-banner-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

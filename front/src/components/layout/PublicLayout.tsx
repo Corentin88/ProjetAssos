@@ -1,29 +1,63 @@
-import { Outlet, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
+import { matchPath, Outlet, useLocation } from 'react-router-dom'
+import { Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { SiteHeader } from './SiteHeader'
 import { SiteFooter } from './SiteFooter'
+import { SkipLink } from '../ui/nav'
+import { articleResultsHash } from '../content/ArticleCategories'
+import { ContentLoading } from '../content/ContentGate'
+import { DecorationPage, DecorationPreviewBar, DecorationProvider } from '../../decorations/Decorations'
 
 /** Layout public : lien d'évitement, en-tête, contenu principal, pied de page */
 export function PublicLayout() {
-  const { pathname } = useLocation()
+  const { pathname, hash, search } = useLocation()
+  const contenu = useRef<HTMLElement>(null)
+  const publicLayout = useRef<HTMLDivElement>(null)
+  const header = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const element = header.current
+    const root = publicLayout.current
+    if (!element || !root) return
+    const measure = () => root.style.setProperty('--site-header-height', `${element.getBoundingClientRect().height}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const focusPath = useRef<string>()
+
+  useLayoutEffect(() => {
+    // L'accueil et la liste des actualités restaurent leur propre position au retour.
+    if (!matchPath('/', pathname) && !matchPath('/actualites', pathname)) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  }, [pathname])
 
   // Au changement de page, replacer le focus et la lecture en haut du contenu
   useEffect(() => {
-    const main = document.getElementById('contenu-principal')
-    main?.focus({ preventScroll: true })
-  }, [pathname])
+    if (focusPath.current === pathname) return
+    focusPath.current = pathname
+    const params = new URLSearchParams(search)
+    const categoryEntry = pathname === '/actualites' && Boolean(params.get('cat') ?? params.get('categorie')) && !params.has('avancee')
+    if (hash !== articleResultsHash && !categoryEntry) contenu.current?.focus({ preventScroll: true })
+  }, [pathname, hash, search])
 
   return (
-    <div className="flex min-h-screen flex-col bg-sand">
-      <a href="#contenu-principal" className="skip-link">
-        Aller au contenu principal
-      </a>
-      <SiteHeader />
-      <main id="contenu-principal" tabIndex={-1} className="flex-1 outline-none">
-        <Outlet />
-      </main>
-      <SiteFooter />
-    </div>
+    // isolate : l'arrière-plan décoratif (z-index négatif) reste derrière le contenu mais devant le fond de page.
+    <DecorationProvider>
+      <div ref={publicLayout} className="isolate flex min-h-screen flex-col bg-sand">
+        <SkipLink cible="contenu-principal" />
+        <DecorationPreviewBar />
+        <SiteHeader headerRef={header} />
+        <main id="contenu-principal" ref={contenu} tabIndex={-1} className="flex-1 scroll-mt-20 outline-none">
+          {/* Pages chargées à la demande : l'état de chargement réserve la hauteur de l'écran, le pied de page ne bouge pas. */}
+          <Suspense fallback={<ContentLoading label="Chargement de la page…" />}>
+            <Outlet />
+          </Suspense>
+        </main>
+        <SiteFooter />
+        <DecorationPage />
+      </div>
+    </DecorationProvider>
   )
 }
 

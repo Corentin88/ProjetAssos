@@ -1,0 +1,36 @@
+import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module.js';
+import { AdminArticlesController } from './admin-articles.controller.js';
+import { AdminClassificationController } from './admin-classification.controller.js';
+import { AdminMediaController, DocumentUploadLimit } from './admin-media.controller.js';
+import { AdminTrailsController } from './admin-trails.controller.js';
+import { ArticlesService } from './articles.service.js';
+import { ClassificationService } from './classification.service.js';
+import { ContentSnapshotService } from './content-snapshot.service.js';
+import { DocumentsService } from './documents.service.js';
+import { MediaService } from './media.service.js';
+import { PublicArticlesService } from './public-articles.service.js';
+import { PublicContentController } from './public-content.controller.js';
+import { TrailsService } from './trails.js';
+
+@Module({
+  imports: [AuthModule],
+  controllers: [
+    PublicContentController,
+    AdminArticlesController,
+    AdminClassificationController,
+    AdminMediaController,
+    AdminTrailsController,
+  ],
+  providers: [
+    ArticlesService,
+    MediaService,
+    TrailsService,
+    ClassificationService,
+    DocumentsService,
+    DocumentUploadLimit,
+    ContentSnapshotService,
+    PublicArticlesService,
+  ],
+})
+export class ContentModule {}

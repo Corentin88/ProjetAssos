@@ -1,5 +1,8 @@
 name: projetassos
 
+include:
+  - compose.documents.yaml
+
 services:
   db:
     image: postgres:18
@@ -24,5 +27,89 @@ services:
       retries: 5
       start_period: 10s
 
+  front:
+    build:
+      context: ./front
+      dockerfile: Dockerfile.dev
+    init: true
+    environment:
+      # Docker Desktop ne relaie pas toujours les événements sur les fichiers Windows.
+      CHOKIDAR_USEPOLLING: "true"
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:3000/api/v1}
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./front/src:/app/src:ro
+      - ./front/public:/app/public:ro
+      - ./front/index.html:/app/index.html:ro
+
+  pdf-worker:
+    build:
+      context: ./back
+      dockerfile: pdf-worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    pids_limit: 32
+    ulimits:
+      nofile: 128
+    tmpfs:
+      - /tmp:size=128m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
+    volumes:
+      - pdf_socket:/run/pdf-worker
+    healthcheck:
+      test: ["CMD", "node", "--disable-warning=ExperimentalWarning", "health.mjs"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    stop_grace_period: 5s
+
+  back:
+    build:
+      context: ./back
+      dockerfile: Dockerfile.dev
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL_HOTE: ${DATABASE_URL:?Renseignez DATABASE_URL dans le fichier .env}
+      NODE_OPTIONS: "--import=/app/docker/database-url.mjs"
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
+      API_ORIGIN: ${API_ORIGIN:-http://localhost:3000}
+      PDF_MAX_MIB: ${PDF_MAX_MIB:-20}
+      DOCUMENT_WORKER_SOCKET: /run/document-worker/convert.sock
+      FRONT_ORIGIN: ${FRONT_ORIGIN:-http://localhost:5173}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_FIRST_NAME: ${BOOTSTRAP_ADMIN_FIRST_NAME:-}
+      BOOTSTRAP_ADMIN_LAST_NAME: ${BOOTSTRAP_ADMIN_LAST_NAME:-}
+      # Documentation OpenAPI locale (/api/docs), désactivée par défaut ; jamais servie en production.
+      OPENAPI_DOCS: ${OPENAPI_DOCS:-false}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./back/src:/app/src:ro
+      - avatar_storage:/app/storage
+      - type: volume
+        source: pdf_socket
+        target: /run/pdf-worker
+        read_only: true
+        volume:
+          nocopy: true
+      - document_worker_socket:/run/document-worker:ro
+    group_add: ["10001"]
+
 volumes:
+  pdf_socket:
   postgres_data:
+  avatar_storage:

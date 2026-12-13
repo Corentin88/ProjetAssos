@@ -1,143 +1,157 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
-import type { Article } from '../../types'
-import { articleAuthorLabel, articleCoverMediaId, getMedia, publicBlocks } from '../../lib/selectors'
-import { formatDate } from '../../lib/format'
-import { mediaUrl } from '../../lib/assets'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
+import type { ArticleSummary } from '../../lib/publicContent'
+import { articleAuthorLabel } from '../../lib/selectors'
+import { articleDate, formatArticleDate } from '../../lib/article-date'
+import { usePageVisible } from '../../hooks/usePageVisible'
+import { Button, buttonClasses } from '../ui/form'
+import { useAffichage } from '../layout/Affichage'
+import { imageSizes } from '../../lib/assets'
+import { ArticleListVisual } from './ArticleListVisual'
+import { DecorationAction, DecorationFrame } from '../../decorations/Decorations'
+import './articleCarousel.css'
 
 /** Carrousel d'articles mis en avant (§26) — accessibilité RGAA :
  *  contrôles explicites, pause possible, autoplay respecte
  *  prefers-reduced-motion, aria-roledescription */
-export function ArticleCarousel({ articles }: { articles: Article[] }) {
+export function ArticleCarousel({ articles, seconds }: { articles: ArticleSummary[]; seconds: number }) {
   const [index, setIndex] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const regionRef = useRef<HTMLDivElement>(null)
-
-  // Autoplay désactivé si l'utilisateur préfère réduire les animations
-  const reducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const [playing, setPlaying] = useState(true)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const [cycle, setCycle] = useState(0)
+  const { pathname, search, hash } = useLocation()
+  const elapsed = useRef(0)
+  const progress = useRef<HTMLDivElement>(null)
+  const visible = usePageVisible()
+  const { reduireAnimations } = useAffichage()
+  const slideDuration = seconds * 1000
+  const total = articles.length
+  // Un article peut être retiré de la liste en cours de consultation.
+  const indexActif = Math.max(0, Math.min(index, total - 1))
+  const article = articles[indexActif]
+  const rotation = playing && !reduireAnimations && total > 1
+  const running = rotation && visible && !hovered && !focused && !pressed
 
   useEffect(() => {
-    if (!playing || reducedMotion) return
-    const t = setInterval(() => {
-      setIndex((i) => (i + 1) % articles.length)
-    }, 6000)
-    return () => clearInterval(t)
-  }, [playing, reducedMotion, articles.length])
+    elapsed.current = 0
+    if (progress.current) progress.current.style.transform = 'scaleX(0)'
+  }, [article?.id, cycle, slideDuration])
 
-  const go = useCallback(
-    (dir: 1 | -1) => setIndex((i) => (i + dir + articles.length) % articles.length),
-    [articles.length],
-  )
-
-  // Pause automatique lorsque la région a le focus ou est survolée
   useEffect(() => {
-    const el = regionRef.current
-    if (!el) return
-    const stop = () => setPlaying(false)
-    el.addEventListener('mouseenter', stop)
-    el.addEventListener('focusin', stop)
-    return () => {
-      el.removeEventListener('mouseenter', stop)
-      el.removeEventListener('focusin', stop)
+    if (!running) return
+    let previous = performance.now()
+    let frame = requestAnimationFrame(tick)
+
+    // La barre et la rotation partagent le même temps écoulé, conservé pendant la pause.
+    function tick(now: number) {
+      elapsed.current += Math.max(0, now - previous)
+      previous = now
+      const ratio = Math.min(1, elapsed.current / slideDuration)
+      if (progress.current) progress.current.style.transform = `scaleX(${ratio})`
+      if (ratio === 1) {
+        setIndex((indexActif + 1) % total)
+        setCycle(value => value + 1)
+      } else {
+        frame = requestAnimationFrame(tick)
+      }
     }
-  }, [])
 
-  if (articles.length === 0) return null
-  const current = articles[index]
-  const coverId = articleCoverMediaId(current)
-  const cover = getMedia(coverId)
-  const extrait =
-    publicBlocks(current).find((b) => b.type === 'paragraphe' && b.text)?.text?.slice(0, 220) ?? ''
+    return () => cancelAnimationFrame(frame)
+  }, [article?.id, cycle, indexActif, running, slideDuration, total])
 
+  if (!article) return null
+
+  const changeArticle = (target: number) => {
+    setIndex((target + total) % total)
+    setCycle(value => value + 1)
+  }
+
+  // Pause automatique lorsque la région a le focus ou est survolée.
   return (
-    <section
-      ref={regionRef}
-      aria-roledescription="carrousel"
-      aria-label="Articles mis en avant"
-      className="carte overflow-hidden"
+    <section aria-roledescription="carrousel" aria-label="Articles mis en avant" className="carte overflow-hidden"
+      onPointerEnter={event => { if (event.pointerType !== 'touch') setHovered(true) }}
+      onPointerLeave={() => { setHovered(false); setPressed(false) }}
+      onPointerDown={() => setPressed(true)}
+      onPointerUp={() => setPressed(false)}
+      onPointerCancel={() => setPressed(false)}
+      onFocus={event => {
+        // Le bouton Lecture peut relancer la rotation tout en gardant le focus.
+        setFocused(!event.target.hasAttribute('data-carousel-playback')
+          && (event.target.matches(':focus-visible') || Boolean(event.target.closest('[aria-live]'))))
+      }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
     >
-      <div className="relative">
-        {cover ? (
-          <img src={mediaUrl(cover.file)} alt="" className="h-72 w-full object-cover md:h-96" />
-        ) : (
-          <div className="h-72 w-full bg-leaf-pale md:h-96" aria-hidden="true" />
-        )}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-bark/95 via-bark/70 to-transparent p-6 pt-16 text-white">
-          <p className="text-[0.875rem] font-bold uppercase tracking-wide text-white/85">
-            À la une
-          </p>
-          <p className="mt-1 text-xl font-bold leading-snug md:text-2xl">{current.titre}</p>
-          <p className="mt-1 text-[0.9375rem] text-white/85">
-            Par {articleAuthorLabel(current)} — {formatDate(current.publishedAt ?? current.updatedAt)}
-          </p>
-          {extrait ? <p className="mt-2 hidden max-w-2xl text-white/90 md:block">{extrait}…</p> : null}
-          <Link
-            to={`/actualites/${current.slug}`}
-            className="mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-white px-4 font-bold text-forest hover:bg-sand"
-          >
-            Lire l'article
-            <span className="sr-only"> : {current.titre}</span>
-          </Link>
+      <div
+        aria-live={running ? 'off' : 'polite'}
+        aria-atomic="true"
+        className="grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]"
+        data-paused={!visible || undefined}
+      >
+        <div className="relative min-h-44 overflow-hidden bg-leaf-pale sm:min-h-60 md:min-h-72">
+          <div key={article.id} className="article-carousel-enter absolute inset-0">
+            <ArticleListVisual article={article} className="h-full w-full" sizes={imageSizes.carrousel} />
+          </div>
+          <DecorationFrame variant="featured" index={indexActif} />
+        </div>
+        {/* Le texte de chaque article contribue à la hauteur, même hors de l’écran. */}
+        <div className="grid min-w-0 bg-sand">
+          {articles.map(item => {
+            const active = item.id === article.id
+            const date = articleDate(item)
+            const preview = item.apercu
+            return (
+              <div key={item.id} aria-hidden={!active || undefined}
+                className={`${active ? 'article-carousel-enter' : 'invisible'} col-start-1 row-start-1 min-w-0 self-center p-5 [overflow-wrap:anywhere] sm:p-7 lg:p-9`}>
+                <p className="text-sm font-bold text-forest"><time dateTime={date}>{formatArticleDate(date)}</time></p>
+                <h3 className="mt-2 text-xl leading-tight text-forest sm:text-2xl lg:text-3xl">{item.titre}</h3>
+                <p className="mt-1 text-sm text-mist">{articleAuthorLabel(item)}</p>
+                {preview && <p className="mt-3 line-clamp-3 text-base text-bark">{preview}</p>}
+                {active ? (
+                  <Link to={`/actualites/${item.slug}`} state={{ from: pathname + search + hash }} className={`mt-4 article-navigation-link ${buttonClasses('secondaire', 'petit')}`}>
+                    <DecorationAction />
+                    Lire l’article <span className="sr-only"> : {item.titre}</span>
+                    <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  </Link>
+                ) : (
+                  <span className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>Lire l’article</span>
+                )}
+              </div>
+            )
+          })}
         </div>
       </div>
 
       {/* Contrôles du carrousel */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-white px-4 py-3">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => go(-1)}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale"
-          >
-            <ChevronLeft aria-hidden="true" className="h-5 w-5" />
-            Précédent
-          </button>
-          <button
-            type="button"
-            onClick={() => go(1)}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale"
-          >
-            Suivant
-            <ChevronRight aria-hidden="true" className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setPlaying((p) => !p)}
-            aria-pressed={playing}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale"
-          >
-            {playing ? (
-              <>
-                <Pause aria-hidden="true" className="h-5 w-5" />
-                Mettre en pause
-              </>
-            ) : (
-              <>
-                <Play aria-hidden="true" className="h-5 w-5" />
-                Lancer le défilement automatique
-              </>
-            )}
-          </button>
-        </div>
-        <ul className="flex gap-2" aria-label="Choisir l'article affiché">
-          {articles.map((a, i) => (
-            <li key={a.id}>
-              <button
-                type="button"
-                onClick={() => setIndex(i)}
-                aria-label={`Afficher l'article ${i + 1} sur ${articles.length} : ${a.titre}`}
-                aria-current={i === index}
-                className={`inline-block h-5 w-5 rounded-full border ${
-                  i === index ? 'border-forest bg-forest' : 'border-line bg-white'
-                }`}
-              />
-            </li>
-          ))}
-        </ul>
-      </div>
+      {total > 1 ? (
+        <>
+          {!reduireAnimations && (
+            <div aria-hidden="true" className="h-1 bg-leaf-pale">
+              <div ref={progress} className="h-full origin-left bg-forest" style={{ transform: 'scaleX(0)' }} />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-line bg-white px-3 py-2.5 sm:px-5">
+            <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+              <Button variant="secondaire" size="petit" className="gap-1 px-2! sm:px-4!" onClick={() => changeArticle(indexActif - 1)}>
+                <ChevronLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
+                Précédent
+              </Button>
+              <Button variant="secondaire" size="petit" className="gap-1 px-2! sm:px-4!" disabled={reduireAnimations} data-carousel-playback
+                onClick={() => setPlaying(active => !active)}>
+                {rotation ? <Pause aria-hidden="true" className="h-4 w-4 shrink-0" /> : <Play aria-hidden="true" className="h-4 w-4 shrink-0" />}
+                {rotation ? 'Pause' : 'Lecture'}
+              </Button>
+              <Button variant="secondaire" size="petit" className="gap-1 px-2! sm:px-4!" onClick={() => changeArticle(indexActif + 1)}>
+                Suivant
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+              </Button>
+            </div>
+            <p className="text-sm font-bold text-forest">Article {indexActif + 1} sur {total}</p>
+          </div>
+        </>
+      ) : null}
     </section>
   )
 }

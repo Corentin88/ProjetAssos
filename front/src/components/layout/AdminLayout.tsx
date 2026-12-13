@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Suspense, useEffect, useId, useRef } from 'react'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { SkipLink } from '../ui/nav'
+import { CommandesAffichage, useAffichage } from './Affichage'
 import {
   FileText,
   Home,
@@ -10,20 +12,21 @@ import {
   MessageSquare,
   MessagesSquare,
   Menu,
-  RefreshCw,
   ScrollText,
+  Sparkles,
   Tags,
   Users,
   X,
 } from 'lucide-react'
-import { db, logout, resetDemoData, session, useDb } from '../../lib/db'
+import { useResource } from '../../lib/community'
+import { db, useDb } from '../../lib/contentStore'
+import { authErrorMessage, useCurrentUser, useLogout } from '../../lib/auth'
 import { asset } from '../../lib/assets'
+import { siteLogoPath, siteName } from '../../lib/siteIdentity'
 import { Avatar } from '../ui/misc'
-import { fullName } from '../../lib/db'
-import { ConfirmDialog } from '../ui/overlay'
+import { fullName } from '../../lib/format'
 import { useToast } from '../../hooks/useToast'
 
-const FAVICON = asset('favicon.svg')
 
 interface LienAdmin {
   to: string
@@ -43,7 +46,9 @@ const GROUPES: { titre: string; liens: LienAdmin[] }[] = [
       { to: '/admin/articles', label: 'Articles', icon: FileText },
       { to: '/admin/categories', label: 'Catégories et tags', icon: Tags },
       { to: '/admin/medias', label: 'Médiathèque', icon: Images },
+      { to: '/admin/accueil', label: 'Page d’accueil', icon: Home },
       { to: '/admin/association', label: "Page « L'association »", icon: ListTree },
+      { to: '/admin/decorations', label: 'Décorations', icon: Sparkles },
     ],
   },
   {
@@ -73,32 +78,33 @@ function lienClasse({ isActive }: { isActive: boolean }): string {
 
 /** Compteurs d'éléments à traiter affichés sur les rubriques concernées
  *  (productivité : repérer d'un coup d'œil ce qui attend une action) */
-function compteurLien(to: string): { valeur: number; urgence: boolean } | null {
+function compteurLien(to: string, messagesNonLus: number): { valeur: number; urgence: boolean } | null {
   if (to === '/admin/messages') {
-    const n = db.messages.filter((m) => !m.lu).length
-    return n > 0 ? { valeur: n, urgence: true } : null
+    return messagesNonLus > 0 ? { valeur: messagesNonLus, urgence: true } : null
   }
   if (to === '/admin/articles') {
-    const n = db.articles.filter((a) => a.statut === 'corbeille').length
+    const n = db.trashCount ?? 0
     return n > 0 ? { valeur: n, urgence: false } : null
   }
   return null
 }
 
-function AdminNav({ onNavigate }: { onNavigate?: () => void }) {
+function AdminNav({ onNavigate, messagesNonLus }: { onNavigate?: () => void; messagesNonLus: number }) {
+  // La navigation est rendue deux fois (barre latérale et tiroir compact) : identifiants propres à chaque instance.
+  const prefixe = useId()
   return (
     <nav aria-label="Navigation de l'administration" className="flex flex-col gap-5">
-      {GROUPES.map((g) => (
-        <section key={g.titre} aria-labelledby={`admin-nav-${g.titre}`}>
+      {GROUPES.map((g, index) => (
+        <section key={g.titre} aria-labelledby={`${prefixe}-groupe-${index}`}>
           <h2
-            id={`admin-nav-${g.titre}`}
+            id={`${prefixe}-groupe-${index}`}
             className="mb-1 px-4 text-[0.8125rem] font-bold uppercase tracking-wide text-white/60"
           >
             {g.titre}
           </h2>
           <ul className="flex flex-col gap-1">
             {g.liens.map((l) => {
-              const compteur = compteurLien(l.to)
+              const compteur = compteurLien(l.to, messagesNonLus)
               return (
                 <li key={l.to}>
                   <NavLink to={l.to} end={l.fin} className={lienClasse} onClick={onNavigate}>
@@ -129,83 +135,96 @@ function AdminNav({ onNavigate }: { onNavigate?: () => void }) {
 
 /** Layout de l'administration : identité visuelle distincte du site public
  *  (colonne latérale sombre, fond instrumental) mais mêmes couleurs de marque. */
+/** Les pages de messages actualisent le compteur de la navigation après chaque action. */
+export type AdminMessagesContext = { refreshUnread: () => Promise<void> }
+
 export function AdminLayout() {
   useDb()
-  const navigate = useNavigate()
+  const logout = useLogout()
+  const { pathname } = useLocation()
   const { toast } = useToast()
   const drawer = useRef<HTMLDialogElement>(null)
-  const [resetOuvert, setResetOuvert] = useState(false)
-  const sessionUser = session.current
-    ? db.users.find((u) => u.id === session.current!.userId) ?? null
-    : null
+  const { navigationCompacte } = useAffichage()
+  const sessionUser = useCurrentUser()
+  // Seul le nombre de messages non lus est chargé ici : la liste elle-même est paginée par sa page.
+  const nonLus = useResource<{ count: number }>(sessionUser?.role === 'administrateur' && sessionUser.statut === 'actif' ? '/admin/contact/unread' : undefined, true)
+  const messagesNonLus = nonLus.data?.count ?? 0
+  const refreshMessages = nonLus.refresh
+  useEffect(() => {
+    const refresh = () => { void refreshMessages() }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [refreshMessages])
+  useEffect(() => {
+    if (pathname === '/admin/messages') void refreshMessages()
+  }, [pathname, refreshMessages])
 
   // Focus du contenu principal à chaque navigation interne
   useEffect(() => {
-    const main = document.getElementById('contenu-admin')
-    main?.focus({ preventScroll: true })
-  })
+    drawer.current?.close()
+    document.getElementById('contenu-admin')?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [pathname])
 
   const openDrawer = () => drawer.current?.showModal()
   const closeDrawer = () => drawer.current?.close()
 
-  const onDeconnexion = () => {
-    logout()
-    navigate('/')
-  }
-
-  const onReset = () => {
-    resetDemoData()
-    setResetOuvert(false)
-    toast('Données de démonstration réinitialisées : toutes les modifications ont été perdues.', 'info')
-    navigate('/admin')
+  const onDeconnexion = async () => {
+    try {
+      await logout()
+    } catch (error) {
+      toast(authErrorMessage(error), 'erreur')
+    }
   }
 
   return (
     <div className="flex min-h-screen flex-col bg-admin">
-      <a href="#contenu-admin" className="skip-link">
-        Aller au contenu principal
-      </a>
+      <SkipLink cible="contenu-admin" />
 
       {/* Barre supérieure mobile */}
-      <div className="focus-inverse sticky top-0 z-40 flex items-center justify-between gap-3 bg-forest-dark px-4 py-3 text-white lg:hidden">
+      <div className={`focus-inverse sticky top-0 z-40 flex min-h-[72px] items-center justify-between gap-1 bg-forest-dark px-2 py-2 text-white sm:gap-3 sm:px-4 ${navigationCompacte ? 'lg:static' : 'lg:hidden'}`}>
         <button
           type="button"
           onClick={openDrawer}
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-white/10 px-4 font-bold"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-white/10 font-bold sm:px-2"
           aria-haspopup="dialog"
         >
           <Menu aria-hidden="true" className="h-6 w-6" />
-          Menu
+          <span className="sr-only sm:not-sr-only">Menu</span>
         </button>
-        <Link to="/admin" className="flex items-center gap-2 rounded-lg py-1 font-bold">
-          <img src={FAVICON} alt="" className="h-9 w-9 rounded-lg" />
-          Administration
+        <Link to="/admin" className="flex min-w-0 items-center gap-2 rounded-lg py-1 font-bold">
+          <img src={asset(siteLogoPath)} alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-lg" />
+          <span className="sr-only sm:not-sr-only">Administration</span>
         </Link>
-        <Link
-          to="/"
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-white/10 px-3 font-bold"
-        >
-          <Home aria-hidden="true" className="h-5 w-5" />
-          <span className="sr-only">Retour au site public</span>
-          Site
-        </Link>
+        <div className="flex shrink-0 items-center gap-1">
+          <Link
+            to="/"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-white/10 font-bold sm:px-2"
+          >
+            <Home aria-hidden="true" className="h-5 w-5 shrink-0" />
+            <span className="sr-only">Retour au site public</span>
+            <span aria-hidden="true" className="hidden sm:inline">Site</span>
+          </Link>
+          <CommandesAffichage />
+        </div>
       </div>
 
       <div className="flex flex-1">
         {/* Sidebar desktop */}
-        <aside className="hidden w-80 shrink-0 flex-col bg-forest-dark p-5 lg:flex">
-          <Link to="/admin" className="flex items-center gap-3 rounded-xl p-2 hover:bg-white/10">
-            <img src={FAVICON} alt="" className="h-11 w-11 rounded-xl" />
-            <span className="leading-tight text-white">
-              <span className="block font-bold">Foyer Rural d'Arches</span>
-              <span className="block text-[0.875rem] text-white/70">Espace d'administration</span>
-            </span>
-          </Link>
-          <div className="my-5 border-t border-white/15" aria-hidden="true" />
-          <div className="scrollzone flex-1 overflow-y-auto">
-            <AdminNav />
+        <aside className={`focus-inverse sticky top-0 hidden max-h-dvh min-h-0 w-80 shrink-0 flex-col self-start bg-forest-dark p-3 lg:h-dvh ${navigationCompacte ? '' : 'lg:flex'}`}>
+          <div className="scrollzone min-h-0 flex-1 overflow-y-auto p-2">
+            <Link to="/admin" className="flex items-center gap-3 rounded-xl p-2 hover:bg-white/10">
+              <img src={asset(siteLogoPath)} alt="" width={44} height={44} className="h-11 w-11 rounded-xl" />
+              <span className="leading-tight text-white">
+                <span className="block font-bold">{siteName}</span>
+                <span className="block text-[0.875rem] text-white/70">Espace d'administration</span>
+              </span>
+            </Link>
+            <div className="mt-3 px-2"><CommandesAffichage /></div>
+            <div className="my-5 border-t border-white/15" aria-hidden="true" />
+            <AdminNav messagesNonLus={messagesNonLus} />
           </div>
-          <div className="mt-5 border-t border-white/15 pt-5">
+          <div className="shrink-0 border-t border-white/15 pt-2">
             {sessionUser ? (
               <div className="flex items-center gap-3 rounded-xl bg-white/10 p-3 text-white">
                 <Avatar user={sessionUser} size="sm" />
@@ -219,23 +238,15 @@ export function AdminLayout() {
             ) : null}
             <Link
               to="/"
-              className="mt-3 flex items-center gap-3 rounded-xl px-4 py-3 font-bold text-white/85 hover:bg-white/10 hover:text-white"
+              className="mt-2 flex min-h-12 items-center gap-3 rounded-xl px-4 py-2 font-bold text-white/85 hover:bg-white/10 hover:text-white"
             >
               <Home aria-hidden="true" className="h-5 w-5" />
               Voir le site public
             </Link>
             <button
               type="button"
-              onClick={() => setResetOuvert(true)}
-              className="flex w-full items-center gap-3 rounded-xl px-4 py-3 font-bold text-white/85 hover:bg-white/10 hover:text-white"
-            >
-              <RefreshCw aria-hidden="true" className="h-5 w-5" />
-              Réinitialiser les données
-            </button>
-            <button
-              type="button"
               onClick={onDeconnexion}
-              className="flex w-full items-center gap-3 rounded-xl px-4 py-3 font-bold text-white/85 hover:bg-white/10 hover:text-white"
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-2 font-bold text-white/85 hover:bg-white/10 hover:text-white"
             >
               <LogOut aria-hidden="true" className="h-5 w-5" />
               Déconnexion
@@ -261,10 +272,11 @@ export function AdminLayout() {
                 Fermer
               </button>
             </div>
-            <div className="scrollzone flex-1 overflow-y-auto p-4">
-              <AdminNav onNavigate={closeDrawer} />
+            <div className="scrollzone min-h-0 flex-1 overflow-y-auto p-4">
+              <AdminNav onNavigate={closeDrawer} messagesNonLus={messagesNonLus} />
             </div>
-            <div className="border-t border-white/15 p-4">
+            <div className="focus-inverse shrink-0 border-t border-white/15 p-2 sm:p-4">
+              {sessionUser && <p className="truncate px-4 pt-2 font-bold text-white">{fullName(sessionUser)}</p>}
               <Link
                 to="/"
                 onClick={closeDrawer}
@@ -273,17 +285,6 @@ export function AdminLayout() {
                 <Home aria-hidden="true" className="h-5 w-5" />
                 Voir le site public
               </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  closeDrawer()
-                  setResetOuvert(true)
-                }}
-                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 font-bold text-white/85 hover:bg-white/10 hover:text-white"
-              >
-                <RefreshCw aria-hidden="true" className="h-5 w-5" />
-                Réinitialiser les données
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -300,27 +301,13 @@ export function AdminLayout() {
         </dialog>
 
         {/* Contenu */}
-        <main id="contenu-admin" tabIndex={-1} className="min-w-0 flex-1 outline-none">
-          <Outlet />
+        <main id="contenu-admin" tabIndex={-1} className={`min-w-0 flex-1 scroll-mt-20 outline-none ${navigationCompacte ? '' : 'lg:scroll-mt-0'}`}>
+          <Suspense fallback={<p className="p-6" role="status">Chargement de la page…</p>}>
+            <Outlet context={{ refreshUnread: refreshMessages } satisfies AdminMessagesContext} />
+          </Suspense>
         </main>
       </div>
 
-      {/* Réinitialisation des données de démonstration (brief §10) */}
-      <ConfirmDialog
-        open={resetOuvert}
-        onClose={() => setResetOuvert(false)}
-        onConfirm={onReset}
-        title="Réinitialiser les données de démonstration ?"
-        confirmLabel="Réinitialiser les données"
-      >
-        <p>
-          Toutes les modifications effectuées dans la maquette (articles créés ou modifiés,
-          commentaires, comptes, messages, page de l'association…) seront <strong>définitivement
-          perdues</strong> et les données de démonstration d'origine rétablies. Vous serez
-          déconnecté·e. Cette action est utile pour repartir d'une situation propre pendant la
-          démonstration.
-        </p>
-      </ConfirmDialog>
     </div>
   )
 }

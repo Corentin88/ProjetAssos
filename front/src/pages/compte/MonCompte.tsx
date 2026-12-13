@@ -1,7 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { Bell, MessageSquare, ShieldCheck, Trash2, UserCircle } from 'lucide-react'
-import { db, session, useDb } from '../../lib/db'
-import { unreadNotificationCount } from '../../lib/selectors'
+import { useCurrentUser } from '../../lib/auth'
+import { useNotifications } from '../../lib/community'
 import { RequireAuth } from '../../components/layout/guards'
 import { formatDate, formatMoisAnnee } from '../../lib/format'
 import { Avatar } from '../../components/ui/misc'
@@ -17,11 +17,9 @@ const SECTIONS = [
 ]
 
 function MonCompteLayout() {
-  useDb()
-  const sessionUser = session.current
-    ? db.users.find((u) => u.id === session.current!.userId) ?? null
-    : null
-  const unread = sessionUser ? unreadNotificationCount(sessionUser.id) : 0
+  const sessionUser = useCurrentUser()
+  const { data: notifications } = useNotifications()
+  const unread = notifications.filter(n => !n.lue).length
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10">

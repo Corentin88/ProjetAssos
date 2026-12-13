@@ -1,0 +1,507 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22.23.5'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  routing:
+    name: Déclenchement CI
+    if: github.event_name == 'push' && github.ref_name != 'develop' && github.ref_name != 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.routing.outputs.run }}
+    steps:
+      # Si le checkout ou l'API échouent, run reste vide et les jobs suivants s'exécutent (aucun contrôle sauté).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - id: routing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/ci/open-pr.sh 'Une PR ouverte couvre ce commit.'
+
+  # Les statuts de push, y compris les jobs dédoublonnés, ne satisfont pas les contrôles de PR.
+  frontend:
+    name: Frontend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          VITE_API_URL: /api/v1
+      - name: Tests de logique pure (node --test)
+        run: npm test
+      - name: Vérifier TypeScript des tests de composants
+        run: npm run typecheck:tests
+      # Couverture informative, limitée à src/components et src/lib : aucun seuil bloquant.
+      - name: Tests de composants React (Vitest, jsdom)
+        run: npm run test:components:coverage
+      - name: Audit npm (production et développement)
+        run: npm audit --audit-level=high
+
+  backend:
+    name: Backend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: back
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm run prisma:generate
+      - name: Valider le schéma Prisma
+        run: npm exec -- prisma validate --config prisma7.config.ts
+        env:
+          DATABASE_URL: postgresql://ci@127.0.0.1:5432/projetassos_ci
+      - name: Vérifier TypeScript
+        run: npm exec -- tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
+      - name: Tests unitaires
+        id: unitaires
+        run: |
+          npm test -- --reporter=default --reporter=json --reporter=blob \
+            --outputFile.json=coverage/rapports/unitaires.json --outputFile.blob=coverage/blobs/unitaires.json \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reporter=json \
+            --coverage.reportsDirectory=coverage/brut/unitaires --coverage.reportOnFailure
+      - name: E2E simulés
+        if: success() || steps.unitaires.outcome == 'failure'
+        run: |
+          npm run test:e2e -- --exclude '**/*-postgres.e2e-spec.ts' \
+            --reporter=default --reporter=json --reporter=blob \
+            --outputFile.json=coverage/rapports/simules.json --outputFile.blob=coverage/blobs/simules.json \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reporter=json \
+            --coverage.reportsDirectory=coverage/brut/simules --coverage.reportOnFailure
+      # Sous Linux, aucun test n'a de raison d'être ignoré : un test ignoré fait échouer ce job,
+      # avec son nom, sans attendre la fusion des couvertures.
+      - name: Tester le contrôle des rapports Vitest
+        working-directory: .
+        run: node --test .github/ci/vitest-report.test.mjs
+      - name: Refuser les tests unitaires et simulés ignorés
+        if: '!cancelled()'
+        working-directory: .
+        run: node .github/ci/reports.mjs unitaires simules
+      - name: Audit npm (production et développement)
+        if: '!cancelled()'
+        run: npm audit --audit-level=high
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: vitest-unitaires
+          path: |
+            back/coverage/rapports/unitaires.json
+            back/coverage/blobs/unitaires.json
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: vitest-e2e-simules
+          path: |
+            back/coverage/rapports/simules.json
+            back/coverage/blobs/simules.json
+          retention-days: 7
+          overwrite: true
+
+  postgres:
+    name: PostgreSQL réel${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PG_CONTAINER: projetassos-ci-pg-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - run: npm ci --no-audit
+        working-directory: back
+      - run: npm run prisma:generate
+        working-directory: back
+      - name: Générer les identifiants PostgreSQL temporaires
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD
+      - name: Démarrer PostgreSQL sur la boucle locale
+        run: |
+          docker run --detach --name "$PG_CONTAINER" \
+            --tmpfs /var/lib/postgresql:rw --publish 127.0.0.1::5432 \
+            --env POSTGRES_DB=projetassos_ci --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD --env APP_DB_PASSWORD --env MIGRATOR_DB_PASSWORD \
+            --env POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+            --health-cmd 'PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtw -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null' \
+            --health-interval 2s --health-timeout 3s --health-retries 25 \
+            postgres:18.7-trixie
+          for _ in {1..30}; do
+            case "$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER")" in
+              healthy)
+                binding=$(docker port "$PG_CONTAINER" 5432/tcp)
+                printf 'PG_LOCAL_PORT=%s\n' "${binding##*:}" >> "$GITHUB_ENV"
+                exit 0
+                ;;
+              unhealthy) break ;;
+            esac
+            sleep 2
+          done
+          echo 'PostgreSQL temporaire indisponible.' >&2
+          exit 1
+      - name: Migrer et tester les bases PostgreSQL isolées
+        run: bash .github/ci/postgres.sh "$PG_CONTAINER" "$PG_LOCAL_PORT"
+      - name: Vérifier que les suites ont réellement été exécutées
+        run: node .github/ci/reports.mjs postgres
+      - name: Masquer les identifiants dans les rapports PostgreSQL
+        id: redact-postgres
+        if: '!cancelled()'
+        run: |
+          for report in back/coverage/{rapports,blobs}/postgres.json; do
+            if [[ -f "$report" ]]; then
+              bash .github/ci/credentials.sh redact < "$report" > "$report.redacted"
+              mv -- "$report.redacted" "$report"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.redact-postgres.outcome == 'success' }}
+        with:
+          name: vitest-e2e-postgres
+          path: |
+            back/coverage/rapports/postgres.json
+            back/coverage/blobs/postgres.json
+          retention-days: 7
+          overwrite: true
+      - name: Recueillir le diagnostic PostgreSQL
+        if: failure()
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker logs "$PG_CONTAINER" 2>&1 | bash .github/ci/credentials.sh redact > "$RUNNER_TEMP/postgres.log"
+          fi
+      - name: Supprimer PostgreSQL temporaire
+        if: always()
+        timeout-minutes: 1
+        run: |
+          if docker container inspect --format '{{.Id}}' "$PG_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force --volumes "$PG_CONTAINER"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-postgres
+          path: ${{ runner.temp }}/postgres.log
+          retention-days: 7
+          overwrite: true
+
+  coverage:
+    name: Couverture backend${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: [routing, backend, postgres]
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-*
+          merge-multiple: true
+          path: back/coverage
+      - run: npm ci --no-audit
+        working-directory: back
+      - name: Fusionner les couvertures V8
+        working-directory: back
+        run: |
+          for group in unitaires simules postgres; do
+            test -s "coverage/blobs/$group.json" || { echo "Rapport Vitest manquant pour $group"; exit 1; }
+          done
+          npm exec -- vitest run --merge-reports=coverage/blobs --reporter=default \
+            --coverage --coverage.include='src/**/*.ts' --coverage.reportsDirectory=coverage/fusion \
+            --coverage.reporter=json-summary --coverage.reporter=html --coverage.reporter=lcov
+      - name: Publier le bilan dans le résumé GitHub
+        if: '!cancelled()'
+        run: node .github/ci/reports.mjs >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: couverture-backend
+          path: back/coverage/fusion/
+          retention-days: 7
+          overwrite: true
+
+  # Le contrôle requis « Docker production » est le job `docker` plus bas : il agrège ce smoke de production
+  # et les tranches de la recette Playwright, exécutés en parallèle sur des runners distincts.
+  docker-smoke:
+    name: Docker production · smoke${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    # Somme des délais de ses étapes (scripts 2, construction 17, pile 5, convertisseurs 4, nettoyage 2).
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      COMPOSE_PROJECT_NAME: projetassos-ci-smoke
+      PUBLIC_DOMAIN: localhost
+      ACME_EMAIL: ci@example.test
+      # Le réseau privé PostgreSQL reçoit un sous-réseau du pool Docker par défaut.
+      EDGE_SUBNET: 10.214.72.0/24
+      EDGE_IP_RANGE: 10.214.72.128/25
+      EDGE_IP: 10.214.72.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Générer les identifiants et la clé JWT temporaires
+        id: credentials
+        run: bash .github/ci/credentials.sh generate POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD AUTH_JWT_SECRET
+      # Garde-fous des scripts d'exploitation, sans Docker (quelques secondes). La restauration complète
+      # reste une recette manuelle, volontairement hors CI.
+      - name: Tester les scripts de sauvegarde et de restauration
+        timeout-minutes: 2
+        run: |
+          shellcheck -x deploy/backup.sh deploy/restore.sh deploy/common.sh deploy/tests/backup-restore.test.sh
+          bash deploy/tests/backup-restore.test.sh
+      - name: Valider et construire le Compose de production
+        timeout-minutes: 17
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations config --quiet
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations build front back migrate pdf-worker document-worker
+      - name: Démarrer la pile isolée et vérifier les sondes
+        timeout-minutes: 5
+        run: |
+          # Les sondes internes testent le backend et Caddy sans publication de ports sur l'hôte.
+          cat > "$RUNNER_TEMP/compose.smoke.yaml" <<'YAML'
+          services:
+            front:
+              ports: !reset []
+          YAML
+          compose() {
+            docker compose --env-file /dev/null -f compose.production.yaml -f "$RUNNER_TEMP/compose.smoke.yaml" --profile operations "$@"
+          }
+          compose up -d --wait --wait-timeout 90 --no-build db
+          compose run --rm --no-deps migrate 2>&1 \
+            | bash .github/ci/credentials.sh redact | tee "$RUNNER_TEMP/migrations.log"
+          compose up -d --wait --wait-timeout 120 --no-build pdf-worker document-worker back front
+          # Exerce le client du backend avec ses droits réels sur le socket, sans import en base.
+          compose exec -T back node --input-type=module - <<'JS'
+          import { inspectDocument } from './dist/src/content/document-worker.js';
+          const sample = Buffer.from(String.raw`{\rtf1\ansi Validation ProjetAssos\par}`);
+          const pdf = await inspectDocument(sample, 'rtf', true);
+          if (pdf.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Aperçu documentaire invalide.');
+          console.log('Socket documentaire : conversion RTF réussie depuis le backend.');
+          JS
+          compose ps
+      - name: Recette réelle des convertisseurs
+        timeout-minutes: 4
+        run: |
+          # Les scripts ne sont pas copiés dans les images : ils sont lus sur l'entrée standard du conteneur.
+          # Chaque recette s'exécute avec l'utilisateur, les limites et le /tmp du worker de production.
+          compose() {
+            docker compose --env-file /dev/null -f compose.production.yaml --profile operations "$@"
+          }
+          compose exec -T document-worker python3 - < back/document-worker/smoke.py
+          # Pool de threads réduit : la recette partage la limite de 32 processus et threads du pdf-worker.
+          compose exec -T -e UV_THREADPOOL_SIZE=1 pdf-worker \
+            node --v8-pool-size=1 --disable-warning=ExperimentalWarning --input-type=module - < back/pdf-worker/smoke.mjs
+      - name: Recueillir le diagnostic Compose
+        if: failure() && steps.credentials.outcome == 'success'
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations ps --all > "$RUNNER_TEMP/compose.log"
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations logs --no-color --tail 200 2>&1 \
+            | bash .github/ci/credentials.sh redact >> "$RUNNER_TEMP/compose.log"
+      - name: Nettoyer le projet Docker temporaire
+        if: always() && steps.credentials.outcome == 'success'
+        timeout-minutes: 2
+        run: |
+          docker compose --env-file /dev/null -f compose.production.yaml --profile operations down --volumes --rmi local
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-compose
+          path: |
+            ${{ runner.temp }}/compose.log
+            ${{ runner.temp }}/migrations.log
+          retention-days: 7
+          overwrite: true
+
+  # Recette Playwright en trois tranches parallèles, chacune sur son runner avec son propre environnement E2E :
+  # base, seed, Mailpit et compteurs de quotas du backend distincts (les quotas restent ceux de la production,
+  # par adresse IP, et chaque tranche les respecte). Aucun état n'est partagé entre tranches. Projet Compose
+  # projetassos-e2e, identifiants aléatoires générés par e2e/scripts/env.mjs, Mailpit comme seul relais SMTP,
+  # aucune sortie Internet du backend. Images construites sur ce runner (pas de cache partagé entre jobs).
+  e2e:
+    name: Docker production · Playwright ${{ matrix.shard }}/3${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: routing
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      # Lecture seule des PR : nouvelle détection d'une PR ouverte avant la recette Playwright (push uniquement).
+      pull-requests: read
+    strategy:
+      # Une tranche en échec n'interrompt pas les autres : tous les rapports restent disponibles.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      COMPOSE_PROJECT_NAME: projetassos-e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Installer les dépendances Playwright
+        working-directory: e2e
+        run: npm ci --no-audit
+      - name: Cache des navigateurs Playwright
+        id: navigateurs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Installer les navigateurs et leurs dépendances système
+        working-directory: e2e
+        timeout-minutes: 8
+        run: |
+          if [[ '${{ steps.navigateurs.outputs.cache-hit }}' == 'true' ]]; then
+            npm exec -- playwright install-deps chromium firefox webkit
+          else
+            npm exec -- playwright install --with-deps chromium firefox webkit
+          fi
+      - name: Démarrer l'environnement E2E isolé
+        working-directory: e2e
+        timeout-minutes: 15
+        run: |
+          npm run env:up
+          # Mots de passe et secret JWT de l'état E2E masqués dans les journaux GitHub (jamais affichés).
+          while IFS='=' read -r name value; do
+            if [[ "$name" =~ (PASSWORD|SECRET)$ ]]; then printf '::add-mask::%s\n' "$value"; fi
+          done < .state/e2e.env
+      # Push d'une branche de travail sans PR au démarrage : si une PR vers develop ou main a été ouverte
+      # pendant la préparation de l'environnement, son propre run exécute déjà la recette Playwright requise.
+      # Ce job « (branche) », purement informatif, ne la rejoue pas. Les runs de PR, de develop, de main
+      # et manuels ne passent jamais par cette étape ; en cas d'erreur d'API, la recette s'exécute.
+      - name: Vérifier si une PR couvre désormais ce commit
+        id: e2e-routing
+        if: github.event_name == 'push' && github.ref_name != 'develop' && github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/ci/open-pr.sh 'PR ouverte pendant ce run : recette Playwright laissée au run de la PR.'
+      # Seed puis la tranche de ce job : l'union des tranches couvre toutes les campagnes (Chromium fonctionnel
+      # et accessibilité, mobile, PWA, Firefox et WebKit), chaque test une seule fois, dans l'ordre des fichiers.
+      - name: Recette Playwright
+        if: steps.e2e-routing.outputs.run != 'false'
+        working-directory: e2e
+        timeout-minutes: 20
+        run: npm test -- --shard=${{ matrix.shard }}/3
+      - name: Journaux de l'environnement E2E
+        if: failure()
+        working-directory: e2e
+        run: npm run env:logs > "$RUNNER_TEMP/e2e-compose.log" 2>&1 || true
+      # Rapports conservés : comptes et mots de passe fictifs, propres à cette exécution et détruits ensuite.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('e2e/playwright-report/index.html') != '' }}
+        with:
+          name: rapport-playwright-${{ matrix.shard }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostic-e2e-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+      - name: Nettoyer l'environnement E2E
+        if: always()
+        timeout-minutes: 3
+        working-directory: e2e
+        run: |
+          if [[ -f .state/e2e.env ]]; then npm run env:clean; fi
+
+  # Contrôle requis (nom inchangé) : réussit seulement si le smoke de production et toutes les tranches
+  # Playwright ont réussi. Tout autre résultat (échec, annulation, job sauté) le fait échouer.
+  docker:
+    name: Docker production${{ github.event_name != 'pull_request' && ' (branche)' || '' }}
+    needs: [routing, docker-smoke, e2e]
+    if: ${{ !cancelled() && needs.routing.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Vérifier le smoke de production et la recette Playwright
+        env:
+          SMOKE: ${{ needs.docker-smoke.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "Smoke de production : $SMOKE ; recette Playwright (3 tranches) : $E2E"
+          if [[ "$SMOKE" != success || "$E2E" != success ]]; then
+            echo '::error::Smoke de production ou recette Playwright en échec : voir les jobs « Docker production · ».'
+            exit 1
+          fi

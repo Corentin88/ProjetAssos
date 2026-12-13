@@ -1,27 +1,59 @@
 import { useState } from 'react'
-import { Pencil, Plus, Tag, Tags as TagsIcon, Trash2 } from 'lucide-react'
-import {
-  createCategory,
-  createTag,
-  db,
-  deleteCategory,
-  deleteTag,
-  logAction,
-  session,
-  updateCategory,
-  updateTag,
-  useDb,
-} from '../../lib/db'
+import { ListOrdered, Pencil, Plus, Tag, Tags as TagsIcon, Trash2 } from 'lucide-react'
+import { db, useDb } from '../../lib/contentStore'
+import { deleteClassification, saveClassification, useContentAction } from '../../lib/content'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Button, Field, Input } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
+import type { CategoryNavigationGroup, CategoryVisual } from '../../types'
+import { CategoryCoverPicker } from '../../components/admin/CategoryCoverPicker'
+import { CategoryVisualPicker } from '../../components/admin/CategoryVisualPicker'
+import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
+import { CategoryGroupField } from '../../components/admin/CategoryGroupField'
+import { CategoryOrganizationDialog } from '../../components/admin/CategoryOrganizationDialog'
+import { categoryGroupLabels } from '../../lib/categoryOrganization'
 
 function nbArticlesCategorie(id: string): number {
-  return db.articles.filter((a) => a.categorieIds.includes(id)).length
+  return db.categories.find(item => item.id === id)?.articleCount ?? 0
 }
 function nbArticlesTag(id: string): number {
-  return db.articles.filter((a) => a.tagIds.includes(id)).length
+  return db.tags.find(item => item.id === id)?.articleCount ?? 0
+}
+
+function ClassificationCardContent({ name, visual, articleCount, group, onEdit, onDelete }: {
+  name: string
+  visual?: CategoryVisual | null
+  articleCount: number
+  group?: CategoryNavigationGroup
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const pluriel = articleCount > 1 ? 's' : ''
+  return (
+    <div className="grid gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+        <p className="flex items-start gap-2 font-bold">
+          <CategoryVisualMark visual={visual} size="mt-1 h-5 w-5" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+        </p>
+        <p className="max-w-28 text-right text-[0.9375rem] text-mist">
+          {articleCount} article{pluriel} lié{pluriel}
+        </p>
+      </div>
+      {group && <p className="text-sm text-mist">{categoryGroupLabels[group]}</p>}
+      <div className="flex flex-wrap justify-start gap-2">
+        <Button size="petit" variant="secondaire" className="gap-1! px-2! sm:gap-2! sm:px-4!" onClick={onEdit}>
+          <Pencil aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Modifier
+        </Button>
+        <Button size="petit" variant="danger" className="gap-1! px-2! sm:gap-2! sm:px-4!" onClick={onDelete}>
+          <Trash2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Supprimer
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 /** Gestion des catégories et des tags (§23) : création, modification,
@@ -29,12 +61,18 @@ function nbArticlesTag(id: string): number {
 export function CategoriesTagsAdmin() {
   useDb()
   const { toast } = useToast()
-  const admin = session.current ? db.users.find((u) => u.id === session.current!.userId) : null
-  const adminId = admin?.id ?? 'u1'
+  const effectuer = useContentAction()
 
   const [nouvelleCat, setNouvelleCat] = useState('')
+  const [nouveauVisuel, setNouveauVisuel] = useState<CategoryVisual | null>(null)
+  const [nouvelleCouverture, setNouvelleCouverture] = useState<string | null>(null)
+  const [nouvelEmplacement, setNouvelEmplacement] = useState<CategoryNavigationGroup>('SECTIONS')
+  const [organisation, setOrganisation] = useState(false)
   const [nouveauTag, setNouveauTag] = useState('')
-  const [editionCat, setEditionCat] = useState<{ id: string; nom: string } | null>(null)
+  const [editionCat, setEditionCat] = useState<{
+    id: string; nom: string; visual: CategoryVisual | null; cover: string | null;
+    group: CategoryNavigationGroup; initialGroup: CategoryNavigationGroup; revision?: string
+  } | null>(null)
   const [editionTag, setEditionTag] = useState<{ id: string; nom: string } | null>(null)
   const [aSupprimerCat, setASupprimerCat] = useState<{ id: string; nom: string } | null>(null)
   const [aSupprimerTag, setASupprimerTag] = useState<{ id: string; nom: string } | null>(null)
@@ -43,24 +81,34 @@ export function CategoriesTagsAdmin() {
     <>
       <AdminPageHead
         titre="Catégories et tags"
-        description="Organisez les articles. Lors de la suppression d'une catégorie ou d'un tag utilisé, le nombre d'articles concernés est affiché et une confirmation est demandée ; les articles sont automatiquement dissociés et conservés."
+        description="Classez les articles par catégories et par tags. Supprimer une catégorie ou un tag ne supprime aucun article."
       />
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-2">
         {/* Catégories */}
-        <section aria-labelledby="titre-categories" className="rounded-2xl border border-line bg-white p-6">
+        <section aria-labelledby="titre-categories" className="min-w-0 rounded-2xl border border-line bg-white px-4 py-6 sm:px-6">
           <h2 id="titre-categories" className="flex items-center gap-2 text-xl text-forest">
             <TagsIcon aria-hidden="true" className="h-6 w-6" />
             Catégories
           </h2>
+          <Button className="mt-4" variant="secondaire" disabled={!db.categoryOrganizationRevision}
+            onClick={() => setOrganisation(true)}>
+            <ListOrdered aria-hidden="true" className="size-5" />
+            Organiser les catégories
+          </Button>
           <form
-            className="mt-4 flex items-end gap-3"
+            className="mt-4 grid min-w-0 gap-3"
             onSubmit={(e) => {
               e.preventDefault()
               if (!nouvelleCat.trim()) return
-              createCategory(nouvelleCat)
-              logAction(adminId, 'categorie', 'Création d\'une catégorie', nouvelleCat.trim())
-              toast('Catégorie créée.')
-              setNouvelleCat('')
+              void effectuer(async () => {
+                await saveClassification('categories', nouvelleCat, undefined, nouveauVisuel, nouvelleCouverture,
+                  { navigationGroup: nouvelEmplacement })
+                toast('Catégorie créée.')
+                setNouvelleCat('')
+                setNouveauVisuel(null)
+                setNouvelleCouverture(null)
+                setNouvelEmplacement('SECTIONS')
+              })
             }}
           >
             <Field label="Nouvelle catégorie" htmlFor="nouvelle-cat" required className="flex-1">
@@ -71,7 +119,10 @@ export function CategoriesTagsAdmin() {
                 placeholder="Exemple : Patrimoine local"
               />
             </Field>
-            <Button type="submit" className="mb-0.5">
+            <CategoryGroupField value={nouvelEmplacement} onChange={setNouvelEmplacement} />
+            <CategoryVisualPicker value={nouveauVisuel} onChange={setNouveauVisuel} />
+            <CategoryCoverPicker value={nouvelleCouverture} onChange={setNouvelleCouverture} />
+            <Button type="submit" className="justify-self-start">
               <Plus aria-hidden="true" className="h-5 w-5" />
               Créer
             </Button>
@@ -83,44 +134,46 @@ export function CategoriesTagsAdmin() {
                 <li key={c.id} className="rounded-xl border border-line bg-sand p-4">
                   {editionCat?.id === c.id ? (
                     <form
-                      className="flex flex-wrap items-end gap-3"
+                      className="grid min-w-0 gap-3"
                       onSubmit={(e) => {
                         e.preventDefault()
-                        updateCategory(c.id, editionCat.nom)
-                        logAction(adminId, 'categorie', 'Modification d\'une catégorie', editionCat.nom)
-                        toast('Catégorie modifiée.')
-                        setEditionCat(null)
+                        void effectuer(async () => {
+                          const navigation = editionCat.group !== editionCat.initialGroup
+                            ? { navigationGroup: editionCat.group, expectedNavigationRevision: editionCat.revision }
+                            : undefined
+                          await saveClassification('categories', editionCat.nom, c.id, editionCat.visual, editionCat.cover, navigation)
+                          toast('Catégorie modifiée.')
+                          setEditionCat(null)
+                        })
                       }}
                     >
-                      <Field label="Nom de la catégorie" htmlFor={`cat-${c.id}`} className="flex-1">
+                      <Field label="Nom de la catégorie" htmlFor={`cat-${c.id}`} required className="flex-1">
                         <Input
                           id={`cat-${c.id}`}
                           value={editionCat.nom}
                           onChange={(e) => setEditionCat({ ...editionCat, nom: e.target.value })}
                         />
                       </Field>
-                      <Button type="submit" size="petit" className="mb-0.5">Enregistrer</Button>
-                      <Button type="button" size="petit" variant="blanc" className="mb-0.5" onClick={() => setEditionCat(null)}>
-                        Annuler
-                      </Button>
+                      <CategoryGroupField value={editionCat.group} onChange={group => setEditionCat({ ...editionCat, group })} />
+                      <CategoryVisualPicker value={editionCat.visual} onChange={visual => setEditionCat({ ...editionCat, visual })} />
+                      <CategoryCoverPicker value={editionCat.cover} onChange={cover => setEditionCat({ ...editionCat, cover })} />
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" size="petit">Enregistrer</Button>
+                        <Button type="button" size="petit" variant="blanc" onClick={() => setEditionCat(null)}>Annuler</Button>
+                      </div>
                     </form>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="font-bold">{c.nom}</p>
-                      <p className="text-[0.9375rem] text-mist">
-                        {n} article{n > 1 ? 's' : ''} lié{n > 1 ? 's' : ''}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button size="petit" variant="secondaire" onClick={() => setEditionCat({ id: c.id, nom: c.nom })}>
-                          <Pencil aria-hidden="true" className="h-4 w-4" />
-                          Modifier
-                        </Button>
-                        <Button size="petit" variant="danger" onClick={() => setASupprimerCat({ id: c.id, nom: c.nom })}>
-                          <Trash2 aria-hidden="true" className="h-4 w-4" />
-                          Supprimer
-                        </Button>
-                      </div>
-                    </div>
+                    <ClassificationCardContent
+                      name={c.nom}
+                      visual={c.visual}
+                      articleCount={n}
+                      group={c.navigationGroup}
+                      onEdit={() => setEditionCat({
+                        id: c.id, nom: c.nom, visual: c.visual ?? null, cover: c.defaultCoverMediaId ?? null,
+                        group: c.navigationGroup, initialGroup: c.navigationGroup, revision: db.categoryOrganizationRevision,
+                      })}
+                      onDelete={() => setASupprimerCat({ id: c.id, nom: c.nom })}
+                    />
                   )}
                 </li>
               )
@@ -129,7 +182,7 @@ export function CategoriesTagsAdmin() {
         </section>
 
         {/* Tags */}
-        <section aria-labelledby="titre-tags" className="rounded-2xl border border-line bg-white p-6">
+        <section aria-labelledby="titre-tags" className="min-w-0 rounded-2xl border border-line bg-white px-4 py-6 sm:px-6">
           <h2 id="titre-tags" className="flex items-center gap-2 text-xl text-forest">
             <Tag aria-hidden="true" className="h-6 w-6" />
             Tags
@@ -139,10 +192,11 @@ export function CategoriesTagsAdmin() {
             onSubmit={(e) => {
               e.preventDefault()
               if (!nouveauTag.trim()) return
-              createTag(nouveauTag)
-              logAction(adminId, 'tag', 'Création d\'un tag', nouveauTag.trim())
+              void effectuer(async () => {
+                await saveClassification('tags', nouveauTag)
               toast('Tag créé.')
               setNouveauTag('')
+              })
             }}
           >
             <Field label="Nouveau tag" htmlFor="nouveau-tag" required className="flex-1">
@@ -168,13 +222,14 @@ export function CategoriesTagsAdmin() {
                       className="flex flex-wrap items-end gap-3"
                       onSubmit={(e) => {
                         e.preventDefault()
-                        updateTag(t.id, editionTag.nom)
-                        logAction(adminId, 'tag', 'Modification d\'un tag', editionTag.nom)
+                        void effectuer(async () => {
+                await saveClassification('tags', editionTag.nom, t.id)
                         toast('Tag modifié.')
                         setEditionTag(null)
+              })
                       }}
                     >
-                      <Field label="Nom du tag" htmlFor={`tag-${t.id}`} className="flex-1">
+                      <Field label="Nom du tag" htmlFor={`tag-${t.id}`} required className="flex-1">
                         <Input
                           id={`tag-${t.id}`}
                           value={editionTag.nom}
@@ -187,22 +242,12 @@ export function CategoriesTagsAdmin() {
                       </Button>
                     </form>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="font-bold">#{t.nom}</p>
-                      <p className="text-[0.9375rem] text-mist">
-                        {n} article{n > 1 ? 's' : ''} lié{n > 1 ? 's' : ''}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button size="petit" variant="secondaire" onClick={() => setEditionTag({ id: t.id, nom: t.nom })}>
-                          <Pencil aria-hidden="true" className="h-4 w-4" />
-                          Modifier
-                        </Button>
-                        <Button size="petit" variant="danger" onClick={() => setASupprimerTag({ id: t.id, nom: t.nom })}>
-                          <Trash2 aria-hidden="true" className="h-4 w-4" />
-                          Supprimer
-                        </Button>
-                      </div>
-                    </div>
+                    <ClassificationCardContent
+                      name={`#${t.nom}`}
+                      articleCount={n}
+                      onEdit={() => setEditionTag({ id: t.id, nom: t.nom })}
+                      onDelete={() => setASupprimerTag({ id: t.id, nom: t.nom })}
+                    />
                   )}
                 </li>
               )
@@ -211,50 +256,58 @@ export function CategoriesTagsAdmin() {
         </section>
       </div>
 
+      {organisation && db.categoryOrganizationRevision && <CategoryOrganizationDialog
+        categories={db.categories} revision={db.categoryOrganizationRevision} onClose={() => setOrganisation(false)}
+        onSaved={() => {
+          setOrganisation(false)
+          toast('Organisation des catégories enregistrée.')
+        }}
+      />}
+
       {/* Confirmations de suppression : comptage + dissociation (§23) */}
       <ConfirmDialog
         open={!!aSupprimerCat}
         onClose={() => setASupprimerCat(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aSupprimerCat) {
             const n = nbArticlesCategorie(aSupprimerCat.id)
-            deleteCategory(aSupprimerCat.id)
-            logAction(adminId, 'categorie', 'Suppression d\'une catégorie', aSupprimerCat.nom, `${n} article(s) dissocié(s) automatiquement`)
+            await deleteClassification('categories', aSupprimerCat.id)
             toast(`Catégorie supprimée : ${n} article(s) dissocié(s) automatiquement. Les articles sont conservés.`, 'info')
           }
           setASupprimerCat(null)
-        }}
+        })}
         title="Supprimer cette catégorie ?"
         confirmLabel="Supprimer la catégorie"
       >
         <p>
           La catégorie « {aSupprimerCat?.nom} » est utilisée par{' '}
-          <strong>{aSupprimerCat ? nbArticlesCategorie(aSupprimerCat.id) : 0} article(s)</strong>.
+          <strong>{aSupprimerCat ? nbArticlesCategorie(aSupprimerCat.id) : 0} article(s)</strong>
+          {' '}et {db.categories.find(item => item.id === aSupprimerCat?.id)?.mediaCount ?? 0} média(s).
           En confirmant, elle sera supprimée et les articles concernés seront automatiquement
-          dissociés. Les articles eux-mêmes restent conservés et ne sont pas supprimés.
+          dissociés. Les médias utilisant cette catégorie seront aussi dissociés. Les articles et fichiers sont conservés.
         </p>
       </ConfirmDialog>
 
       <ConfirmDialog
         open={!!aSupprimerTag}
         onClose={() => setASupprimerTag(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aSupprimerTag) {
             const n = nbArticlesTag(aSupprimerTag.id)
-            deleteTag(aSupprimerTag.id)
-            logAction(adminId, 'tag', 'Suppression d\'un tag', aSupprimerTag.nom, `${n} article(s) dissocié(s) automatiquement`)
+            await deleteClassification('tags', aSupprimerTag.id)
             toast(`Tag supprimé : ${n} article(s) dissocié(s) automatiquement. Les articles sont conservés.`, 'info')
           }
           setASupprimerTag(null)
-        }}
+        })}
         title="Supprimer ce tag ?"
         confirmLabel="Supprimer le tag"
       >
         <p>
           Le tag « {aSupprimerTag?.nom} » est utilisé par{' '}
-          <strong>{aSupprimerTag ? nbArticlesTag(aSupprimerTag.id) : 0} article(s)</strong>. En
+          <strong>{aSupprimerTag ? nbArticlesTag(aSupprimerTag.id) : 0} article(s)</strong>
+          {' '}et {db.tags.find(item => item.id === aSupprimerTag?.id)?.mediaCount ?? 0} média(s). En
           confirmant, il sera supprimé et les articles concernés seront automatiquement dissociés.
-          Les articles eux-mêmes restent conservés et ne sont pas supprimés.
+          Les médias utilisant ce tag seront aussi dissociés. Les articles et fichiers sont conservés.
         </p>
       </ConfirmDialog>
     </>

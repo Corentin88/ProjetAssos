@@ -1,0 +1,33 @@
+# Convertisseur LibreOffice partagé par les Compose de développement et de production.
+services:
+  document-worker:
+    build:
+      context: ./back
+      dockerfile: document-worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    pids_limit: 48
+    ulimits:
+      nofile: 128
+    tmpfs:
+      - /tmp:size=256m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
+    volumes:
+      - document_worker_socket:/run/document-worker
+    healthcheck:
+      test: ["CMD", "python3", "/app/worker.py", "health"]
+      interval: 20s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  document_worker_socket:

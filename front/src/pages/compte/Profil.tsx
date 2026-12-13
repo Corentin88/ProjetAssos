@@ -1,36 +1,54 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Camera, CheckCircle2, Info } from 'lucide-react'
-import type { Avatar as AvatarSpec } from '../../types'
-import { confirmEmailChange, db, requestEmailChange, session, updateAvatar, updateProfile, useDb } from '../../lib/db'
-import { getMedia } from '../../lib/selectors'
-import { Avatar } from '../../components/ui/misc'
-import { Button, Field, Input } from '../../components/ui/form'
+import type { Avatar as AvatarSpec, PublicNameFormat } from '../../types'
+import { authErrorMessage, requestEmailChange, updateAvatar, updateProfile, updatePublicName, uploadAvatar, useCurrentUser } from '../../lib/auth'
+import { imageAccept, imageFileError, imageMaxMiB } from '../../lib/imageFiles'
+import { publicNameOptions } from '../../lib/publicName'
+import { AVATAR_COLOR_NAMES, Avatar } from '../../components/ui/misc'
+import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 import { validateEmail } from '../../hooks/common'
-import { mediaUrl } from '../../lib/assets'
 
 /** Section Profil (§13.1) : prénom, nom, avatar, adresse e-mail (procédure
  *  §8), mot de passe (via Sécurité). Rôle, date de création et statut
  *  consultables mais non modifiables. */
 export function Profil() {
-  useDb()
   const { toast } = useToast()
-  const user = session.current ? db.users.find((u) => u.id === session.current!.userId) ?? null : null
+  const user = useCurrentUser()
   const [valeurs, setValeurs] = useState({ prenom: user?.prenom ?? '', nom: user?.nom ?? '' })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [nouvelEmail, setNouvelEmail] = useState('')
   const [errEmail, setErrEmail] = useState('')
+  const [enCours, setEnCours] = useState(false)
+  const [fichierAvatar, setFichierAvatar] = useState<File>()
+  const [photoGoogleEnEchec, setPhotoGoogleEnEchec] = useState<string>()
+  const [publicFormat, setPublicFormat] = useState<PublicNameFormat>()
 
   if (!user) return null
+  const currentFormat = user.publicNameFormat ?? 'INITIAL'
+  const chosenFormat = publicFormat ?? currentFormat
+  const publicOptions = publicNameOptions(user.prenom, user.nom)
 
   const couleurParDefaut = user.avatar.colorIndex ?? 0
+  const initiales = `${user.prenom.charAt(0)}${user.nom.charAt(0)}`.toUpperCase()
   const avatarsPredefinis: AvatarSpec[] = [0, 1, 2, 3, 4, 5].map((i) => ({
     type: 'initiales',
     colorIndex: i,
   }))
   const avatarDefaut: AvatarSpec = { type: 'defaut' }
+  const choisirAvatar = async (avatar: AvatarSpec) => {
+    setEnCours(true)
+    try {
+      await updateAvatar(avatar)
+      toast(avatar.type === 'defaut' ? 'Votre avatar par défaut a été rétabli.' : 'Votre avatar a été mis à jour.')
+    } catch (error) {
+      toast(authErrorMessage(error), 'erreur')
+    } finally {
+      setEnCours(false)
+    }
+  }
 
   return (
     <div className="grid gap-8 lg:grid-cols-2">
@@ -41,8 +59,9 @@ export function Profil() {
         </h2>
         <form
           className="mt-5 flex flex-col gap-5"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
+            if (enCours) return
             const errs: Record<string, string> = {}
             if (!valeurs.prenom.trim()) errs.prenom = 'Le prénom est obligatoire.'
             if (!valeurs.nom.trim()) errs.nom = 'Le nom est obligatoire.'
@@ -50,8 +69,15 @@ export function Profil() {
               setErreurs(errs)
               return
             }
-            updateProfile(user.id, { prenom: valeurs.prenom.trim(), nom: valeurs.nom.trim() })
-            toast('Vos informations ont été enregistrées.')
+            setEnCours(true)
+            try {
+              await updateProfile(valeurs.prenom.trim(), valeurs.nom.trim())
+              toast('Vos informations ont été enregistrées.')
+            } catch (error) {
+              toast(authErrorMessage(error), 'erreur')
+            } finally {
+              setEnCours(false)
+            }
           }}
           noValidate
         >
@@ -79,7 +105,36 @@ export function Profil() {
               describedBy={erreurs.nom ? 'p-nom-err' : undefined}
             />
           </Field>
-          <Button type="submit">Enregistrer mes informations</Button>
+          <Button type="submit" disabled={enCours}>Enregistrer mes informations</Button>
+        </form>
+      </section>
+
+      <section aria-labelledby="titre-nom-public" className="rounded-2xl border border-line bg-white p-6">
+        <h2 id="titre-nom-public" className="text-xl text-forest">Identité publique</h2>
+        <form className="mt-4 flex flex-col items-start gap-3" onSubmit={async event => {
+          event.preventDefault()
+          if (enCours || chosenFormat === currentFormat) return
+          setEnCours(true)
+          try {
+            await updatePublicName(chosenFormat)
+            setPublicFormat(undefined)
+            toast('Votre nom public préféré a été enregistré.')
+          } catch (error) {
+            toast(authErrorMessage(error), 'erreur')
+          } finally {
+            setEnCours(false)
+          }
+        }}>
+          <Field label="Nom public préféré" htmlFor="profil-nom-public">
+            <Select id="profil-nom-public" value={chosenFormat} disabled={enCours}
+              onChange={event => setPublicFormat(event.target.value as PublicNameFormat)}>
+              <option value="FULL">{publicOptions.FULL}</option>
+              <option value="INITIAL">{publicOptions.INITIAL}</option>
+              {user.role === 'administrateur' && <option value="ADMIN">Admin</option>}
+            </Select>
+          </Field>
+          <p className="text-sm text-mist">Utilisé sur votre profil et pour vos nouvelles contributions publiques.</p>
+          <Button type="submit" disabled={enCours || chosenFormat === currentFormat}>Enregistrer le nom public</Button>
         </form>
       </section>
 
@@ -89,46 +144,55 @@ export function Profil() {
           Mon avatar
         </h2>
         <p className="mt-2 text-[0.9375rem] text-mist">
-          Choisissez un avatar prédéfini ou l'avatar par défaut du site. L'image personnelle sera
-          importable depuis la médiathèque en phase de développement.
+          Choisissez la photo ou l’avatar affiché sur votre profil.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-4">
           <Avatar user={user} size="lg" />
-          <fieldset>
-            <legend className="mb-2 font-bold">Avatars prédéfinis</legend>
+          <fieldset disabled={enCours}>
+            <legend className="mb-2 font-bold">Avatars disponibles</legend>
             <ul className="flex flex-wrap gap-3">
               {avatarsPredefinis.map((av, i) => (
                 <li key={i}>
                   <button
                     type="button"
-                    onClick={() => {
-                      updateAvatar(user.id, av)
-                      toast('Votre avatar a été mis à jour.')
-                    }}
-                    aria-label={`Choisir l'avatar prédéfini ${i + 1}`}
+                    onClick={() => void choisirAvatar(av)}
+                    // Le nom accessible reprend les initiales visibles (critère 2.5.3) et distingue chaque choix par sa couleur.
+                    aria-label={`${initiales} sur fond ${AVATAR_COLOR_NAMES[i]}, avatar prédéfini ${i + 1}`}
                     aria-pressed={user.avatar.type === 'initiales' && couleurParDefaut === i}
-                    className={`h-14 w-14 rounded-full border-4 ${
+                    className={`inline-grid h-14 w-14 place-items-center rounded-full border-4 ${
                       user.avatar.type === 'initiales' && couleurParDefaut === i
                         ? 'border-ocre'
                         : 'border-transparent'
                     }`}
                   >
-                    <span
-                      className="flex h-full w-full items-center justify-center rounded-full font-bold text-white"
-                      style={{ background: ['#244D3B', '#426B50', '#9A5B22', '#5D8468', '#7C4A1B', '#24332B'][i] }}
-                    >
-                      {`${user.prenom.charAt(0)}${user.nom.charAt(0)}`.toUpperCase()}
-                    </span>
+                    <Avatar user={{ ...user, avatar: av }} size="sm" />
                   </button>
                 </li>
               ))}
+              {user.hasPersonalAvatar && (
+                <li>
+                  <Button variant="secondaire" aria-pressed={user.avatar.type === 'image'}
+                    onClick={() => void choisirAvatar({ type: 'image' })}>
+                    <Camera aria-hidden="true" className="h-5 w-5" />
+                    Ma photo personnelle
+                  </Button>
+                </li>
+              )}
+              {user.googleAvatar && user.googleAvatar !== photoGoogleEnEchec && (
+                <li>
+                  <Button variant="secondaire" aria-pressed={user.avatar.type === 'google'}
+                    onClick={() => void choisirAvatar({ type: 'google' })}>
+                    <img src={user.googleAvatar} alt="" referrerPolicy="no-referrer"
+                      className="h-7 w-7 rounded-full object-cover"
+                      onError={() => setPhotoGoogleEnEchec(user.googleAvatar)} />
+                    Photo Google
+                  </Button>
+                </li>
+              )}
               <li>
                 <button
                   type="button"
-                  onClick={() => {
-                    updateAvatar(user.id, avatarDefaut)
-                    toast('Votre avatar par défaut a été rétabli.')
-                  }}
+                  onClick={() => void choisirAvatar(avatarDefaut)}
                   aria-pressed={user.avatar.type === 'defaut'}
                   className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 font-bold ${
                     user.avatar.type === 'defaut' ? 'border-ocre text-ocre-dark' : 'border-line text-forest'
@@ -141,6 +205,37 @@ export function Profil() {
             </ul>
           </fieldset>
         </div>
+        {user.authMethods.includes('google') && (!user.googleAvatar || user.googleAvatar === photoGoogleEnEchec) && (
+          <p role="status" className="mt-3 text-mist">La photo Google est indisponible. Vous pouvez choisir un autre avatar.</p>
+        )}
+        <form className="mt-5 flex flex-col items-start gap-3" onSubmit={async event => {
+          event.preventDefault()
+          if (!fichierAvatar || enCours) return
+          const invalide = imageFileError(fichierAvatar, imageMaxMiB.avatar)
+          if (invalide) {
+            toast(invalide, 'erreur')
+            return
+          }
+          const form = event.currentTarget
+          setEnCours(true)
+          try {
+            await uploadAvatar(fichierAvatar)
+            form.reset()
+            setFichierAvatar(undefined)
+            toast('Votre image personnelle a été enregistrée.')
+          } catch (error) {
+            toast(authErrorMessage(error), 'erreur')
+          } finally {
+            setEnCours(false)
+          }
+        }}>
+          <Field label="Image personnelle" htmlFor="profil-avatar"
+            hint={`Image fixe JPEG, PNG, WebP, AVIF ou GIF — ${imageMaxMiB.avatar} Mio maximum. Les images animées ne sont pas acceptées.`}>
+            <Input id="profil-avatar" type="file" accept={imageAccept} disabled={enCours}
+              onChange={event => setFichierAvatar(event.target.files?.[0])} />
+          </Field>
+          <Button type="submit" variant="secondaire" disabled={enCours || !fichierAvatar}>Importer mon image</Button>
+        </form>
       </section>
 
       {/* Adresse e-mail (§8) */}
@@ -159,26 +254,14 @@ export function Profil() {
                 Tant que la nouvelle adresse n'est pas validée, l'ancienne reste active et vous
                 pouvez continuer à utiliser votre compte normalement.
               </p>
-              {/* Simulation du clic sur le lien reçu par courriel */}
-              <p className="mt-3">
-                <Button
-                  size="petit"
-                  variant="secondaire"
-                  onClick={() => {
-                    confirmEmailChange(user.id)
-                    toast('Nouvelle adresse e-mail validée (simulation du lien reçu).')
-                  }}
-                >
-                  Simuler la validation du lien reçu
-                </Button>
-              </p>
             </Alert>
           </div>
         ) : null}
         <form
           className="mt-5 flex flex-col gap-4"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
+            if (enCours) return
             const err = validateEmail(nouvelEmail)
             if (err) {
               setErrEmail(err)
@@ -189,9 +272,16 @@ export function Profil() {
               return
             }
             setErrEmail('')
-            requestEmailChange(user.id, nouvelEmail)
-            setNouvelEmail('')
-            toast('Un courriel de validation a été envoyé à la nouvelle adresse.')
+            setEnCours(true)
+            try {
+              await requestEmailChange(nouvelEmail)
+              setNouvelEmail('')
+              toast('Un courriel de validation a été envoyé à la nouvelle adresse.')
+            } catch (error) {
+              setErrEmail(authErrorMessage(error))
+            } finally {
+              setEnCours(false)
+            }
           }}
           noValidate
         >
@@ -214,7 +304,7 @@ export function Profil() {
               describedBy={errEmail ? 'p-email-err' : undefined}
             />
           </Field>
-          <Button type="submit" variant="secondaire">
+          <Button type="submit" variant="secondaire" disabled={enCours}>
             Demander le changement d'adresse
           </Button>
         </form>
@@ -256,21 +346,20 @@ export function Profil() {
         </dl>
         <p className="mt-4 flex items-start gap-2 text-[0.9375rem] text-mist">
           <Info aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-          La gestion des appareils et des sessions actives n'est pas exposée aux utilisateurs. Un
-          avatar du site peut être retiré par un administrateur, qui ne choisit jamais une
-          identité à votre place.
+          <span>
+            Pour voir les appareils connectés à votre compte ou les déconnecter, ouvrez{' '}
+            <Link to="/mon-compte/securite" className="font-bold text-forest underline underline-offset-4">
+              Mes appareils et connexions
+            </Link>{' '}
+            dans Sécurité et connexion. Un avatar du site peut être retiré par un administrateur, qui ne
+            choisit jamais une identité à votre place.
+          </span>
         </p>
-        {user.avatar.type === 'image' && user.avatar.mediaId ? (
-          <p className="mt-2 text-[0.9375rem]">
-            Image personnelle actuelle : {getMedia(user.avatar.mediaId)?.nom}
-            {getMedia(user.avatar.mediaId) ? (
-              <img
-                src={mediaUrl(getMedia(user.avatar.mediaId)!.file)}
-                alt=""
-                className="mt-2 h-20 w-20 rounded-full border border-line object-cover"
-              />
-            ) : null}
-          </p>
+        {user.avatar.type === 'image' ? (
+          <div className="mt-2 text-[0.9375rem]">
+            <p>Image personnelle actuelle</p>
+            <Avatar user={user} size="lg" className="mt-2" />
+          </div>
         ) : null}
         <p className="mt-4">
           <CheckCircle2 aria-hidden="true" className="mr-1 inline h-5 w-5 text-leaf" />

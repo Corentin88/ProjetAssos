@@ -1,207 +1,189 @@
+import { useCurrentUser } from '../../lib/auth'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, Newspaper, Search, Users } from 'lucide-react'
-import { useDb } from '../../lib/db'
-import { publishedArticles } from '../../lib/selectors'
+import { ArrowRight, Newspaper, Search, SlidersHorizontal } from 'lucide-react'
+import { borneRecherche, homeBannerPath, homeContentPath, longueurMaxRecherche, usePublicResource } from '../../lib/publicContent'
+import type { HomeContent } from '../../lib/publicContent'
 import { ArticleCarousel } from '../../components/content/ArticleCarousel'
 import { ArticleCard } from '../../components/content/ArticleCard'
-import { getMedia } from '../../lib/selectors'
-import { mediaUrl } from '../../lib/assets'
-import { useFakeLoad, useScrollMemory } from '../../hooks/common'
-import { Skeleton, SkeletonText } from '../../components/ui/feedback'
+import { ArticleCategories } from '../../components/content/ArticleCategories'
+import { Button, Input, buttonClasses } from '../../components/ui/form'
+import { EmptyState } from '../../components/ui/feedback'
+import { imageSizes, mediaUrl, responsiveImage } from '../../lib/assets'
+import { useScrollMemory } from '../../hooks/common'
+import { defaultBanner, defaultFeaturedSeconds } from '../../lib/homeBanner'
+import type { HomeBannerResponse } from '../../lib/homeBanner'
+import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
+import { usePublicPageView } from '../../lib/traffic'
+import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage } from '../../decorations/Decorations'
 
-/** Page d'accueil (§26) : priorité aux actualités — bannière d'accueil
- *  équilibrée, articles mis en avant, 5 dernières actualités, présentation
- *  courte de l'association et accès à la recherche (intégrée à la page
- *  des actualités depuis la V3). */
+/** Accueil (§26) : présentation, recherche, catégories, carrousel et dernières actualités. */
 export function Accueil() {
-  const db = useDb()
-  const chargement = useFakeLoad(450)
+  usePublicPageView('HOME')
   useScrollMemory('accueil')
   const navigate = useNavigate()
+  const utilisateur = useCurrentUser()
 
-  const articles = publishedArticles()
-  const derniers = articles.slice(0, 5) // 5 derniers articles (§26)
-  const aLaUne = articles.filter((a) => a.misEnAvant).slice(0, 3)
-  const presentation = getMedia('m-village')
+  // Six derniers articles et carrousel (sélection complétée par les récents) calculés par l’API ;
+  // ContentGate attend cette ressource avant le premier affichage.
+  const { data: accueil } = usePublicResource<HomeContent>(homeContentPath)
+  const derniers = accueil?.recents ?? []
+  const aLaUne = accueil?.carrousel ?? []
+  const [recherche, setRecherche] = useState('')
+  const criteres = new URLSearchParams()
+  if (recherche.trim()) criteres.set('q', recherche.trim())
+  const rechercheAvancee = new URLSearchParams(criteres)
+  rechercheAvancee.set('avancee', '1')
+  // Bannière chargée avec l'accueil et attendue par ContentGate : sa photographie ne décale pas la page.
+  const { data } = usePublicResource<HomeBannerResponse>(homeBannerPath)
+  const banner = data?.banner ?? defaultBanner
+  const sources = data?.banner?.images.map(image => mediaUrl(image.file)) ?? []
+  const responsiveSources = new Map(data?.banner?.images.map(image => [mediaUrl(image.file), responsiveImage(image, imageSizes.banniere)]))
+  const animatedSources = new Set(data?.banner?.images.filter(image => image.animated).map(image => mediaUrl(image.file)))
+  const photoSeconds = banner.photoSeconds ?? defaultBanner.photoSeconds
+  const internalLink = banner.buttonHref.startsWith('/')
+  const buttonContent = <><DecorationAction /><Newspaper aria-hidden="true" className="h-5 w-5 shrink-0" />{banner.buttonLabel}</>
 
-  const lancerRecherche = (e: React.FormEvent<HTMLFormElement>) => {
+  const lancerRecherche = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const q = String(new FormData(e.currentTarget).get('q') ?? '').trim()
-    navigate(q ? `/actualites?q=${encodeURIComponent(q)}` : '/actualites')
+    navigate({ pathname: '/actualites', search: criteres.toString() })
   }
 
   return (
-    <div>
-      {/* Bannière de bienvenue équilibrée (sans monopoliser l'écran) */}
-      <section className="border-b border-line bg-white">
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-10 md:grid-cols-2 md:py-14">
-          <div>
-            <p className="inline-flex items-center gap-2 rounded-full bg-leaf-pale px-4 py-1.5 text-[0.9375rem] font-bold text-forest">
-              <Users aria-hidden="true" className="h-4 w-4" />
-              Association du village — Arches (Vosges)
-            </p>
-            <h1 className="mt-4">
-              Toute la vie associative d'Arches, au même endroit
+    <div className="mx-auto max-w-7xl space-y-8 px-4 py-5 sm:space-y-10 sm:py-8">
+      <div>
+        {/* Bannière de bienvenue équilibrée (sans monopoliser l'écran) */}
+        <section
+          aria-labelledby="titre-accueil"
+          className="relative overflow-hidden rounded-2xl bg-forest-dark text-white md:flex"
+        >
+          {/* Sans photographie, le décor encadre la bannière entière. */}
+          {sources.length === 0 && <DecorationBanner />}
+          {/* Le texte reste au-dessus des ornements de la bannière. */}
+          <div className="focus-inverse relative z-[2] min-w-0 flex-[1.1] self-center px-5 py-6 [overflow-wrap:anywhere] sm:p-8 lg:px-10">
+            <DecorationMessage />
+            <h1 id="titre-accueil" className="text-[1.75rem] leading-tight sm:text-4xl lg:text-[2.625rem]">
+              {banner.title}
             </h1>
-            <p className="mt-4 max-w-xl text-lg text-mist">
-              Ateliers, culture, solidarité et événements : suivez les actualités du Foyer
-              Rural, participez aux discussions et retrouvez toutes les informations du
-              village, pour toutes les générations.
+            <p className="mt-3 max-w-lg whitespace-pre-line text-base text-white/90 sm:text-lg">
+              {banner.description}
             </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                to="/actualites"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-forest px-6 font-bold text-white shadow-sm transition-colors hover:bg-forest-dark"
-              >
-                <Newspaper aria-hidden="true" className="h-5 w-5" />
-                Voir les actualités
-              </Link>
-              <Link
-                to="/inscription"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-forest bg-white px-6 font-bold text-forest transition-colors hover:bg-leaf-pale"
-              >
-                Créer mon compte
-              </Link>
-            </div>
+            {(banner.buttonHref || !utilisateur) && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 sm:mt-5">
+                {banner.buttonHref && (internalLink ? (
+                  <Link to={banner.buttonHref} className={buttonClasses('blanc', 'petit')}>{buttonContent}</Link>
+                ) : (
+                  <a href={banner.buttonHref} rel="noopener noreferrer" className={buttonClasses('blanc', 'petit')}>{buttonContent}</a>
+                ))}
+                {!utilisateur ? (
+                  <Link
+                    to="/inscription"
+                    className="inline-flex min-h-11 items-center rounded-lg text-base font-bold text-white underline underline-offset-4 hover:text-leaf-pale"
+                  >
+                    Créer un compte
+                  </Link>
+                ) : null}
+              </div>
+            )}
           </div>
-          {presentation ? (
-            <img
-              src={mediaUrl(presentation.file)}
-              alt={presentation.alt}
-              className="h-64 w-full rounded-2xl object-cover shadow-[var(--shadow-carte)] md:h-80"
-            />
-          ) : null}
-        </div>
-      </section>
+          {sources.length > 0 && (
+            <HomeBannerPhotos key={JSON.stringify([photoSeconds, sources])} sources={sources} seconds={photoSeconds} animatedSources={animatedSources}
+              responsiveSources={responsiveSources}>
+              {/* Le décor épouse le cadre de la photographie, sans toucher à son recadrage. */}
+              <DecorationBanner />
+            </HomeBannerPhotos>
+          )}
+        </section>
+      </div>
 
-      {/* Accès à la recherche (§26) */}
-      <div className="bg-leaf-pale">
+      <div className="space-y-4">
+        {/* Accès à la recherche (§26) */}
         <form
           role="search"
-          aria-label="Recherche rapide d'articles"
+          aria-label="Recherche rapide d’articles"
           onSubmit={lancerRecherche}
-          className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-5"
+          className="carte grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3"
         >
-          <label htmlFor="accueil-recherche" className="font-bold text-forest">
-            Rechercher dans le site :
-          </label>
-          <div className="flex min-w-[240px] flex-1 gap-2">
-            <input
+          <div className="flex min-w-0 items-center gap-2">
+            <label htmlFor="accueil-recherche" className="sr-only">Rechercher un article</label>
+            <Input
               id="accueil-recherche"
               name="q"
               type="search"
-              placeholder="Exemple : fête du village, chorale, atelier mémoire…"
-              className="min-h-[48px] w-full rounded-xl border border-line bg-white px-4 text-bark placeholder:text-mist/70 focus:border-forest"
+              value={recherche}
+              maxLength={longueurMaxRecherche}
+              onChange={e => setRecherche(borneRecherche(e.target.value))}
+              placeholder="Rechercher un article"
+              className="min-w-0"
             />
-            <button
-              type="submit"
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-forest px-5 font-bold text-white hover:bg-forest-dark"
-            >
+            <Button type="submit" className="shrink-0">
               <Search aria-hidden="true" className="h-5 w-5" />
-              <span className="sr-only sm:not-sr-only">Rechercher</span>
-            </button>
+              <span className="sr-only md:not-sr-only">Rechercher</span>
+            </Button>
           </div>
           <Link
-            to="/actualites?avancee=1"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 font-bold text-forest underline decoration-2 underline-offset-4 hover:bg-white"
+            to={{ pathname: '/actualites', search: rechercheAvancee.toString() }}
+            className="inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg px-2 text-base font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale"
           >
+            <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
             Recherche avancée
-            <ArrowRight aria-hidden="true" className="h-4 w-4" />
           </Link>
         </form>
+        <ArticleCategories filters={criteres} home />
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 py-12">
-        {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
-        {aLaUne.length > 0 ? (
-          <section aria-labelledby="titre-une" className="mb-14">
-            <h2 id="titre-une" className="mb-4 text-2xl text-forest">
-              À la une
-            </h2>
-            <ArticleCarousel articles={aLaUne} />
-          </section>
-        ) : null}
-
-        {/* Les cinq dernières actualités (§26) */}
-        <section aria-labelledby="titre-derniers" className="mb-14">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="titre-derniers" className="text-2xl text-forest">
-              Les dernières actualités
-            </h2>
-            <Link
-              to="/actualites"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg font-bold text-forest underline decoration-2 underline-offset-4 hover:bg-leaf-pale"
-            >
-              Toutes les actualités
-              <ArrowRight aria-hidden="true" className="h-5 w-5" />
-            </Link>
-          </div>
-          {chargement ? (
-            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3" aria-label="Chargement des articles">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="carte p-6">
-                  <Skeleton className="h-40 w-full" />
-                  <div className="mt-4">
-                    <SkeletonText lines={3} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <ul className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-              {derniers.map((a) => (
-                <li key={a.id} className="h-full">
-                  <ArticleCard article={a} />
-                </li>
-              ))}
-            </ul>
-          )}
+      {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
+      {aLaUne.length > 0 ? (
+        <section aria-labelledby="titre-une">
+          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
+          <ArticleCarousel articles={aLaUne} seconds={accueil?.featuredSeconds ?? defaultFeaturedSeconds} />
         </section>
+      ) : null}
 
-        {/* Présentation courte de l'association */}
-        <section
-          aria-labelledby="titre-presentation"
-          className="grid items-center gap-8 rounded-2xl border border-line bg-white p-6 shadow-[var(--shadow-carte)] md:grid-cols-2 md:p-10"
-        >
-          <div>
-            <h2 id="titre-presentation" className="text-2xl text-forest">
-              Le Foyer Rural, c'est quoi ?
-            </h2>
-            <p className="mt-4">
-              Depuis 1962, l'association fait vivre le village : plus de vingt ateliers
-              hebdomadaires, une bibliothèque bénévole, quatre grands événements par an et
-              des actions solidaires avec les écoles et la commune.
-            </p>
-            <p className="mt-3">
-              Les adhérents disposent d'un espace personnel : participation aux discussions,
-              notifications et gestion de leur profil.
-            </p>
-            <Link
-              to="/association"
-              className="mt-5 inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-forest bg-white px-6 font-bold text-forest hover:bg-leaf-pale"
-            >
-              Découvrir l'association
-              <ArrowRight aria-hidden="true" className="h-5 w-5" />
-            </Link>
-          </div>
-          <ul className="grid gap-3" aria-label="Points clés de l'association">
-            {[
-              { chiffre: '150', texte: 'adhérents cotisants' },
-              { chiffre: '20+', texte: 'ateliers chaque semaine' },
-              { chiffre: '4', texte: 'événements fédérateurs par an' },
-              { chiffre: '6 000', texte: 'livres en bibliothèque' },
-            ].map((k) => (
-              <li
-                key={k.texte}
-                className="flex items-center gap-4 rounded-xl bg-sand px-5 py-4"
-              >
-                <span className="text-2xl font-bold text-forest">{k.chiffre}</span>
-                <span className="text-[1.0625rem]">{k.texte}</span>
+      {/* Les six dernières actualités (§26) */}
+      <section aria-labelledby="titre-derniers">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 sm:mb-4">
+          <h2 id="titre-derniers" className="text-2xl text-forest">Les dernières actualités</h2>
+          <Link
+            to="/actualites"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg text-base font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale"
+          >
+            Voir toutes les actualités
+            <ArrowRight aria-hidden="true" className="h-5 w-5" />
+          </Link>
+        </div>
+        {derniers.length ? (
+          <ul className="grid gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
+            {derniers.map((a, index) => (
+              <li key={a.id} className="min-w-0">
+                <ArticleCard article={a} decorationIndex={index} />
               </li>
             ))}
           </ul>
-        </section>
-      </div>
+        ) : (
+          <EmptyState icon={Newspaper} title="Aucun article publié pour le moment" />
+        )}
+      </section>
+
+      {/* Présentation courte de l'association */}
+      <section
+        aria-labelledby="titre-presentation"
+        className="relative rounded-2xl border border-line bg-leaf-pale px-5 py-6 sm:px-7"
+      >
+        <DecorationFrame variant="section" />
+        <div className="relative">
+          <h2 id="titre-presentation" className="text-2xl text-forest">L’association</h2>
+          <p className="mt-2 max-w-xl text-base text-bark sm:text-lg">
+            Découvrez la présentation, les activités et les coordonnées de l’association.
+          </p>
+          <Link to="/association" className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>
+            <DecorationAction />
+            Découvrir l’association
+            <ArrowRight aria-hidden="true" className="h-5 w-5" />
+          </Link>
+        </div>
+      </section>
     </div>
   )
 }

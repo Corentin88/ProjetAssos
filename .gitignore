@@ -1,6 +1,7 @@
 # Documentation et instructions IA locales
 /docs/
 /AGENTS.md
+/CLAUDE.md
 /agents/
 /skills/
 **/.agents/
@@ -11,6 +12,8 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
+/backups/
 
 # Dépendances
 node_modules/
@@ -20,7 +23,9 @@ dist/
 build/
 coverage/
 .next/
-back/generated/
+*.tsbuildinfo
+__pycache__/
+*.pyc
 
 # Logs
 *.log
@@ -33,3 +38,11 @@ Thumbs.db
 # Client Prisma généré
 /back/generated/
 /back/src/generated/
+
+# Stockage local des médias
+/back/storage/
+
+# Recette E2E : état local (identifiants générés), rapports et résultats Playwright
+/e2e/.state/
+/e2e/playwright-report/
+/e2e/test-results/

@@ -1,12 +1,18 @@
-import { useState } from 'react'
+import { ContentImage } from '../content/ContentImage'
+import { lazy, Suspense, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  FileText,
   Heading1,
   Heading2,
   Image as ImageIcon,
+  Images,
   Link as LinkIcon,
   ListOrdered,
+  MapPin,
+  Mountain,
   Paperclip,
   Plus,
   Quote,
@@ -15,23 +21,38 @@ import {
   Youtube,
 } from 'lucide-react'
 import type { Block, BlockType } from '../../types'
-import { newBlockId } from '../../data/articles'
+import { newBlockId } from '../../lib/blockId'
 import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
-import { youtubeId } from '../content/BlockRenderer'
+import { defaultTrailVisibility, emptyLocation, emptyTrail } from '../../lib/mapBlocks'
+import { youtubeId } from '../../lib/contentLinks'
 import { Button, Field, Input, Textarea } from '../ui/form'
 import { ConfirmDialog } from '../ui/overlay'
 import { MediaPicker } from './MediaPicker'
+import { TrailEditor } from './TrailEditor'
+import { LocationEditor } from './LocationEditor'
+import { BlockCarouselEditor } from './BlockCarouselEditor'
+import { ImageAlternativeField } from './ImageAlternativeField'
+import { PdfBlockEditor } from './PdfBlockEditor'
+import { DocumentBlockEditor } from './DocumentBlockEditor'
+import { VisualPdfFields } from './VisualPdfFields'
+import { imageAlternative } from '../../lib/imageAlternative'
+const RichBlockEditor = lazy(() => import('./RichBlockEditor').then(module => ({ default: module.RichBlockEditor })))
 
 const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: string }> = {
   titre: { nom: 'Titre', icone: Heading1, hint: 'Titre de section (niveau de titre automatiquement hiérarchisé)' },
   'sous-titre': { nom: 'Sous-titre', icone: Heading2, hint: 'Sous-titre de section' },
   paragraphe: { nom: 'Paragraphe', icone: Text, hint: 'Texte courant' },
   image: { nom: 'Image', icone: ImageIcon, hint: 'Image de la médiathèque avec texte alternatif' },
-  video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube (§19)' },
-  liste: { nom: 'Liste', icone: ListOrdered, hint: 'Liste à puces, un élément par ligne' },
+  carrousel: { nom: 'Carrousel', icone: Images, hint: 'Plusieurs images dans l’ordre de votre choix' },
+  pdf: { nom: 'Document PDF', icone: FileText, hint: 'Consultation et téléchargement selon vos réglages' },
+  document: { nom: 'Document / Fichier', icone: Paperclip, hint: 'Documents de la médiathèque réservés aux membres' },
+  video: { nom: 'Vidéo YouTube', icone: Youtube, hint: 'Lecteur intégré — la vidéo reste hébergée sur YouTube' },
+  liste: { nom: 'Liste', icone: ListOrdered, hint: 'Un élément par ligne' },
   lien: { nom: 'Lien', icone: LinkIcon, hint: 'Lien interne (commence par /) ou externe' },
   citation: { nom: 'Citation', icone: Quote, hint: 'Citation mise en valeur' },
+  randonnee: { nom: 'Randonnée / GPX', icone: Mountain, hint: 'Parcours, mesures et fichier GPX' },
+  localisation: { nom: 'Carte / Localisation', icone: MapPin, hint: 'Un lieu repéré sur une carte' },
 }
 
 /** Éditeur d'article basé sur des blocs (§18) : ajout, modification,
@@ -39,9 +60,17 @@ const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: strin
 export function BlockEditor({
   blocks,
   onChange,
+  errors,
+  article = false,
+  onTrailBusy,
+  onTrailDurationError,
 }: {
   blocks: Block[]
-  onChange: (blocks: Block[]) => void
+  onChange: Dispatch<SetStateAction<Block[]>>
+  errors?: Record<string, string>
+  article?: boolean
+  onTrailBusy?: (id: string, busy: boolean) => void
+  onTrailDurationError?: (id: string, fieldId?: string) => void
 }) {
   const [menuOuvert, setMenuOuvert] = useState(false)
   const [aSupprimer, setASupprimer] = useState<number | null>(null)
@@ -50,14 +79,19 @@ export function BlockEditor({
   const ajouter = (type: BlockType) => {
     const base: Block = { id: newBlockId('nvx'), type }
     if (type === 'liste') base.items = ['Premier élément', 'Deuxième élément']
-    if (type === 'paragraphe') base.text = ''
+    if (type === 'paragraphe' || type === 'image') base.text = ''
+    if (type === 'carrousel') base.slides = []
+    if (type === 'pdf') base.pdf = { display: true, download: true, presentation: 'integrated' }
+    if (type === 'document') base.document = { items: [] }
+    if (type === 'randonnee') { base.trail = emptyTrail; base.visibility = defaultTrailVisibility }
+    if (type === 'localisation') base.location = emptyLocation
     onChange([...blocks, base])
     setMenuOuvert(false)
   }
 
   const majBloc = (index: number, patch: Partial<Block>) => {
-    const next = blocks.map((b, i) => (i === index ? { ...b, ...patch } : b))
-    onChange(next)
+    const id = blocks[index]?.id
+    onChange(current => current.map(b => b.id === id ? { ...b, ...patch } : b))
   }
 
   const deplacer = (index: number, dir: -1 | 1) => {
@@ -75,7 +109,7 @@ export function BlockEditor({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <h2 className="text-xl text-forest">Contenu de l'article (blocs)</h2>
       <p className="text-[0.9375rem] text-mist">
         Ajoutez, modifiez, réorganisez et supprimez des blocs. La prévisualisation est disponible
@@ -92,7 +126,7 @@ export function BlockEditor({
             const meta = LIBELLES[b.type]
             const Icone = meta.icone
             return (
-              <li key={b.id} className="rounded-2xl border border-line bg-white p-4">
+              <li key={b.id} className="min-w-0 rounded-2xl border border-line bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="inline-flex items-center gap-2 font-bold">
                     <Icone aria-hidden="true" className="h-5 w-5 text-forest" />
@@ -101,7 +135,7 @@ export function BlockEditor({
                       bloc {index + 1} sur {blocks.length}
                     </span>
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => deplacer(index, -1)}
@@ -139,24 +173,27 @@ export function BlockEditor({
       )}
 
       {/* Ajout de bloc */}
-      <div className="relative">
-        <Button onClick={() => setMenuOuvert((o) => !o)} aria-expanded={menuOuvert} aria-haspopup="true">
+      {/* Les colonnes du menu suivent la largeur de l’éditeur, pas celle de l’écran (barre latérale, panneau). */}
+      <div className="@container relative">
+        <Button onClick={() => setMenuOuvert((o) => !o)} aria-expanded={menuOuvert}>
           <Plus aria-hidden="true" className="h-5 w-5" />
           Ajouter un bloc
         </Button>
         {menuOuvert ? (
-          <div className="absolute z-10 mt-2 grid w-full max-w-xl grid-cols-2 gap-2 rounded-2xl border border-line bg-white p-3 shadow-xl sm:grid-cols-4">
-            {(Object.keys(LIBELLES) as BlockType[]).map((type) => {
+          <div className="mt-2 grid w-full max-w-2xl grid-cols-1 gap-2 rounded-2xl border border-line bg-white p-3 @md:grid-cols-2 @2xl:grid-cols-3">
+            {(Object.keys(LIBELLES) as BlockType[]).filter(type =>
+              article || !['randonnee', 'localisation', 'carrousel', 'pdf', 'document'].includes(type)
+            ).map((type) => {
               const { nom, icone: Icone } = LIBELLES[type]
               return (
                 <button
                   key={type}
                   type="button"
                   onClick={() => ajouter(type)}
-                  className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-line px-3 font-bold text-forest hover:bg-leaf-pale"
+                  className="flex min-h-12 min-w-0 items-center gap-2 rounded-xl border border-line px-3 py-2 text-left font-bold text-forest hover:bg-leaf-pale"
                 >
-                  <Icone aria-hidden="true" className="h-5 w-5" />
-                  {nom}
+                  <Icone aria-hidden="true" className="size-5 shrink-0" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{nom}</span>
                 </button>
               )
             })}
@@ -185,11 +222,16 @@ export function BlockEditor({
       <MediaPicker
         open={pickerIndex !== null}
         onClose={() => setPickerIndex(null)}
-        titre="Choisir l'image du bloc"
-        selectionActive={pickerIndex !== null ? blocks[pickerIndex]?.mediaId ?? null : null}
+        titre={article ? 'Choisir une image ou un PDF pour le bloc' : "Choisir l’image du bloc"}
+        type={article ? 'VISUAL' : 'IMAGE'}
+        selectionActive={pickerIndex !== null ? getMedia(blocks[pickerIndex]?.mediaId ?? '')?.sourcePdfId ?? blocks[pickerIndex]?.mediaId : null}
         onChoose={(media) => {
-          if (pickerIndex !== null) {
-            majBloc(pickerIndex, { mediaId: media.id, alt: media.alt })
+          if (pickerIndex !== null && media.type === 'IMAGE') {
+            const current = blocks[pickerIndex]
+            if (!current) return
+            const alternative = current.decorative || current.alt?.trim() ? {} : imageAlternative(media)
+            const access = current.mediaId === media.id ? {} : { viewPdf: undefined, downloadPdf: undefined }
+            majBloc(pickerIndex, { mediaId: media.id, ...alternative, ...access })
           }
         }}
       />
@@ -197,7 +239,27 @@ export function BlockEditor({
   )
 
   function renderChamp(b: Block, index: number) {
+    if (article && ['titre', 'sous-titre', 'paragraphe', 'citation', 'liste'].includes(b.type)) {
+      return <Suspense fallback={<p className="text-sm text-mist">Chargement de l’éditeur…</p>}>
+        <RichBlockEditor block={b} onChange={patch => majBloc(index, patch)} error={errors?.[`blk-${b.id}`]} />
+      </Suspense>
+    }
     switch (b.type) {
+      case 'carrousel':
+        return <BlockCarouselEditor block={b} onChange={slides => majBloc(index, { slides })} errors={errors} />
+      case 'pdf':
+        return <PdfBlockEditor block={b} onChange={patch => majBloc(index, patch)} errors={errors} />
+      case 'document':
+        return <DocumentBlockEditor block={b}
+          onChange={document => onChange(current => current.map(block => block.id === b.id ? { ...block, document } : block))}
+          error={errors?.[`blk-${b.id}-documents`]} />
+      case 'randonnee':
+        return <TrailEditor block={b}
+          onChange={patch => onChange(current => current.map(block => block.id === b.id ? { ...block, ...patch } : block))}
+          onBusy={onTrailBusy} onDurationError={onTrailDurationError} errors={errors} />
+      case 'localisation':
+        return <LocationEditor id={b.id} location={b.location ?? emptyLocation}
+          error={errors?.[`blk-${b.id}-latitude`]} onChange={location => majBloc(index, { location })} />
       case 'titre':
       case 'sous-titre':
       case 'citation':
@@ -223,13 +285,14 @@ export function BlockEditor({
         )
       case 'image': {
         const media = b.mediaId ? getMedia(b.mediaId) : undefined
+        const errorId = `blk-alt-${b.id}`
         return (
           <div className="flex flex-col gap-3">
             {media ? (
-              <img
+              <ContentImage
                 src={mediaUrl(media.file)}
-                alt={b.alt || media.alt}
-                className="h-40 w-full max-w-sm rounded-xl border border-line object-cover"
+                alt={b.decorative ? '' : (b.alt || media.alt)}
+                className={`h-40 w-full max-w-sm rounded-xl border border-line ${media.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
               />
             ) : (
               <p className="rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
@@ -242,28 +305,25 @@ export function BlockEditor({
                 {media ? 'Changer l\'image' : 'Choisir dans la médiathèque'}
               </Button>
             </div>
-            <Field
-              label="Texte alternatif (obligatoire)"
-              htmlFor={`blk-alt-${b.id}`}
-              required
-              hint="Décrit l'image pour les lecteurs d'écran et si l'image ne se charge pas."
-            >
-              <Input
-                id={`blk-alt-${b.id}`}
-                value={b.alt ?? ''}
-                onChange={(e) => majBloc(index, { alt: e.target.value })}
-              />
+            <ImageAlternativeField id={errorId} alt={b.alt ?? ''} decorative={b.decorative} error={errors?.[errorId]}
+              onAltChange={alt => majBloc(index, { alt })} onDecorativeChange={decorative => majBloc(index, { decorative })} />
+            {article && media?.fromPdf && <VisualPdfFields id={`blk-${b.id}`} value={b} onChange={patch => majBloc(index, patch)} />}
+            <Field label="Légende" htmlFor={`blk-caption-${b.id}`}>
+              <Input id={`blk-caption-${b.id}`} value={b.text ?? ''} maxLength={1000}
+                onChange={event => majBloc(index, { text: event.target.value })} />
             </Field>
           </div>
         )
       }
       case 'video': {
         const valide = youtubeId(b.url)
+        const fieldId = `blk-${b.id}`
         return (
           <Field
             label="Adresse de la vidéo YouTube"
             htmlFor={`blk-${b.id}`}
             required
+            error={errors?.[fieldId]}
             hint={
               valide
                 ? 'Adresse reconnue : le lecteur sera intégré à l\'article.'
@@ -274,6 +334,8 @@ export function BlockEditor({
               id={`blk-${b.id}`}
               type="url"
               value={b.url ?? ''}
+              invalid={Boolean(errors?.[fieldId])}
+              describedBy={`${fieldId}-hint${errors?.[fieldId] ? ` ${fieldId}-err` : ''}`}
               onChange={(e) => majBloc(index, { url: e.target.value })}
             />
           </Field>
@@ -286,15 +348,14 @@ export function BlockEditor({
             htmlFor={`blk-${b.id}`}
             required
             hint="Un élément par ligne."
+            error={errors?.[`blk-${b.id}`]}
           >
             <Textarea
               id={`blk-${b.id}`}
               value={(b.items ?? []).join('\n')}
-              onChange={(e) =>
-                majBloc(index, {
-                  items: e.target.value.split('\n').filter((l, i, arr) => l.trim() !== '' || i < arr.length - 1),
-                })
-              }
+              invalid={Boolean(errors?.[`blk-${b.id}`])}
+              describedBy={`blk-${b.id}-hint${errors?.[`blk-${b.id}`] ? ` blk-${b.id}-err` : ''}`}
+              onChange={(e) => majBloc(index, { items: e.target.value.split('\n') })}
               rows={4}
             />
           </Field>
@@ -314,11 +375,14 @@ export function BlockEditor({
               htmlFor={`blk-url-${b.id}`}
               required
               hint="Interne : /actualites, /association… Externe : https://…"
+              error={errors?.[`blk-url-${b.id}`]}
             >
               <Input
                 id={`blk-url-${b.id}`}
                 type="text"
                 value={b.url ?? ''}
+                invalid={Boolean(errors?.[`blk-url-${b.id}`])}
+                describedBy={`blk-url-${b.id}-hint${errors?.[`blk-url-${b.id}`] ? ` blk-url-${b.id}-err` : ''}`}
                 onChange={(e) => majBloc(index, { url: e.target.value })}
               />
             </Field>

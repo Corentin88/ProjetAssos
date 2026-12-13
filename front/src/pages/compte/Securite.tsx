@@ -1,31 +1,27 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { KeyRound, Link2, ShieldCheck } from 'lucide-react'
-import {
-  associerGoogle,
-  changePassword,
-  db,
-  dissocierGoogle,
-  MOT_DE_PASSE_DEMO,
-  session,
-  useDb,
-} from '../../lib/db'
-import { Button, Field, Input } from '../../components/ui/form'
+import { authErrorMessage, changePassword, requestFirstPassword, startGoogle, unlinkGoogle, useCurrentUser } from '../../lib/auth'
+import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
+import { Button, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
-import { validatePassword } from '../../hooks/common'
+import { passwordMinimumMessage, validatePassword } from '../../hooks/common'
+import { SessionsActives } from './SessionsActives'
 
 /** Section Sécurité / connexion (§5, §6, §13) */
 export function Securite() {
-  useDb()
   const navigate = useNavigate()
   const { toast } = useToast()
-  const user = session.current ? db.users.find((u) => u.id === session.current!.userId) ?? null : null
+  const user = useCurrentUser()
 
   const [ancien, setAncien] = useState('')
   const [nouveau, setNouveau] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
+  const [enCours, setEnCours] = useState(false)
+  const [lienEnvoye, setLienEnvoye] = useState(false)
+  const [erreurEnvoi, setErreurEnvoi] = useState('')
 
   if (!user) return null
   const aGoogle = user.authMethods.includes('google')
@@ -33,17 +29,18 @@ export function Securite() {
 
   return (
     <div className="grid gap-8 lg:grid-cols-2">
-      {/* Modification du mot de passe (§6) */}
+      {/* Définition ou modification du mot de passe (§6) */}
       <section aria-labelledby="titre-mdp" className="rounded-2xl border border-line bg-white p-6">
         <h2 id="titre-mdp" className="flex items-center gap-2 text-xl text-forest">
           <KeyRound aria-hidden="true" className="h-6 w-6" />
-          Changer mon mot de passe
+          Mot de passe
         </h2>
-        <form
+        {aMotDePasse ? <form
           className="mt-5 flex flex-col gap-5"
           noValidate
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
+            if (enCours) return
             const errs: Record<string, string> = {}
             if (!ancien) errs.ancien = 'Veuillez saisir votre mot de passe actuel.'
             const errNouveau = validatePassword(nouveau)
@@ -51,76 +48,74 @@ export function Securite() {
             if (confirmation !== nouveau) errs.confirmation = 'La confirmation ne correspond pas au nouveau mot de passe.'
             if (Object.keys(errs).length) {
               setErreurs(errs)
+              focusChampInvalide(e.currentTarget)
               return
             }
-            const res = changePassword(user.id, ancien, nouveau)
-            if (!res.ok) {
-              setErreurs({ ancien: res.error })
-              return
+            setEnCours(true)
+            try {
+              await changePassword(ancien, nouveau, confirmation)
+              toast('Mot de passe modifié. Toutes vos sessions ont été invalidées : reconnectez-vous.')
+              navigate('/connexion')
+            } catch (error) {
+              setErreurs({ ancien: authErrorMessage(error) })
+            } finally {
+              setEnCours(false)
             }
-            toast('Mot de passe modifié. Toutes vos sessions ont été invalidées : reconnectez-vous.')
-            navigate('/connexion')
           }}
         >
-          <Field label="Mot de passe actuel" htmlFor="s-ancien" required error={erreurs.ancien}>
-            <Input
-              id="s-ancien"
-              type="password"
-              value={ancien}
-              onChange={(e) => {
-                setAncien(e.target.value)
-                setErreurs((er) => ({ ...er, ancien: '' }))
-              }}
-              invalid={!!erreurs.ancien}
-              describedBy={erreurs.ancien ? 's-ancien-err' : undefined}
-              autoComplete="current-password"
-            />
-          </Field>
-          <Field
+          <ChampMotDePasse id="s-ancien" label="Mot de passe actuel" value={ancien} erreur={erreurs.ancien}
+            onChange={value => { setAncien(value); setErreurs(er => ({ ...er, ancien: '' })) }} />
+          <ChampMotDePasse
+            id="s-nouveau"
             label="Nouveau mot de passe"
-            htmlFor="s-nouveau"
-            required
-            error={erreurs.nouveau}
-            hint="8 caractères minimum, avec au moins une lettre et un chiffre."
-          >
-            <Input
-              id="s-nouveau"
-              type="password"
-              value={nouveau}
-              onChange={(e) => {
-                setNouveau(e.target.value)
-                setErreurs((er) => ({ ...er, nouveau: '' }))
-              }}
-              invalid={!!erreurs.nouveau}
-              describedBy={erreurs.nouveau ? 's-nouveau-err' : undefined}
-              autoComplete="new-password"
-            />
-          </Field>
-          <Field label="Confirmer le nouveau mot de passe" htmlFor="s-conf" required error={erreurs.confirmation}>
-            <Input
-              id="s-conf"
-              type="password"
-              value={confirmation}
-              onChange={(e) => {
-                setConfirmation(e.target.value)
-                setErreurs((er) => ({ ...er, confirmation: '' }))
-              }}
-              invalid={!!erreurs.confirmation}
-              describedBy={erreurs.confirmation ? 's-conf-err' : undefined}
-              autoComplete="new-password"
-            />
-          </Field>
+            value={nouveau}
+            erreur={erreurs.nouveau}
+            aide={passwordMinimumMessage}
+            autoComplete="new-password"
+            onChange={value => { setNouveau(value); setErreurs(er => ({ ...er, nouveau: '' })) }}
+          />
+          <ChampMotDePasse id="s-conf" label="Confirmer le nouveau mot de passe" value={confirmation}
+            erreur={erreurs.confirmation} autoComplete="new-password"
+            onChange={value => { setConfirmation(value); setErreurs(er => ({ ...er, confirmation: '' })) }} />
           <Alert kind="attention" title="Après la modification">
             Toutes les sessions existantes sont invalidées et vous devez vous reconnecter avec le
             nouveau mot de passe.
           </Alert>
           <div>
-            <Button type="submit">Modifier mon mot de passe</Button>
-            <p className="mt-3 text-[0.875rem] text-mist">
-              Maquette : le mot de passe de démonstration est « {MOT_DE_PASSE_DEMO} ».
-            </p>
+            <Button type="submit" disabled={enCours}>Modifier mon mot de passe</Button>
           </div>
-        </form>
+        </form> : (
+          <div className="mt-5 flex flex-col gap-4">
+            <p>Vous n’avez pas encore défini de mot de passe pour ce compte.</p>
+            {aGoogle && (
+              <>
+                <p className="text-mist">Vous recevrez un lien à l’adresse e-mail de votre compte. Il sera valable 30 minutes.</p>
+                <div>
+                  <Button
+                    disabled={enCours}
+                    onClick={async () => {
+                      setErreurEnvoi('')
+                      setLienEnvoye(false)
+                      setEnCours(true)
+                      try {
+                        await requestFirstPassword()
+                        setLienEnvoye(true)
+                      } catch (error) {
+                        setErreurEnvoi(authErrorMessage(error))
+                      } finally {
+                        setEnCours(false)
+                      }
+                    }}
+                  >
+                    {enCours ? 'Envoi en cours…' : 'Définir un mot de passe'}
+                  </Button>
+                </div>
+                {lienEnvoye && <Alert kind="succes" title="Lien envoyé">Consultez votre boîte e-mail pour définir votre mot de passe.</Alert>}
+                {erreurEnvoi && <Alert kind="erreur" title="Envoi impossible">{erreurEnvoi}</Alert>}
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Méthodes de connexion : association Google explicite (§5) */}
@@ -162,24 +157,42 @@ export function Securite() {
           <div className="mt-5">
             <Button
               variant="secondaire"
-              onClick={() => {
-                if (user.authMethods.length <= 1) {
-                  toast('Impossible de dissocier la dernière méthode de connexion active.', 'erreur')
-                  return
+              disabled={enCours || !aMotDePasse}
+              aria-describedby={!aMotDePasse ? 'derniere-connexion' : undefined}
+              onClick={async () => {
+                setEnCours(true)
+                try {
+                  await unlinkGoogle()
+                  toast('Votre compte Google a été dissocié. Reconnectez-vous.')
+                  navigate('/connexion')
+                } catch (error) {
+                  toast(authErrorMessage(error), 'erreur')
+                } finally {
+                  setEnCours(false)
                 }
-                dissocierGoogle(user.id)
-                toast('Votre compte Google a été dissocié.')
               }}
             >
               Dissocier mon compte Google
             </Button>
+            {!aMotDePasse && (
+              <p id="derniere-connexion" className="mt-3 text-[0.9375rem] text-mist">
+                Google est votre seul moyen de connexion. Définissez un mot de passe avant de dissocier votre compte Google.
+              </p>
+            )}
           </div>
         ) : (
           <div className="mt-5">
             <Button
-              onClick={() => {
-                associerGoogle(user.id)
-                toast('Votre compte Google a été associé de manière explicite.')
+              disabled={enCours}
+              onClick={async () => {
+                setEnCours(true)
+                try {
+                  await startGoogle(true)
+                } catch (error) {
+                  toast(authErrorMessage(error), 'erreur')
+                } finally {
+                  setEnCours(false)
+                }
               }}
             >
               <Link2 aria-hidden="true" className="h-5 w-5" />
@@ -193,15 +206,8 @@ export function Securite() {
           </div>
         )}
 
-        <div className="mt-6 border-t border-line pt-5">
-          <Alert kind="info" title="Sessions et sécurité">
-            La gestion technique des jetons d'accès, du renouvellement de session et de leur
-            rotation sera définie dans les spécifications techniques du backend. Une déconnexion
-            ou une invalidation de session empêche l'accès aux fonctionnalités réservées aux
-            membres.
-          </Alert>
-        </div>
       </section>
+      <SessionsActives key={user.id} />
     </div>
   )
 }

@@ -1,66 +1,45 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
-
-/** État de chargement simulé pour présenter les squelettes (maquette) */
-export function useFakeLoad(delay = 500): boolean {
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    const t = setTimeout(() => setLoading(false), delay)
-    return () => clearTimeout(t)
-  }, [delay])
-  return loading
-}
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLocation, useNavigationType } from 'react-router-dom'
 
 /** Mémoire de position de défilement par clé de location + paramètres d'URL
  *  (restauration après retour depuis un article — §25).
  *  La clé inclut la recherche : revenir sur la même liste (mêmes critères)
- *  restaure la position de défilement ; une navigation vers une liste avec
- *  d'autres critères (badge de catégorie, pagination…) repart du haut de page. */
+ *  restaure la position de défilement. Les liens de catégorie et la pagination
+ *  repositionnent la liste, tandis que l’édition des critères reste sur place. */
 const scrollMemory = new Map<string, number>()
 
-export function useScrollMemory(key: string): void {
+export function useScrollMemory(key: string, resultsHash?: string, categoryEntry = false): void {
   const location = useLocation()
+  const navigation = useNavigationType()
   const cle = `${key}${location.pathname}${location.search}`
-  const saved = useRef<number>(0)
-  useEffect(() => {
-    saved.current = scrollMemory.get(cle) ?? 0
-    if (saved.current) {
-      requestAnimationFrame(() => window.scrollTo(0, saved.current))
-    } else {
-      window.scrollTo(0, 0)
+  const dejaMontee = useRef(false)
+  useLayoutEffect(() => {
+    // La saisie et la normalisation remplacent l'URL sur place, sans déplacer le champ actif.
+    const remplacementSurPlace = navigation === 'REPLACE' && dejaMontee.current
+    const ancreResultats = resultsHash && location.hash === resultsHash
+    const groupeSeul = dejaMontee.current && navigation !== 'POP' && location.state?.preserveArticleListScroll === true
+    if (!groupeSeul && (!remplacementSurPlace || ancreResultats)) {
+      const position = scrollMemory.get(cle)
+      const depuisArticle = location.state?.restoreArticleOrigin === true && position !== undefined
+      const viaLien = ancreResultats && !depuisArticle && (navigation !== 'POP' || position === undefined)
+      const accesDirect = !dejaMontee.current && categoryEntry && position === undefined
+      const target = resultsHash && (viaLien || accesDirect) ? document.getElementById(resultsHash.slice(1)) : null
+      if (target) {
+        target.focus({ preventScroll: true })
+        target.scrollIntoView({ behavior: 'instant', block: 'start' })
+      } else if (!resultsHash || !dejaMontee.current || navigation === 'POP'
+        || new URLSearchParams(location.search).has('page')) {
+        window.scrollTo({ top: position ?? 0, behavior: 'instant' })
+      }
     }
+    dejaMontee.current = true
     const onScroll = () => {
       scrollMemory.set(cle, window.scrollY)
     }
+    onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
-  }, [cle])
-}
-
-export function clearScrollMemory(key?: string): void {
-  if (key) scrollMemory.delete(key)
-  else scrollMemory.clear()
-}
-
-/** Fermeture au clavier + clic extérieur pour les popovers/menus */
-export function useDismissable<T extends HTMLElement>(open: boolean, onClose: () => void) {
-  const ref = useRef<T | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('mousedown', onClick)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onClick)
-    }
-  }, [open, onClose])
-  return ref
+  }, [cle, navigation, location.key, location.hash, location.search, location.state, resultsHash, categoryEntry])
 }
 
 /** Compteur à rebours (limitation des tentatives de connexion — §9) */
@@ -110,22 +89,25 @@ export function useForm<T extends Record<string, string>>(initial: T) {
     setSubmitted(true)
   }, [])
 
+  // `initial` est volontairement figé au premier rendu : la réinitialisation revient toujours
+  // aux valeurs d'origine du formulaire, même si le parent recrée cet objet à chaque rendu.
   const reset = useCallback(() => {
     setValues(initial)
     setErrors({})
     setSubmitted(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return { values, errors, submitted, set, setFieldErrors, reset }
 }
 
-/** Règle de mot de passe (maquette) : 8 caractères minimum, lettres + chiffres */
+export const passwordMinimumMessage = 'Votre mot de passe doit contenir au moins 12 caractères.'
+const passwordMaximumMessage = 'Votre mot de passe ne peut pas dépasser 128 caractères.'
+
+/** Compte les caractères comme class-validator, y compris les sélecteurs de présentation. */
 export function validatePassword(pwd: string): string | null {
-  if (pwd.length < 8) return 'Le mot de passe doit contenir au moins 8 caractères.'
-  if (!/[a-zA-Z]/.test(pwd) || !/[0-9]/.test(pwd)) {
-    return 'Le mot de passe doit contenir au moins une lettre et un chiffre.'
-  }
+  const longueur = Array.from(pwd).length - (pwd.match(/[^\uFE0F\uFE0E][\uFE0F\uFE0E]/g)?.length ?? 0)
+  if (longueur < 12) return passwordMinimumMessage
+  if (longueur > 128) return passwordMaximumMessage
   return null
 }
 

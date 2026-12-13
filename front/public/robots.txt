@@ -1,0 +1,15 @@
+# Consignes d'exploration de ProjetAssos. Ce fichier n'est pas un mécanisme de sécurité :
+# les espaces réservés restent protégés par l'authentification et les contrôles de l'API.
+#
+# Les pages du site sont toutes servies sous « / » (routage par fragment « #/… ») : les pages publiques
+# restent explorables. Le compte et l'administration exigent une connexion et ne sont pas indexables.
+# Le développement et la recette E2E n'écoutent que sur 127.0.0.1 : aucun robot ne les atteint.
+
+User-agent: *
+# Contenu public et images nécessaires au rendu des pages publiques.
+Allow: /api/v1/content/
+Allow: /api/v1/media/
+# Autres routes de l'API : authentification, comptes, administration, fichiers réservés.
+Disallow: /api/
+# Page de secours hors connexion de l'application installable.
+Disallow: /pwa/offline.html

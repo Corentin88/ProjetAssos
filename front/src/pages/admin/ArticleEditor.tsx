@@ -1,230 +1,430 @@
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ContentImage } from '../../components/content/ContentImage'
+import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CalendarClock,
+  ExternalLink,
   Eye,
   FileText,
   Paperclip,
+  Pencil,
   Save,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
-import type { Article } from '../../types'
-import {
-  cancelEditPublished,
-  cancelProgramming,
-  createArticle,
-  db,
-  logAction,
-  programArticle,
-  publishNow,
-  session,
-  startEditPublished,
-  trashArticle,
-  updateArticle,
-  useDb,
-  validatePublishedEdit,
-} from '../../lib/db'
-import { getMedia } from '../../lib/selectors'
+import type { Article, Category, PublicNameFormat } from '../../types'
+import { ApiError, useCurrentUser } from '../../lib/auth'
+import { discardRecovery, pauseRecovery, readRecovery, storeRecovery, usePendingRecovery } from '../../lib/editor-recovery'
+import type { EditorialFields, EditorRecovery } from '../../lib/editor-recovery'
+import { publicNameOptions } from '../../lib/publicName'
+import { db, rememberMedia, useDb } from '../../lib/contentStore'
+import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
+import { articleAuthorLabel, articleExcerpt, getMedia, resolveArticleCover } from '../../lib/selectors'
+import { articleDate, formatArticleDate, parisDay } from '../../lib/article-date'
 import { toInputDateTime, formatDateTime } from '../../lib/format'
 import { mediaUrl } from '../../lib/assets'
+import { publishedArticlePath } from '../../lib/article-navigation'
+import { editableArticleBlocks } from '../../lib/mapBlocks'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
+import { TrailDetails } from '../../components/content/TrailDetails'
 import { BlockEditor } from '../../components/admin/BlockEditor'
 import { MediaPicker } from '../../components/admin/MediaPicker'
+import { QuickClassification } from '../../components/admin/QuickClassification'
+import { CategoryEditDialog } from '../../components/admin/CategoryEditDialog'
+import { CategoryVisualMark } from '../../components/content/CategoryVisualMark'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
 import { BlockView } from '../../components/content/BlockRenderer'
-import { Button, Field, Input, buttonClasses } from '../../components/ui/form'
-import { ConfirmDialog } from '../../components/ui/overlay'
+import { articleValidationErrors } from '../../lib/articleValidation'
+import { Button, Field, Input, Select, buttonClasses } from '../../components/ui/form'
+import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Alert } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
 
-const MAX_TAGS = 4 // point à confirmer (§46) : nombre maximal de tags
+function useArticleListOrigin() {
+  const { state } = useLocation()
+  const origin: unknown = state?.from
+  return typeof origin === 'string' && (origin === '/admin/articles' || origin.startsWith('/admin/articles?'))
+    ? origin : '/admin/articles'
+}
 
 /** Éditeur d'article basé sur les blocs (§18) + workflow de publication (§20).
  *  Ergonomie (brief V3 §4) : zone centrale dédiée au titre et au contenu,
  *  barre d'actions collante toujours accessible, panneau latéral de
  *  paramètres repliable sur mobile. */
 export function ArticleEditor() {
-  useDb()
   const { id } = useParams()
+  const user = useCurrentUser()
+  const { article: existant, status, error, refresh } = useAdminArticle(id)
+  const articleKey = id ?? 'nouveau'
+  useLayoutEffect(() => {
+    if (user && (status === 'missing' || existant?.statut === 'corbeille'))
+      discardRecovery(user.id, articleKey)
+  }, [articleKey, existant?.statut, status, user])
+  if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
+  if (status === 'missing') return <ArticleIntrouvable />
+  if (status === 'error') return <ArticleLoadError error={error} retry={refresh} />
+  if (!user || user.role !== 'administrateur' || user.statut !== 'actif') return null
+  return <RecoverableEditor key={`${user.id}:${articleKey}`} owner={user.id} articleKey={articleKey} existant={existant} />
+}
+
+function ArticleLoadError({ error, retry }: { error?: string; retry: () => Promise<void> }) {
+  return <div className="mx-auto max-w-3xl px-4 py-16">
+    <Alert kind="erreur" title="Impossible de charger l’article">
+      <p>{error}</p>
+      <Button variant="secondaire" onClick={() => void retry()}>Réessayer</Button>
+    </Alert>
+  </div>
+}
+
+function ArticleIntrouvable() {
+  const origin = useArticleListOrigin()
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-16">
+      <Alert kind="erreur" title="Article introuvable">
+        <p>Cet article n'existe pas ou a été supprimé définitivement.</p>
+      </Alert>
+      <p className="mt-4">
+        <Link to={origin} className={buttonClasses('secondaire')}>
+          <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+          Retour à la liste des articles
+        </Link>
+      </p>
+    </div>
+  )
+}
+
+function RecoverableEditor({ owner, articleKey, existant }: { owner: string; articleKey: string; existant?: Article }) {
+  const pending = usePendingRecovery(owner, articleKey)
+  const [offer, setOffer] = useState(existant?.statut !== 'corbeille' && pending)
+  const [restored, setRestored] = useState<EditorRecovery>()
+  function abandon() {
+    discardRecovery(owner, articleKey)
+    setOffer(false)
+  }
+  if (offer && pending) return <Modal open title="Reprendre votre rédaction" onClose={abandon} preventClose footer={<>
+    <Button variant="blanc" onClick={abandon}>Abandonner les modifications</Button>
+    <Button onClick={() => {
+      const current = readRecovery(owner, articleKey)
+      for (const media of current?.media ?? []) rememberMedia(media)
+      setRestored(current)
+      setOffer(false)
+    }}>Reprendre ma rédaction</Button>
+  </>}>
+    <p>Des modifications non enregistrées ont été conservées temporairement dans cet onglet.</p>
+  </Modal>
+  return <ArticleForm existant={existant} owner={owner} articleKey={articleKey} restored={restored} />
+}
+
+function editorialFields(article?: Article, defaultFormat: PublicNameFormat = 'INITIAL'): EditorialFields {
+  return {
+    titre: article?.titre ?? '',
+    blocks: editableArticleBlocks(article),
+    categorieIds: article?.categorieIds ?? [],
+    tagIds: article?.tagIds ?? [],
+    authorNameFormat: article?.authorNameFormat ?? defaultFormat,
+    coverMediaId: article?.coverMediaId ?? null,
+    editorialDate: article?.editorialDate ? parisDay(article.editorialDate) : null,
+    dateProgrammation: article?.programmeAt ? toInputDateTime(article.programmeAt) : '',
+  }
+}
+
+function recoveryMedia(fields: EditorialFields) {
+  const ids = new Set([fields.coverMediaId, ...fields.blocks.flatMap(block => [block.mediaId, ...(block.slides ?? []).map(slide => slide.mediaId)])])
+  return [...ids].flatMap(id => {
+    const media = getMedia(id)
+    return media ? [media] : []
+  })
+}
+
+function ArticleForm({ existant, owner, articleKey, restored }: {
+  existant?: Article; owner: string; articleKey: string; restored?: EditorRecovery
+}) {
+  const origin = useArticleListOrigin()
+  const user = useCurrentUser()
   const navigate = useNavigate()
   const { toast } = useToast()
-  const nouveau = !id
+  const effectuer = useContentAction()
+  const nouveau = !existant
 
-  const existant = id ? db.articles.find((a) => a.id === id) : undefined
-
-  // État local du formulaire
-  const [titre, setTitre] = useState(existant?.titre ?? '')
-  const [blocks, setBlocks] = useState(existant?.blocks ?? [])
-  const [categorieIds, setCategorieIds] = useState<string[]>(existant?.categorieIds ?? [])
-  const [tagIds, setTagIds] = useState<string[]>(existant?.tagIds ?? [])
-  const [coverMediaId, setCoverMediaId] = useState<string | null>(existant?.coverMediaId ?? null)
-  const [misEnAvant, setMisEnAvant] = useState(existant?.misEnAvant ?? false)
-  const [pickerCouverture, setPickerCouverture] = useState(false)
-  const [dateProgrammation, setDateProgrammation] = useState(
-    existant?.programmeAt ? toInputDateTime(existant.programmeAt) : '',
+  const [initial] = useState(() => editorialFields(existant, user?.publicNameFormat))
+  const [draftId] = useState(() => restored?.draftId ?? crypto.randomUUID())
+  const [revision, setRevision] = useState(restored ? restored.revision : existant?.revision)
+  const [baseline, setBaseline] = useState(() => JSON.stringify(initial))
+  const [conflict, setConflict] = useState(false)
+  const values = restored?.fields ?? initial
+  const [titre, setTitre] = useState(values.titre)
+  const [blocks, setBlocks] = useState(values.blocks)
+  const [revisionBlocs, setRevisionBlocs] = useState(0)
+  const [gpxEnCours, setGpxEnCours] = useState<string[]>([])
+  const [champsDureeInvalides, setChampsDureeInvalides] = useState<Record<string, string | undefined>>({})
+  const [saving, setSaving] = useState(false)
+  const [validation, setValidation] = useState<'draft' | 'publish' | 'schedule' | 'reprogram' | null>(null)
+  const [categorieIds, setCategorieIds] = useState(values.categorieIds)
+  const [editingCategory, setEditingCategory] = useState<Category>()
+  const categoryTrigger = useRef<HTMLButtonElement>()
+  const [tagIds, setTagIds] = useState(values.tagIds)
+  const [authorNameFormat, setAuthorNameFormat] = useState<PublicNameFormat>(
+    values.authorNameFormat ?? 'INITIAL',
   )
+  const authorOptions = existant?.authorNameOptions ?? publicNameOptions(user?.prenom ?? '', user?.nom ?? '')
+  const [coverMediaId, setCoverMediaId] = useState(values.coverMediaId)
+  const [pickerCouverture, setPickerCouverture] = useState(false)
+  const [editorialDate, setEditorialDate] = useState(values.editorialDate)
+  const [parisToday] = useState(() => parisDay(new Date()))
+  const [dateProgrammation, setDateProgrammation] = useState(values.dateProgrammation)
   const [corbeilleConfirme, setCorbeilleConfirme] = useState(false)
+  const [quitterVersPublic, setQuitterVersPublic] = useState(false)
   /** Panneau de paramètres : replié par défaut sur mobile, toujours visible sur ordinateur */
   const [parametresOuverts, setParametresOuverts] = useState(false)
 
-  const admin = session.current ? db.users.find((u) => u.id === session.current!.userId) : null
-  const adminId = admin?.id ?? 'u1'
-
-  // Règle §20 : ouvrir l'éditeur d'un article publié sans modifications en
-  // cours prépare automatiquement une nouvelle version en brouillon
-  if (existant && existant.statut === 'publie' && !existant.publicSnapshot) {
-    startEditPublished(existant.id)
-  }
-
   const enCorbeille = existant?.statut === 'corbeille'
+  const fields = useMemo<EditorialFields>(() => ({
+    titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, editorialDate, dateProgrammation,
+  }), [titre, blocks, categorieIds, tagIds, authorNameFormat, coverMediaId, editorialDate, dateProgrammation])
+  const serialized = useMemo(() => JSON.stringify(fields), [fields])
+  const latest = useRef(fields)
+  const tooLarge = serialized.length > 8_000_000
+  const versionChanged = conflict || Boolean(existant && revision !== existant.revision)
+  useLayoutEffect(() => {
+    latest.current = fields
+    if (serialized === baseline || enCorbeille) discardRecovery(owner, articleKey)
+    else if (!tooLarge) storeRecovery({ owner, articleKey, draftId, revision, fields, media: recoveryMedia(fields) })
+  }, [owner, articleKey, draftId, revision, fields, serialized, baseline, enCorbeille, tooLarge])
+  useLayoutEffect(() => () => pauseRecovery(owner, articleKey), [owner, articleKey])
+  const actionsBloquees = saving || gpxEnCours.length > 0 || versionChanged
+  const dateId = existant?.statut === 'programme' ? 'art-prog-reprog' : 'art-prog'
+  const publicPath = publishedArticlePath(existant)
+  const modifie = serialized !== baseline
 
-  const enregistrer = (patch?: { titre?: string }) => {
-    if (nouveau) {
-      const a = createArticle(adminId, { titre, blocks, categorieIds, tagIds, coverMediaId })
-      logAction(adminId, 'article', 'Création d\'un brouillon d\'article', titre || 'Article sans titre')
-      toast('Brouillon créé : pensez à le compléter avant publication.')
-      navigate(`/admin/articles/${a.id}`, { replace: true })
+  /** Ouvre la version en ligne dans le même onglet, sans enregistrer ni publier la rédaction en cours. */
+  function voirArticlePublie() {
+    if (!publicPath) return
+    if (modifie) setQuitterVersPublic(true)
+    else navigate(publicPath)
+  }
+  const boutonPublic = (taille: 'petit' | 'normal') => publicPath ? (
+    <Button size={taille} variant="blanc" onClick={voirArticlePublie} disabled={saving}>
+      <ExternalLink aria-hidden="true" className={taille === 'petit' ? 'h-4 w-4' : 'h-5 w-5'} />
+      Voir l’article publié
+    </Button>
+  ) : null
+
+  const verifier = (mode: typeof validation) => articleValidationErrors(mode, {
+    titre, blocks, editorialDate, initialEditorialDate: initial.editorialDate, dateProgrammation, dateFieldId: dateId,
+    scheduled: existant?.statut === 'programme', invalidDurationFields: champsDureeInvalides,
+  })
+
+  const erreurs = verifier(validation)
+  const soumettre = (mode: NonNullable<typeof validation>, action: () => Promise<void>) => effectuer(async () => {
+    if (actionsBloquees) return
+    const premierChamp = Object.keys(verifier(mode))[0]
+    if (premierChamp) {
+      setValidation(mode)
+      if (premierChamp === dateId) setParametresOuverts(true)
+      requestAnimationFrame(() => document.getElementById(premierChamp)?.focus())
       return
     }
-    if (!existant) return
-    updateArticle(existant.id, {
-      titre: patch?.titre ?? titre,
-      blocks,
-      categorieIds,
-      tagIds,
-      coverMediaId,
-      misEnAvant,
-    })
-    logAction(
-      adminId,
-      'article',
-      existant.statut === 'publie'
-        ? 'Modification d\'un article publié (version en préparation)'
-        : existant.statut === 'programme'
-          ? 'Modification d\'un article programmé (date de publication inchangée)'
-          : 'Enregistrement du brouillon',
-      (patch?.titre ?? titre) || 'Article sans titre',
-    )
-    toast(
-      existant.statut === 'publie'
-        ? 'Nouvelle version enregistrée : la version publique reste visible tant que vous ne la validez pas.'
-        : existant.statut === 'programme'
-          ? 'Modifications enregistrées. La date et l\'heure de publication prévues restent inchangées.'
-          : 'Brouillon enregistré.',
-    )
+    setValidation(null)
+    setSaving(true)
+    try {
+      await action()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) setConflict(true)
+      throw error
+    } finally {
+      setSaving(false)
+    }
+  })
+  const sauver = async () => {
+    const { dateProgrammation: _date, ...payload } = fields
+    const saved = await saveArticle(payload, existant?.id, existant ? { expectedRevision: revision } : { draftId })
+    const after = latest.current
+    if (saved.alreadyCreated || (nouveau && after !== fields)) {
+      storeRecovery({
+        owner, articleKey: saved.id, draftId, revision: saved.alreadyCreated ? undefined : saved.revision,
+        fields: after, media: recoveryMedia(after),
+      })
+      pauseRecovery(owner, saved.id)
+    } else discardRecovery(owner, articleKey)
+    if (saved.alreadyCreated) {
+      navigate(`/admin/articles/${saved.id}`, { replace: true, state: { from: origin } })
+      throw new ApiError(409, 'Ce brouillon existe déjà. Comparez les modifications conservées avec la version enregistrée.')
+    }
+    setRevision(saved.revision)
+    setBaseline(serialized)
+    return saved
   }
+  const enregistrer = () => soumettre('draft', async () => {
+    const article = await sauver()
+    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
+    toast(existant?.statut === 'publie'
+      ? 'Version de travail enregistrée. La version publique reste visible.'
+      : 'Article enregistré.')
+  })
+  const previsualiser = () => soumettre('draft', async () => {
+    const article = await sauver()
+    navigate(`/admin/articles/${article.id}/preview`, { state: { from: origin } })
+  })
+  const publier = () => soumettre('publish', async () => {
+    const article = await sauver()
+    if (nouveau) navigate(`/admin/articles/${article.id}`, { replace: true, state: { from: origin } })
+    const published = await articleAction(article.id, 'publish', { expectedRevision: article.revision })
+    if (published) setRevision(published.revision)
+    toast('Article publié.')
+  })
+  const annuler = () => effectuer(async () => {
+    if (!existant) return
+    const article = existant.publicSnapshot
+      ? await articleAction(existant.id, 'discard-work', { confirmed: true, expectedRevision: revision }) : existant
+    if (!article) return
+    const reset = editorialFields(article, user?.publicNameFormat)
+    discardRecovery(owner, articleKey)
+    setRevision(article.revision)
+    setBaseline(JSON.stringify(reset))
+    setTitre(reset.titre)
+    setBlocks(reset.blocks)
+    setRevisionBlocs(revision => revision + 1)
+    setChampsDureeInvalides({})
+    setCategorieIds(article.categorieIds)
+    setTagIds(article.tagIds)
+    setAuthorNameFormat(article.authorNameFormat ?? 'FULL')
+    setCoverMediaId(reset.coverMediaId)
+    setDateProgrammation(reset.dateProgrammation)
+    setEditorialDate(reset.editorialDate)
+    setValidation(null)
+    toast('Modifications annulées. La version publique reste inchangée.', 'info')
+  })
+  const programmer = (sauverAvant: boolean) => soumettre(sauverAvant ? 'schedule' : 'reprogram', async () => {
+    if (!existant) return
+    const saved = sauverAvant ? await sauver() : null
+    const scheduled = await articleAction(existant.id, 'schedule', {
+      at: new Date(dateProgrammation).toISOString(), expectedRevision: saved?.revision ?? revision,
+    })
+    if (scheduled) {
+      setRevision(scheduled.revision)
+      if (!sauverAvant) setBaseline(previous => JSON.stringify({ ...JSON.parse(previous) as EditorialFields, dateProgrammation }))
+    }
+    toast('Programmation enregistrée.')
+  })
 
   const cover = coverMediaId ? getMedia(coverMediaId) : undefined
 
-  const statutBadge = useMemo(() => {
-    if (!existant) return <span className="font-bold">Nouveau brouillon</span>
-    return <ArticleStatutBadge statut={existant.statut} />
-  }, [existant?.statut])
+  const statutBadge = existant ? <ArticleStatutBadge statut={existant.statut} />
+    : <span className="font-bold">Nouveau brouillon</span>
 
   return (
     <>
+      {tooLarge && <Alert kind="attention" title="Rédaction volumineuse">
+        Enregistrez le brouillon. La récupération temporaire ne couvre pas les dernières modifications.
+      </Alert>}
+      {versionChanged && !saving && <Alert kind="attention" title="La version enregistrée a changé">
+        <p>Consultez la dernière version dans un autre onglet. Votre rédaction est conservée ici.</p>
+        <Button size="petit" variant="secondaire" className="mt-2" onClick={() => {
+          if (!existant?.revision) return
+          setRevision(existant.revision)
+          setConflict(false)
+        }}>Autoriser le remplacement par ma rédaction</Button>
+      </Alert>}
       <AdminPageHead
         titre={nouveau ? 'Nouvel article' : `Modifier : ${existant?.titre ?? ''}`}
         description={
           existant?.statut === 'publie'
             ? 'Article publié : la version publique reste visible en ligne. Vos modifications sont préparées comme une nouvelle version et ne deviendront publiques qu\'après validation.'
             : existant?.statut === 'programme'
-              ? `Article programmé : publication automatique le ${formatDateTime(existant.programmeAt)}. Le contenu peut être modifié directement ; la modification de la programmation est une action distincte.`
+              ? `Article programmé : publication automatique le ${formatDateTime(existant.programmeAt)}. Vous pouvez modifier son contenu ; la date de publication se change séparément.`
               : existant?.statut === 'corbeille'
                 ? 'Article dans la corbeille : non visible publiquement. Restaurez-le depuis la liste des articles.'
                 : 'Brouillon : non visible publiquement.'
         }
       />
 
-      {/* Barre d'actions collante : reste accessible pendant la rédaction */}
+      {/* Barre d'actions collante dès 1024 px. En dessous, elle occupe plusieurs lignes et masquerait
+          l’éditeur et le menu d’ajout ; Enregistrer et Prévisualiser restent aussi disponibles sous le contenu.
+          Deux rangées regroupées par fonction : navigation et état, puis annulation et corbeille, isolées à
+          droite ; en dessous, la rédaction (enregistrer, prévisualiser, consulter) et la publication. */}
       {!enCorbeille ? (
-        <div className="sticky top-[72px] z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:top-0">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:px-8">
-            <Link to="/admin/articles" className={buttonClasses('blanc', 'petit')}>
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-              Retour
-            </Link>
-            <span className="mr-auto flex items-center gap-2">{statutBadge}</span>
-            <Button size="petit" onClick={() => enregistrer()}>
-              <Save aria-hidden="true" className="h-4 w-4" />
-              {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
-            </Button>
-            <Button
-              size="petit"
-              variant="secondaire"
-              onClick={() => {
-                enregistrer()
-                if (!nouveau) navigate(`/admin/articles/${existant?.id}/preview`)
-              }}
-            >
-              <Eye aria-hidden="true" className="h-4 w-4" />
-              Prévisualiser
-            </Button>
-            {existant?.publicSnapshot ? (
-              <>
+        <div className="relative z-30 border-b border-admin-line bg-white/95 shadow-sm backdrop-blur lg:sticky lg:top-0">
+          <div className="mx-auto grid max-w-6xl gap-2 px-4 py-2.5 md:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <Link to={origin} className={buttonClasses('blanc', 'petit')}>
+                  <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+                  Retour
+                </Link>
+                <span className="flex items-center gap-2">{statutBadge}</span>
+              </div>
+              <div role="group" aria-label="Annulation et corbeille" className="flex flex-wrap items-center gap-2">
+                {existant?.statut === 'publie' ? (
+                  <Button
+                    size="petit"
+                    variant="blanc"
+                    onClick={annuler}
+                    disabled={actionsBloquees}
+                  >
+                    Annuler les modifications
+                  </Button>
+                ) : null}
                 <Button
                   size="petit"
-                  onClick={() => {
-                    enregistrer()
-                    validatePublishedEdit(existant.id, adminId)
-                    toast('La nouvelle version est publiée : elle remplace la version précédente, qui n\'est plus conservée.')
-                  }}
+                  variant="danger"
+                  onClick={() => setCorbeilleConfirme(true)}
+                  disabled={nouveau || actionsBloquees}
                 >
-                  Valider la nouvelle version
+                  <Trash2 aria-hidden="true" className="h-4 w-4" />
+                  Corbeille
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-admin-line pt-2">
+              <div role="group" aria-label="Rédaction" className="flex flex-wrap items-center gap-2">
+                <Button size="petit" onClick={() => enregistrer()} disabled={actionsBloquees}>
+                  <Save aria-hidden="true" className="h-4 w-4" />
+                  Enregistrer le brouillon
                 </Button>
                 <Button
                   size="petit"
-                  variant="blanc"
-                  onClick={() => {
-                    cancelEditPublished(existant.id)
-                    toast('Modifications annulées : la version publique reste inchangée.', 'info')
-                    setBlocks(existant.blocks)
-                  }}
+                  variant="secondaire"
+                  onClick={previsualiser} disabled={actionsBloquees}
                 >
-                  Annuler les modifications
+                  <Eye aria-hidden="true" className="h-4 w-4" />
+                  Prévisualiser
                 </Button>
-              </>
-            ) : null}
-            {existant?.statut === 'brouillon' || nouveau ? (
-              <Button
-                size="petit"
-                variant="ocre"
-                onClick={() => {
-                  if (!existant) {
-                    // création : créer puis publier
-                    const a = createArticle(adminId, { titre, blocks, categorieIds, tagIds, coverMediaId })
-                    publishNow(a.id, adminId)
-                    toast('Article publié immédiatement.')
-                    navigate(`/admin/articles/${a.id}`, { replace: true })
-                    return
-                  }
-                  enregistrer()
-                  publishNow(existant.id, adminId)
-                  toast('Article publié immédiatement : il est désormais visible publiquement.')
-                }}
-              >
-                Publier
-              </Button>
-            ) : null}
-            <Button
-              size="petit"
-              variant="danger"
-              onClick={() => setCorbeilleConfirme(true)}
-              disabled={nouveau}
-            >
-              <Trash2 aria-hidden="true" className="h-4 w-4" />
-              Corbeille
-            </Button>
+                {boutonPublic('petit')}
+              </div>
+              {existant?.statut === 'publie' || existant?.statut === 'brouillon' || nouveau ? (
+                // Publication : couleur propre (ocre), distincte de l'enregistrement.
+                <div role="group" aria-label="Publication" className="flex flex-wrap items-center gap-2">
+                  {existant?.statut === 'publie' ? (
+                    <Button
+                      size="petit"
+                      variant="ocre"
+                      onClick={publier} disabled={actionsBloquees}
+                    >
+                      Publier les modifications
+                    </Button>
+                  ) : (
+                    <Button
+                      size="petit"
+                      variant="ocre"
+                      onClick={publier}
+                      disabled={actionsBloquees}
+                    >
+                      Publier
+                    </Button>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}
 
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-[1fr_20rem]">
+      <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-8 md:px-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Colonne principale : titre + contenu par blocs */}
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {enCorbeille ? (
             <>
               <Alert kind="attention" title="Cet article est dans la corbeille">
@@ -246,22 +446,26 @@ export function ArticleEditor() {
             <Alert kind="info" title="Version en préparation">
               <p>
                 Vous modifiez une nouvelle version de l'article. La version actuellement publiée
-                reste visible par le public tant que vous n'avez pas validé la nouvelle version.
-                Utilisez « Valider la nouvelle version » dans la barre d'actions pour la remplacer,
+                reste visible par le public tant que vous n'avez pas publié les modifications.
+                Utilisez « Publier les modifications » dans la barre d'actions pour la remplacer,
                 ou « Annuler les modifications » pour revenir à la version publiée.
               </p>
             </Alert>
           ) : null}
 
-          <div className="carte p-6">
+          <div className="carte p-4 sm:p-6">
             <Field
               label="Titre de l'article"
               htmlFor="art-titre"
               required
+              error={erreurs['art-titre']}
             >
               <Input
                 id="art-titre"
                 value={titre}
+                maxLength={255}
+                invalid={Boolean(erreurs['art-titre'])}
+                describedBy={erreurs['art-titre'] ? 'art-titre-err' : undefined}
                 onChange={(e) => setTitre(e.target.value)}
                 placeholder="Exemple : fête du village, assemblée générale…"
                 className="text-lg"
@@ -273,40 +477,74 @@ export function ArticleEditor() {
             </p>
           </div>
 
-          <div className="carte p-6">
-            <BlockEditor blocks={blocks} onChange={setBlocks} />
-          </div>
+          <section className="carte p-4 sm:p-6">
+            <h2 className="text-xl text-forest">Résumé automatique</h2>
+            <p className="mt-2 break-words text-mist">{articleExcerpt(blocks) || 'Le premier paragraphe fournit l’extrait affiché dans les actualités.'}</p>
+          </section>
+
+          <section className="carte min-w-0 p-4 sm:p-6">
+            <h2 className="text-xl text-forest">Image de couverture</h2>
+            {/* Priorité (§22) : couverture choisie > première image du contenu > visuel par défaut */}
+            {cover ? (
+              <figure className="mt-3">
+                <ContentImage src={mediaUrl(cover.file)} alt={cover.alt}
+                  className="aspect-video w-full rounded-xl border border-line bg-sand object-contain" />
+                {(cover.fromPdf || cover.alt) && <figcaption className="mt-2 break-words text-sm text-mist">
+                  {cover.fromPdf && <span className="block">Première page du PDF · {cover.nom}</span>}
+                  {cover.alt && <span className="block">Texte alternatif · {cover.alt}</span>}
+                </figcaption>}
+              </figure>
+            ) : (
+              <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
+                La première image du contenu sert de couverture si elle existe. Sinon, les listes utilisent la couverture ou le visuel de la catégorie, puis le visuel par défaut du site.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="secondaire" size="petit" disabled={actionsBloquees || enCorbeille} onClick={() => setPickerCouverture(true)}>
+                <Paperclip aria-hidden="true" className="h-4 w-4" />
+                {coverMediaId ? 'Remplacer la couverture' : 'Choisir une couverture'}
+              </Button>
+              {coverMediaId && <Button variant="fantome" size="petit" disabled={actionsBloquees || enCorbeille} onClick={() => setCoverMediaId(null)}>
+                Retirer la couverture
+              </Button>}
+            </div>
+          </section>
+
+          <fieldset className="carte min-w-0 p-4 sm:p-6" disabled={enCorbeille || saving}>
+            <BlockEditor key={revisionBlocs} article blocks={blocks} onChange={setBlocks} errors={erreurs}
+              onTrailDurationError={(id, champ) => setChampsDureeInvalides(champs => ({ ...champs, [id]: champ }))}
+              onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
+          </fieldset>
 
           {/* Réafficher la barre d'actions en fin de contenu : éviter de
               remonter tout l'article pour enregistrer ou publier */}
           {!enCorbeille ? (
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => enregistrer()}>
+              <Button onClick={() => enregistrer()} disabled={actionsBloquees}>
                 <Save aria-hidden="true" className="h-5 w-5" />
-                {existant?.statut === 'publie' ? 'Enregistrer la version' : 'Enregistrer le brouillon'}
+                Enregistrer le brouillon
               </Button>
               <Button
                 variant="secondaire"
-                onClick={() => {
-                  enregistrer()
-                  if (!nouveau) navigate(`/admin/articles/${existant?.id}/preview`)
-                }}
+                onClick={previsualiser}
+                disabled={actionsBloquees}
               >
                 <Eye aria-hidden="true" className="h-5 w-5" />
                 Prévisualiser
               </Button>
+              {boutonPublic('normal')}
             </div>
           ) : null}
         </div>
 
-        {/* Panneau de paramètres : repliable sur mobile (brief V3 §4) */}
-        <div className="flex flex-col gap-4">
+        {/* Panneau de paramètres repliable sous 1280 px : à côté de la barre latérale admin, deux colonnes rendraient l’éditeur trop étroit (brief V3 §4) */}
+        <div className="flex min-w-0 flex-col gap-4">
           <button
             type="button"
             onClick={() => setParametresOuverts((o) => !o)}
             aria-expanded={parametresOuverts}
             aria-controls="panneau-parametres"
-            className="inline-flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale lg:hidden"
+            className="inline-flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 font-bold text-forest hover:bg-leaf-pale xl:hidden"
           >
             <span className="inline-flex items-center gap-2">
               <SlidersHorizontal aria-hidden="true" className="h-5 w-5" />
@@ -324,9 +562,29 @@ export function ArticleEditor() {
           <aside
             id="panneau-parametres"
             aria-label="Propriétés de l'article"
-            className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 lg:flex`}
+            className={`${parametresOuverts ? 'flex' : 'hidden'} flex-col gap-6 xl:flex`}
           >
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
+            <Field label="Date de publication (facultatif)" htmlFor="art-date-editoriale"
+              hint="Si aucune date n’est renseignée, la date de création de l’article sera utilisée."
+              error={erreurs['art-date-editoriale']}>
+              <Input id="art-date-editoriale" type="date" value={editorialDate ?? ''}
+                max={initial.editorialDate && initial.editorialDate > parisToday ? initial.editorialDate : parisToday}
+                disabled={enCorbeille || saving} invalid={Boolean(erreurs['art-date-editoriale'])}
+                describedBy={`art-date-editoriale-hint${erreurs['art-date-editoriale'] ? ' art-date-editoriale-err' : ''}`}
+                onChange={event => setEditorialDate(event.target.value || null)} />
+            </Field>
+            {editorialDate && <Button variant="fantome" size="petit" className="mt-2" disabled={enCorbeille || saving}
+              onClick={() => setEditorialDate(null)}>Retirer la date personnalisée</Button>}
+            {existant?.publicSnapshot && existant.publicEditorialDate && <p className="mt-2 text-sm text-mist">
+              Date publique actuelle {formatArticleDate(existant.publicEditorialDate)}
+            </p>}
+            <p className="mt-2 text-sm text-mist">
+              Date retenue {editorialDate ? formatArticleDate(editorialDate + 'T12:00:00Z')
+                : existant ? formatArticleDate(existant.createdAt) : 'à la création du brouillon'}
+            </p>
+          </section>
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Statut</h2>
               <p className="mt-3">{statutBadge}</p>
               {existant?.statut === 'programme' ? (
@@ -339,34 +597,33 @@ export function ArticleEditor() {
                   <Field
                     label="Modifier la date de publication prévue"
                     htmlFor="art-prog-reprog"
+                    error={erreurs[dateId]}
                   >
                     <Input
                       id="art-prog-reprog"
                       type="datetime-local"
                       value={dateProgrammation}
+                      invalid={Boolean(erreurs[dateId])}
+                      describedBy={erreurs[dateId] ? `${dateId}-err` : undefined}
                       onChange={(e) => setDateProgrammation(e.target.value)}
                     />
                   </Field>
                   <Button
                     variant="ocre"
-                    onClick={() => {
-                      if (!dateProgrammation) {
-                        toast('Choisissez une date de publication.', 'erreur')
-                        return
-                      }
-                      programArticle(existant.id, new Date(dateProgrammation).toISOString(), adminId)
-                      toast('Nouvelle programmation enregistrée.')
-                    }}
+                    disabled={actionsBloquees}
+                    onClick={() => programmer(false)}
                   >
                     <CalendarClock aria-hidden="true" className="h-5 w-5" />
                     Enregistrer la nouvelle programmation
                   </Button>
                   <Button
                     variant="secondaire"
-                    onClick={() => {
-                      cancelProgramming(existant.id, adminId)
+                    disabled={actionsBloquees}
+                    onClick={() => effectuer(async () => {
+                      const cancelled = await articleAction(existant.id, 'cancel-schedule', { expectedRevision: revision })
+                      if (cancelled) setRevision(cancelled.revision)
                       toast("Programmation annulée : l'article est de nouveau un brouillon.", 'info')
-                    }}
+                    })}
                   >
                     Annuler la programmation (repasser en brouillon)
                   </Button>
@@ -378,26 +635,21 @@ export function ArticleEditor() {
                     label="Programmer la publication"
                     htmlFor="art-prog"
                     hint="Date et heure futures : l'article sera publié automatiquement."
+                    error={erreurs[dateId]}
                   >
                     <div className="flex flex-col gap-3">
                       <Input
                         id="art-prog"
                         type="datetime-local"
                         value={dateProgrammation}
+                        invalid={Boolean(erreurs[dateId])}
+                        describedBy={`${dateId}-hint${erreurs[dateId] ? ` ${dateId}-err` : ''}`}
                         onChange={(e) => setDateProgrammation(e.target.value)}
                       />
                       <Button
                         variant="ocre"
-                        disabled={!existant}
-                        onClick={() => {
-                          if (!existant || !dateProgrammation) {
-                            toast(existant ? 'Choisissez une date de publication.' : 'Enregistrez d\'abord le brouillon.', 'erreur')
-                            return
-                          }
-                          enregistrer()
-                          programArticle(existant.id, new Date(dateProgrammation).toISOString(), adminId)
-                          toast('Publication programmée : l\'article sera publié automatiquement à la date prévue.')
-                        }}
+                        disabled={actionsBloquees}
+                        onClick={() => programmer(true)}
                       >
                         <CalendarClock aria-hidden="true" className="h-5 w-5" />
                         Programmer la publication
@@ -408,12 +660,16 @@ export function ArticleEditor() {
               ) : null}
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Catégories</h2>
+              {!db.categories.length && (
+                <p className="mt-3 text-mist">Aucune catégorie créée. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
+              )}
               <fieldset className="mt-3 flex flex-col gap-2">
                 <legend className="sr-only">Catégories de l'article</legend>
                 {db.categories.map((c) => (
-                  <label key={c.id} className="flex items-center gap-3 rounded-xl bg-sand p-3 font-bold">
+                  <div key={c.id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-sand p-3">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 font-bold">
                     <input
                       type="checkbox"
                       checked={categorieIds.includes(c.id)}
@@ -422,20 +678,27 @@ export function ArticleEditor() {
                           e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id),
                         )
                       }
-                      className="h-5 w-5 accent-forest"
+                      className="h-5 w-5 shrink-0 accent-forest"
                     />
-                    {c.nom}
+                    <CategoryVisualMark visual={c.visual} />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{c.nom}</span>
                   </label>
+                  <button type="button" className="grid size-11 shrink-0 place-items-center rounded-lg text-forest hover:bg-leaf-pale"
+                    aria-label={`Modifier la catégorie ${c.nom}`} disabled={actionsBloquees || enCorbeille} onClick={event => {
+                      categoryTrigger.current = event.currentTarget
+                      setEditingCategory(c)
+                    }}><Pencil aria-hidden="true" className="size-5" /></button>
+                  </div>
                 ))}
               </fieldset>
-              <p className="mt-2 text-[0.875rem] text-mist">
-                Point à confirmer (cahier des charges §46) : le nombre exact de catégories
-                autorisées par article.
-              </p>
+              <QuickClassification kind="categories" onCreated={id => setCategorieIds(ids => [...ids, id])} />
             </section>
 
-            <section className="carte p-6">
+            <section className="carte p-4 sm:p-6">
               <h2 className="text-xl text-forest">Tags</h2>
+              {!db.tags.length && (
+                <p className="mt-3 text-mist">Aucun tag créé. <Link className="underline" to="/admin/categories">Gérer les catégories et tags</Link>.</p>
+              )}
               <fieldset className="mt-3 flex flex-wrap gap-2">
                 <legend className="sr-only">Tags de l'article</legend>
                 {db.tags.map((t) => {
@@ -448,10 +711,6 @@ export function ArticleEditor() {
                       onClick={() =>
                         setTagIds((ids) => {
                           if (actif) return ids.filter((x) => x !== t.id)
-                          if (ids.length >= MAX_TAGS) {
-                            toast(`Maximum ${MAX_TAGS} tags par article (règle de maquette à confirmer).`, 'erreur')
-                            return ids
-                          }
                           return [...ids, t.id]
                         })
                       }
@@ -464,64 +723,36 @@ export function ArticleEditor() {
                   )
                 })}
               </fieldset>
-              <p className="mt-2 text-[0.875rem] text-mist">
-                Maquette : {MAX_TAGS} tags maximum par article.
-              </p>
+              <QuickClassification kind="tags" onCreated={id => setTagIds(ids => [...ids, id])} />
             </section>
 
-            <section className="carte p-6">
-              <h2 className="text-xl text-forest">Image de couverture</h2>
-              {/* Priorité (§22) : couverture choisie > première image du contenu > visuel par défaut */}
-              {cover ? (
-                <img
-                  src={mediaUrl(cover.file)}
-                  alt={cover.alt}
-                  className="mt-3 h-40 w-full rounded-xl border border-line object-cover"
-                />
-              ) : (
-                <p className="mt-3 rounded-xl border border-dashed border-line bg-sand p-4 text-[0.9375rem] text-mist">
-                  Aucune couverture choisie : la première image du contenu sera utilisée, sinon le
-                  visuel par défaut du site.
-                </p>
-              )}
+            <section className="carte p-4 sm:p-6">
+              <Field label="Nom affiché comme auteur" htmlFor="art-auteur">
+                <Select id="art-auteur" value={authorNameFormat} onChange={event => setAuthorNameFormat(event.target.value as PublicNameFormat)}>
+                  <option value="FULL">{authorOptions.FULL}</option>
+                  <option value="INITIAL">{authorOptions.INITIAL}</option>
+                  {user?.role === 'administrateur' && <option value="ADMIN">Admin</option>}
+                </Select>
+              </Field>
+              <p className="mt-2 text-sm text-mist">Aperçu public · {authorOptions[authorNameFormat]}</p>
+            </section>
+
+            <section className="carte p-4 sm:p-6">
+              <h2 className="text-xl text-forest">À la une</h2>
               <div className="mt-3">
-                <Button variant="secondaire" size="petit" onClick={() => setPickerCouverture(true)}>
-                  <Paperclip aria-hidden="true" className="h-4 w-4" />
-                  {cover ? 'Changer la couverture' : 'Choisir une couverture'}
-                </Button>
-              </div>
-              <div className="mt-5 border-t border-line pt-4">
-                <label htmlFor="art-une" className="flex items-start gap-3 text-[1.0625rem]">
-                  <input
-                    id="art-une"
-                    type="checkbox"
-                    checked={misEnAvant}
-                    onChange={(e) => {
-                      setMisEnAvant(e.target.checked)
-                      if (existant) {
-                        updateArticle(existant.id, { misEnAvant: e.target.checked })
-                        toast(
-                          e.target.checked
-                            ? "Article ajouté à la une : il apparaît dans le carrousel de la page d'accueil."
-                            : "Article retiré de la une.",
-                        )
-                      }
-                    }}
-                    className="mt-2 h-6 w-6 shrink-0 accent-forest"
-                  />
-                  <span>
-                    <strong>Mettre à la une</strong>
-                    <span className="block text-[0.9375rem] text-mist">
-                      Les articles à la une alimentent le carrousel de la page d'accueil (3 maximum,
-                      ordre de publication).
-                    </span>
-                  </span>
-                </label>
+                <p className="mb-2 text-[0.9375rem] text-mist">
+                  {existant?.positionCarrousel != null
+                    ? `Article sélectionné à la une, position ${existant.positionCarrousel}.`
+                    : 'La une se règle depuis la liste des articles.'}
+                </p>
+                <Link to={`${origin}${origin.includes('?') ? '&' : '?'}carrousel=1`} className={buttonClasses('secondaire', 'petit')}>
+                  Gérer la une
+                </Link>
               </div>
             </section>
 
             {existant && !enCorbeille ? (
-              <section className="carte p-6">
+              <section className="carte p-4 sm:p-6">
                 <h2 className="text-xl text-forest">Informations</h2>
                 <dl className="mt-3 flex flex-col gap-2 text-[0.9375rem]">
                   <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
@@ -535,11 +766,11 @@ export function ArticleEditor() {
                   {existant.publishedAt ? (
                     <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
                       <dt className="font-bold">Publié le</dt>
-                      <dd>{formatDateTime(existant.publishedAt)}</dd>
+                      <dd>{formatArticleDate(existant.publishedAt)}</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3 rounded-lg bg-sand p-2">
-                    <dt className="font-bold">Slug</dt>
+                    <dt className="font-bold">Adresse de la page</dt>
                     <dd className="break-all">/{existant.slug}</dd>
                   </div>
                 </dl>
@@ -549,26 +780,50 @@ export function ArticleEditor() {
         </div>
       </div>
 
+      {editingCategory && <CategoryEditDialog category={editingCategory} onClose={() => {
+        setEditingCategory(undefined)
+        requestAnimationFrame(() => categoryTrigger.current?.focus({ preventScroll: true }))
+      }} />}
       <MediaPicker
         open={pickerCouverture}
         onClose={() => setPickerCouverture(false)}
-        titre="Choisir l'image de couverture"
-        selectionActive={coverMediaId}
+        titre="Choisir une image ou un PDF pour la couverture"
+        type="VISUAL"
+        selectionActive={cover?.sourcePdfId ?? coverMediaId}
         onChoose={(m) => setCoverMediaId(m.id)}
       />
 
       <ConfirmDialog
+        open={quitterVersPublic}
+        onClose={() => setQuitterVersPublic(false)}
+        onConfirm={() => {
+          setQuitterVersPublic(false)
+          // Le démontage de l'éditeur met en pause la récupération des modifications non enregistrées : elle sera proposée au retour.
+          if (publicPath) navigate(publicPath)
+        }}
+        title="Quitter l’éditeur sans enregistrer ?"
+        confirmLabel="Voir l’article publié"
+        cancelLabel="Rester dans l’éditeur"
+        destructive={tooLarge}
+      >
+        <p>Vos modifications ne sont ni enregistrées ni publiées. La version en ligne reste inchangée.</p>
+        {tooLarge
+          ? <p className="mt-2 font-bold">Cette rédaction est trop volumineuse pour la récupération temporaire : les dernières modifications seront perdues. Enregistrez d’abord la version.</p>
+          : <p className="mt-2">Elles restent conservées temporairement sur cet appareil et vous seront proposées en revenant dans l’éditeur de cet article.</p>}
+      </ConfirmDialog>
+
+      <ConfirmDialog
         open={corbeilleConfirme}
         onClose={() => setCorbeilleConfirme(false)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (existant) {
-            enregistrer()
-            trashArticle(existant.id, adminId)
+            await articleAction(existant.id, 'trash', { confirmed: true, expectedRevision: revision })
+            discardRecovery(owner, articleKey)
             toast('Article placé dans la corbeille : il n\'est plus visible publiquement.', 'info')
-            navigate('/admin/articles?onglet=corbeille')
+            navigate(origin === '/admin/articles' ? '/admin/articles?onglet=corbeille' : origin)
           }
           setCorbeilleConfirme(false)
-        }}
+        })}
         title="Mettre cet article à la corbeille ?"
         confirmLabel="Mettre à la corbeille"
       >
@@ -586,22 +841,15 @@ export function ArticleEditor() {
 export function ArticlePreview() {
   useDb()
   const { id } = useParams()
-  const article = id ? db.articles.find((a) => a.id === id) : undefined
-  const navigate = useNavigate()
+  const { article, status, error, refresh } = useAdminArticle(id)
+  const origin = useArticleListOrigin()
 
-  if (!article) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
-        <Alert kind="erreur" title="Article introuvable">
-          <p>Cet article n'existe pas (ou plus).</p>
-        </Alert>
-      </div>
-    )
-  }
+  if (status === 'checking') return <p className="mx-auto max-w-3xl px-4 py-16" role="status">Recherche de l’article…</p>
+  if (status === 'error') return <ArticleLoadError error={error} retry={refresh} />
+  if (!article) return <ArticleIntrouvable />
 
   const blocks = article.blocks
-  const auteur = db.users.find((u) => u.id === article.auteurId)
-  const cover = article.coverMediaId ? getMedia(article.coverMediaId) : undefined
+  const { media: cover, isDefaultCover } = resolveArticleCover(article.coverMediaId, blocks, db.defaultArticleCoverId)
 
   return (
     <div>
@@ -618,11 +866,15 @@ export function ArticlePreview() {
             {' '}
             <span className="font-normal">(non visible par le public)</span>
           </p>
-          <div className="flex gap-3">
-            <Button variant="secondaire" size="petit" onClick={() => navigate(`/admin/articles/${article.id}`)}>
+          <div className="flex flex-wrap gap-3">
+            <Link to={origin} className={buttonClasses('blanc', 'petit')}>
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+              Retour à la liste
+            </Link>
+            <Link to={`/admin/articles/${article.id}`} state={{ from: origin }} className={buttonClasses('secondaire', 'petit')}>
               <FileText aria-hidden="true" className="h-4 w-4" />
               Retour à l'éditeur
-            </Button>
+            </Link>
           </div>
         </div>
       </div>
@@ -630,26 +882,31 @@ export function ArticlePreview() {
         <div className="flex flex-wrap items-center gap-3">
           <ArticleStatutBadge statut={article.statut} />
           <span className="text-[0.9375rem] text-mist">
-            Auteur : {auteur ? `${auteur.prenom} ${auteur.nom}` : 'Utilisateur supprimé'}
+            Auteur : {articleAuthorLabel(article)}
           </span>
         </div>
         <h1 className="mt-4 text-forest">{article.titre}</h1>
+        <p className="mt-2 text-sm text-mist"><time dateTime={articleDate(article)}>{formatArticleDate(articleDate(article))}</time></p>
         {cover ? (
-          <img
+          <ContentImage
             src={mediaUrl(cover.file)}
             alt={cover.alt}
-            className="mt-6 aspect-[16/8] w-full rounded-2xl border border-line object-cover"
+            matchBackground={isDefaultCover}
+            className={`mt-6 w-full rounded-2xl border border-line ${isDefaultCover ? 'h-[clamp(11rem,55vw,18rem)]' : 'aspect-[16/8]'}
+              ${cover.fromPdf || isDefaultCover ? 'bg-sand object-contain' : 'object-cover'}`}
           />
-        ) : null}
+        ) : <NeutralArticleVisual className="mt-6 h-24 w-full rounded-2xl border border-line sm:h-32" />}
         <div className="mt-8 rounded-2xl border border-line bg-white p-6 md:p-10">
           <div className="block-content">
             {blocks.length === 0 ? (
               <p className="text-mist">Aucun bloc de contenu : ajoutez du contenu dans l'éditeur.</p>
             ) : (
-              blocks.map((b) => <BlockView key={b.id} block={b} />)
+              blocks.map((b) => <BlockView key={b.id} block={b}
+                articleId={['pdf', 'image', 'carrousel'].includes(b.type) ? article.id : undefined} adminPreview />)
             )}
           </div>
         </div>
+        {article.trail && <TrailDetails trail={article.trail} />}
       </div>
     </div>
   )

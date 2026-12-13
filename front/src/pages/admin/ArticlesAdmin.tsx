@@ -1,144 +1,129 @@
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Eye, FileText, ListFilter, Pencil, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
-import type { Article } from '../../types'
-import {
-  cancelEditPublished,
-  cancelProgramming,
-  db,
-  deleteArticleForever,
-  publishNow,
-  restoreArticle,
-  session,
-  startEditPublished,
-  trashArticle,
-  unpublish,
-  useDb,
-  useDbVersion,
-  validatePublishedEdit,
-} from '../../lib/db'
-import { articleAuthorLabel, articleCoverMediaId, getCategory, getMedia } from '../../lib/selectors'
+import { ArticleListVisual } from '../../components/content/ArticleListVisual'
+import { CarouselSelection } from '../../components/admin/CarouselSelection'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Eye, FileText, Pencil, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
+import { db, useDbVersion } from '../../lib/contentStore'
+import { articleAction, useContentAction } from '../../lib/content'
+import type { AdminArticlePage, AdminArticleRow } from '../../lib/content'
+import { articleAuthorLabel, getCategory } from '../../lib/selectors'
+import { formatArticleDate } from '../../lib/article-date'
 import { formatDate, formatDateTime } from '../../lib/format'
-import { mediaUrl } from '../../lib/assets'
+import { PageSizeField, Pagination } from '../../components/ui/nav'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { ArticleStatutBadge } from '../../components/content/ArticleCard'
-import { buttonClasses, Button, Field, Input, Select } from '../../components/ui/form'
+import { buttonClasses, Button, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
 import { ConfirmDialog } from '../../components/ui/overlay'
-import { Alert, Badge, EmptyState, Skeleton } from '../../components/ui/feedback'
+import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
 import { useToast } from '../../hooks/useToast'
-import { useFakeLoad } from '../../hooks/common'
+import { useDebouncedSearch, useListParams, usePagedResource } from '../../hooks/useAdminList'
 
 type Onglet = 'publies' | 'programmes' | 'brouillons' | 'corbeille'
 
 /** Identifiant d'onglet → statut d'article (singulier) */
-const STATUT_PAR_ONGLET: Record<Onglet, Article['statut']> = {
-  publies: 'publie',
-  programmes: 'programme',
-  brouillons: 'brouillon',
-  corbeille: 'corbeille',
-}
+const STATUT_PAR_ONGLET = {
+  publies: 'PUBLISHED',
+  programmes: 'SCHEDULED',
+  brouillons: 'DRAFT',
+  corbeille: 'TRASHED',
+} as const
 
 /** Gestion des articles (§20, §21) : tableau lisible par statut, recherche,
  *  filtres, actions contextuelles, corbeille avec restauration au choix */
 export function ArticlesAdmin() {
-  useDb()
-  const navigate = useNavigate()
+  const { params, setParam, page, limit, origin } = useListParams()
   const { toast } = useToast()
-  const [params, setParams] = useSearchParams()
-  const chargement = useFakeLoad(400)
+  const effectuer = useContentAction()
+  // Le panneau du carrousel est porté par l'adresse sans réinitialiser la page de la liste.
+  const [, setParams] = useSearchParams()
+  const carrouselOuvert = params.get('carrousel') === '1'
+  const setCarrouselOuvert = (ouvert: boolean) => setParams(actuels => {
+    const suivants = new URLSearchParams(actuels)
+    if (ouvert) suivants.set('carrousel', '1')
+    else suivants.delete('carrousel')
+    return suivants
+  }, { replace: true })
   const version = useDbVersion()
 
-  const onglet = (params.get('onglet') as Onglet) ?? 'publies'
-  const [recherche, setRecherche] = useState('')
-  const [filtreCategorie, setFiltreCategorie] = useState('')
-  const [aCorbeille, setACorbeille] = useState<Article | null>(null)
-  const [aSupprimer, setASupprimer] = useState<Article | null>(null)
-  const [aRestaurer, setARestaurer] = useState<Article | null>(null)
-  const [aRetirer, setARetirer] = useState<Article | null>(null)
+  const tab = params.get('onglet') ?? ''
+  const onglet: Onglet = Object.prototype.hasOwnProperty.call(STATUT_PAR_ONGLET, tab) ? tab as Onglet : 'publies'
+  const recherche = (params.get('q') ?? '').slice(0, 255)
+  const { applied: rechercheAppliquee, pending: recherchePendante } = useDebouncedSearch(recherche)
 
-  const admin = session.current ? db.users.find((u) => u.id === session.current!.userId) : null
-  const adminId = admin?.id ?? 'u1'
+  const filtreCategorie = db.categories.find(category => category.id === params.get('categorie'))?.id ?? ''
+  const query = new URLSearchParams({ status: STATUT_PAR_ONGLET[onglet], page: String(page), limit: String(limit) })
+  if (rechercheAppliquee) query.set('q', rechercheAppliquee)
+  if (filtreCategorie) query.set('category', filtreCategorie)
+  const { data, shown, error, refresh } = usePagedResource<AdminArticlePage>(
+    recherchePendante ? undefined : `/admin/content/articles?${query}`, page, setParam, version,
+  )
 
-  const comptes = {
-    publies: db.articles.filter((a) => a.statut === 'publie').length,
-    programmes: db.articles.filter((a) => a.statut === 'programme').length,
-    brouillons: db.articles.filter((a) => a.statut === 'brouillon').length,
-    corbeille: db.articles.filter((a) => a.statut === 'corbeille').length,
-  }
+  const [aCorbeille, setACorbeille] = useState<AdminArticleRow | null>(null)
+  const [aSupprimer, setASupprimer] = useState<AdminArticleRow | null>(null)
+  const [aRestaurer, setARestaurer] = useState<AdminArticleRow | null>(null)
+  const [aRetirer, setARetirer] = useState<AdminArticleRow | null>(null)
+  const comptes = shown?.totals
+  const articles = data?.articles ?? []
 
-  const articles = useMemo(() => {
-    let base = db.articles.filter((a) => a.statut === STATUT_PAR_ONGLET[onglet])
-    const q = recherche.trim().toLowerCase()
-    if (q) {
-      base = base.filter(
-        (a) =>
-          a.titre.toLowerCase().includes(q) ||
-          articleAuthorLabel(a).toLowerCase().includes(q),
-      )
-    }
-    if (filtreCategorie) {
-      base = base.filter((a) => a.categorieIds.includes(filtreCategorie))
-    }
-    return [...base].sort((a, b) => {
-      const da = a.publishedAt ?? a.programmeAt ?? a.updatedAt
-      const dbb = b.publishedAt ?? b.programmeAt ?? b.updatedAt
-      return dbb.localeCompare(da)
-    })
-  }, [version, onglet, recherche, filtreCategorie])
-
-  const setOnglet = (o: Onglet) => {
-    const next = new URLSearchParams(params)
-    next.set('onglet', o)
-    setParams(next, { replace: true })
+  function pagination(label: string, position: 'haut' | 'bas') {
+    const result = shown
+    if (!result?.total || error) return null
+    const first = (result.page - 1) * result.limit + 1
+    return <Pagination compact directAccess label={label} page={result.page} totalPages={result.pages}
+      summary={`Articles ${first} à ${first + result.articles.length - 1} sur ${result.total}`}
+      anchorId={position === 'haut' ? 'articles-debut' : undefined} returnTo={position === 'bas' ? 'articles-debut' : undefined}
+      onPageChange={number => {
+        if (data && number !== data.page) setParam('page', number > 1 ? String(number) : '')
+      }} />
   }
 
   const onglets: { id: Onglet; label: string; count: number }[] = [
-    { id: 'publies', label: 'Publiés', count: comptes.publies },
-    { id: 'programmes', label: 'Programmés', count: comptes.programmes },
-    { id: 'brouillons', label: 'Brouillons', count: comptes.brouillons },
-    { id: 'corbeille', label: 'Corbeille', count: comptes.corbeille },
+    { id: 'publies', label: 'Publiés', count: comptes?.publie ?? 0 },
+    { id: 'programmes', label: 'Programmés', count: comptes?.programme ?? 0 },
+    { id: 'brouillons', label: 'Brouillons', count: comptes?.brouillon ?? 0 },
+    { id: 'corbeille', label: 'Corbeille', count: comptes?.corbeille ?? 0 },
   ]
 
-  const datePrincipale = (a: Article) => {
-    if (a.statut === 'publie') return `Publié le ${formatDate(a.publishedAt)}`
+  const datePrincipale = (a: AdminArticleRow) => {
+    if (a.statut === 'publie') return a.publishedAt ? `Publié le ${formatArticleDate(a.publishedAt)}` : 'Publié'
     if (a.statut === 'programme') return `Publication prévue le ${formatDateTime(a.programmeAt)}`
     if (a.statut === 'corbeille') return `Dernière modification le ${formatDate(a.updatedAt)}`
     return `Brouillon mis à jour le ${formatDate(a.updatedAt)}`
   }
 
-  const actions = (a: Article) => {
+  const actions = (a: AdminArticleRow) => {
     switch (a.statut) {
       case 'publie':
         return (
           <>
-            <Link to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
               <Pencil aria-hidden="true" className="h-4 w-4" />
               Modifier
             </Link>
-            {a.publicSnapshot ? (
+            {a.hasPendingVersion ? (
               <>
                 <Button
                   size="petit"
-                  onClick={() => {
-                    validatePublishedEdit(a.id, adminId)
+                  onClick={() => effectuer(async () => {
+                    await articleAction(a.id, 'publish')
                     toast('La nouvelle version est publiée : elle remplace la version précédente.')
-                  }}
+                  })}
                 >
-                  Valider la nouvelle version
+                  Publier les modifications
                 </Button>
                 <Button
                   size="petit"
                   variant="blanc"
-                  onClick={() => {
-                    cancelEditPublished(a.id)
+                  onClick={() => effectuer(async () => {
+                    await articleAction(a.id, 'discard-work', { confirmed: true })
                     toast('Les modifications en préparation ont été annulées.', 'info')
-                  }}
+                  })}
                 >
                   Annuler les modifications
                 </Button>
               </>
             ) : null}
-            <Link to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
               <Eye aria-hidden="true" className="h-4 w-4" />
               Prévisualiser
             </Link>
@@ -154,30 +139,30 @@ export function ArticlesAdmin() {
       case 'programme':
         return (
           <>
-            <Link to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
               <Pencil aria-hidden="true" className="h-4 w-4" />
               Modifier
             </Link>
-            <Link to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
               <Eye aria-hidden="true" className="h-4 w-4" />
               Prévisualiser
             </Link>
             <Button
               size="petit"
-              onClick={() => {
-                publishNow(a.id, adminId)
+              onClick={() => effectuer(async () => {
+                await articleAction(a.id, 'publish')
                 toast('Article publié immédiatement (publication anticipée).')
-              }}
+              })}
             >
               Publier maintenant
             </Button>
             <Button
               size="petit"
               variant="secondaire"
-              onClick={() => {
-                cancelProgramming(a.id, adminId)
+              onClick={() => effectuer(async () => {
+                await articleAction(a.id, 'cancel-schedule')
                 toast("Programmation annulée : l'article est de nouveau un brouillon.", 'info')
-              }}
+              })}
             >
               Annuler la programmation
             </Button>
@@ -190,30 +175,30 @@ export function ArticlesAdmin() {
       case 'brouillon':
         return (
           <>
-            <Link to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}`} className={buttonClasses('secondaire', 'petit')}>
               <Pencil aria-hidden="true" className="h-4 w-4" />
               Modifier
             </Link>
-            <Link to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
+            <Link state={origin} to={`/admin/articles/${a.id}/preview`} className={buttonClasses('fantome', 'petit')}>
               <Eye aria-hidden="true" className="h-4 w-4" />
               Prévisualiser
             </Link>
             <Button
               size="petit"
-              onClick={() => {
-                publishNow(a.id, adminId)
+              onClick={() => effectuer(async () => {
+                await articleAction(a.id, 'publish')
                 toast('Article publié immédiatement.')
-              }}
+              })}
             >
               Publier immédiatement
             </Button>
             <Button
               size="petit"
               variant="danger"
-              onClick={() => {
-                trashArticle(a.id, adminId)
+              onClick={() => effectuer(async () => {
+                await articleAction(a.id, 'trash')
                 toast('Article placé dans la corbeille.', 'info')
-              }}
+              })}
             >
               <Trash2 aria-hidden="true" className="h-4 w-4" />
               Mettre à la corbeille
@@ -240,23 +225,27 @@ export function ArticlesAdmin() {
     <>
       <AdminPageHead
         titre="Articles"
-        description="Créez, publiez, programmez et archivez les actualités de l'association. Un article publié modifié reste visible dans sa version publique jusqu'à la validation de la nouvelle version."
+        description="Créez, publiez, programmez et archivez les actualités de l'association. Quand vous modifiez un article publié, l'ancienne version reste en ligne jusqu'à la validation de la nouvelle."
       >
-        <Link to="/admin/articles/nouveau" className={buttonClasses('primaire')}>
+        <Button variant="secondaire" onClick={() => setCarrouselOuvert(true)}>
+          Gérer la une
+        </Button>
+        <Link state={origin} to="/admin/articles/nouveau" className={buttonClasses('primaire')}>
           <FileText aria-hidden="true" className="h-5 w-5" />
           Nouvel article
         </Link>
       </AdminPageHead>
+      {carrouselOuvert ? <CarouselSelection onClose={() => setCarrouselOuvert(false)} /> : null}
 
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
         {/* Onglets de statut */}
-        <div role="tablist" aria-label="Articles par statut" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Articles par statut" className="flex flex-wrap gap-2">
           {onglets.map((o) => (
             <button
               key={o.id}
-              role="tab"
-              aria-selected={onglet === o.id}
-              onClick={() => setOnglet(o.id)}
+              type="button"
+              aria-pressed={onglet === o.id}
+              onClick={() => { if (o.id !== onglet) setParam('onglet', o.id) }}
               className={`inline-flex min-h-[48px] items-center gap-2 rounded-xl px-5 font-bold transition-colors ${
                 onglet === o.id
                   ? o.id === 'corbeille'
@@ -277,27 +266,29 @@ export function ArticlesAdmin() {
           ))}
         </div>
 
-        <div className="mt-5 grid gap-4 rounded-2xl border border-line bg-white p-5 md:grid-cols-[1fr_auto]">
-          <Field label="Rechercher un article" htmlFor="admin-art-q">
+        <FilterBar label="Filtrer les articles" className="mt-5">
+          <FilterField label="Rechercher" htmlFor="admin-art-q">
             <div className="relative">
               <Input
                 id="admin-art-q"
                 type="search"
                 value={recherche}
-                onChange={(e) => setRecherche(e.target.value)}
-                placeholder="Titre ou auteur…"
+                maxLength={255}
+                onChange={(e) => setParam('q', e.target.value)}
+                placeholder="Titre ou auteur"
+                className="pr-12"
               />
               <Search
                 aria-hidden="true"
                 className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mist"
               />
             </div>
-          </Field>
-          <Field label="Catégorie" htmlFor="admin-art-cat">
+          </FilterField>
+          <FilterField label="Catégorie" htmlFor="admin-art-cat">
             <Select
               id="admin-art-cat"
               value={filtreCategorie}
-              onChange={(e) => setFiltreCategorie(e.target.value)}
+              onChange={(e) => setParam('categorie', e.target.value)}
             >
               <option value="">Toutes les catégories</option>
               {db.categories.map((c) => (
@@ -306,37 +297,28 @@ export function ArticlesAdmin() {
                 </option>
               ))}
             </Select>
-          </Field>
-        </div>
+          </FilterField>
+          <PageSizeField id="admin-art-limit" label="Articles par page" value={limit} onChange={size => setParam('taille', size)} />
+        </FilterBar>
 
-        <p className="mt-4 text-mist" role="status">
-          <ListFilter aria-hidden="true" className="mr-1 inline h-5 w-5" />
-          {articles.length} article{articles.length > 1 ? 's' : ''} dans cet onglet
-        </p>
-
-        {chargement ? (
-          <div className="mt-6 flex flex-col gap-3" aria-label="Chargement de la liste">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="carte p-5">
-                <Skeleton className="h-6 w-2/3" />
-                <div className="mt-3">
-                  <Skeleton className="h-4 w-1/3" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : articles.length === 0 ? (
+        {pagination('Pagination des articles, en haut', 'haut')}
+        {error ? <div className="mt-6"><Alert kind="erreur" title="Impossible de charger les articles">
+          <p>{error}</p>
+          <Button size="petit" variant="secondaire" onClick={() => void refresh()}>Réessayer</Button>
+        </Alert></div> : !data ? <p className="mt-6" role="status">Chargement des articles…</p> : articles.length === 0 ? (
           <div className="mt-6">
             <EmptyState
               icon={FileText}
               title={
-                onglet === 'corbeille'
-                  ? 'La corbeille est vide'
-                  : onglet === 'programmes'
-                    ? 'Aucun article programmé'
-                    : onglet === 'brouillons'
-                      ? 'Aucun brouillon'
-                      : 'Aucun article publié pour le moment'
+                rechercheAppliquee || filtreCategorie
+                  ? 'Aucun résultat'
+                  : onglet === 'corbeille'
+                    ? 'La corbeille est vide'
+                    : onglet === 'programmes'
+                      ? 'Aucun article programmé'
+                      : onglet === 'brouillons'
+                        ? 'Aucun brouillon'
+                        : 'Aucun article publié pour le moment'
               }
               description={
                 recherche || filtreCategorie
@@ -344,7 +326,7 @@ export function ArticlesAdmin() {
                   : 'Créez un article pour commencer.'
               }
               action={
-                <Link to="/admin/articles/nouveau" className={buttonClasses('primaire')}>
+                <Link state={origin} to="/admin/articles/nouveau" className={buttonClasses('primaire')}>
                   Nouvel article
                 </Link>
               }
@@ -353,7 +335,7 @@ export function ArticlesAdmin() {
         ) : (
           <>
             {/* Tableau desktop */}
-            <div className="scrollzone carte mt-6 hidden overflow-x-auto md:block">
+            <div className="scrollzone carte relative mt-6 hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1050px] border-collapse text-left text-[1rem]">
                 <caption className="sr-only">
                   Liste des articles de l'onglet {onglets.find((o) => o.id === onglet)?.label}
@@ -372,28 +354,20 @@ export function ArticlesAdmin() {
                 </thead>
                 <tbody>
                   {articles.map((a) => {
-                    const cover = getMedia(articleCoverMediaId(a))
                     return (
                       <tr key={a.id} className="border-b border-line align-top">
                         <td className="px-4 py-3">
-                          {cover ? (
-                            <img
-                              src={mediaUrl(cover.file)}
-                              alt=""
-                              className="h-14 w-20 rounded-lg object-cover"
-                            />
-                          ) : (
-                            <div className="h-14 w-20 rounded-lg bg-leaf-pale" aria-hidden="true" />
-                          )}
+                          <ArticleListVisual article={a} admin className="h-14 w-20 rounded-lg" />
                         </td>
                         <td className="max-w-[22rem] px-4 py-3">
                           <Link
                             to={`/admin/articles/${a.id}`}
-                            className="rounded-md font-bold underline decoration-line underline-offset-4 hover:underline"
+                            state={origin}
+                            className="article-navigation-link rounded-md font-bold text-forest hover:text-bark"
                           >
                             {a.titre}
                           </Link>
-                          {a.publicSnapshot ? (
+                          {a.hasPendingVersion ? (
                             <p className="mt-1 text-[0.8125rem] font-bold text-ocre-dark">
                               Version en préparation
                             </p>
@@ -418,7 +392,7 @@ export function ArticlesAdmin() {
                         </td>
                         <td className="px-4 py-3"><ArticleStatutBadge statut={a.statut} /></td>
                         <td className="px-4 py-3 text-[0.9375rem]">
-                          {a.publishedAt ? formatDate(a.publishedAt) : '—'}
+                          {a.publishedAt ? formatArticleDate(a.publishedAt) : '—'}
                         </td>
                         <td className="px-4 py-3 text-[0.9375rem]">{formatDate(a.updatedAt)}</td>
                         <td className="px-4 py-3">
@@ -436,29 +410,19 @@ export function ArticlesAdmin() {
               {articles.map((a) => (
                 <li key={a.id} className="carte p-5">
                   <div className="flex gap-4">
-                    {(() => {
-                      const cover = getMedia(articleCoverMediaId(a))
-                      return cover ? (
-                        <img
-                          src={mediaUrl(cover.file)}
-                          alt=""
-                          className="h-20 w-24 shrink-0 rounded-xl object-cover"
-                        />
-                      ) : (
-                        <div className="h-20 w-24 shrink-0 rounded-xl bg-leaf-pale" aria-hidden="true" />
-                      )
-                    })()}
+                    <ArticleListVisual article={a} admin className="h-20 w-24 shrink-0 rounded-xl" />
                     <div className="min-w-0">
                       <Link
                         to={`/admin/articles/${a.id}`}
-                        className="font-bold underline decoration-line underline-offset-4"
+                        state={origin}
+                        className="article-navigation-link rounded-md font-bold text-forest hover:text-bark [overflow-wrap:anywhere]"
                       >
                         {a.titre}
                       </Link>
                       <p className="mt-1 text-[0.875rem] text-mist">{datePrincipale(a)}</p>
                       <p className="mt-1 flex flex-wrap items-center gap-2">
                         <ArticleStatutBadge statut={a.statut} />
-                        {a.publicSnapshot ? <Badge variant="ocre">Version en préparation</Badge> : null}
+                        {a.hasPendingVersion ? <Badge variant="ocre">Version en préparation</Badge> : null}
                       </p>
                     </div>
                   </div>
@@ -474,30 +438,29 @@ export function ArticlesAdmin() {
             </ul>
           </>
         )}
+        {pagination('Pagination des articles, en bas', 'bas')}
       </div>
 
       {/* Confirmation : article programmé → corbeille (§21 : confirmation obligatoire) */}
       <ConfirmDialog
         open={!!aCorbeille}
         onClose={() => setACorbeille(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aCorbeille) {
-            trashArticle(aCorbeille.id, adminId)
+            await articleAction(aCorbeille.id, 'trash', { confirmed: true })
             toast(
-              "Article programmé déplacé dans la corbeille : sa programmation est annulée et il ne sera pas publié à la date prévue.",
+              'Article placé dans la corbeille.',
               'info',
             )
           }
           setACorbeille(null)
-        }}
-        title="Confirmer la suppression de l'article programmé"
+        })}
+        title="Confirmer la mise à la corbeille"
         confirmLabel="Mettre à la corbeille"
       >
         <p>
-          « {aCorbeille?.titre} » est programmé pour le{' '}
-          {aCorbeille?.programmeAt ? formatDateTime(aCorbeille.programmeAt) : ''}. Si vous
-          confirmez, l'article sera placé dans la corbeille, sa programmation sera annulée et il
-          ne sera pas publié à la date prévue.
+          « {aCorbeille?.titre} » sera placé dans la corbeille.
+          {aCorbeille?.programmeAt ? ` Sa publication prévue le ${formatDateTime(aCorbeille.programmeAt)} sera annulée.` : ''}
         </p>
       </ConfirmDialog>
 
@@ -505,13 +468,13 @@ export function ArticlesAdmin() {
       <ConfirmDialog
         open={!!aRestaurer}
         onClose={() => setARestaurer(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aRestaurer) {
-            restoreArticle(aRestaurer.id, 'brouillon', adminId)
+            await articleAction(aRestaurer.id, 'restore-draft')
             toast("Article restauré en brouillon : il n'est pas publié automatiquement.")
           }
           setARestaurer(null)
-        }}
+        })}
         title="Restaurer depuis la corbeille"
         confirmLabel="Restaurer en brouillon"
       >
@@ -529,13 +492,13 @@ export function ArticlesAdmin() {
         <div className="mt-4">
           <Button
             variant="ocre"
-            onClick={() => {
+            onClick={() => effectuer(async () => {
               if (aRestaurer) {
-                restoreArticle(aRestaurer.id, 'publie', adminId)
+                await articleAction(aRestaurer.id, 'restore-published')
                 toast('Article restauré et publié : il est à nouveau accessible publiquement.')
               }
               setARestaurer(null)
-            }}
+            })}
           >
             Restaurer directement en publié
           </Button>
@@ -546,21 +509,20 @@ export function ArticlesAdmin() {
       <ConfirmDialog
         open={!!aSupprimer}
         onClose={() => setASupprimer(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aSupprimer) {
-            deleteArticleForever(aSupprimer.id, adminId)
+            await articleAction(aSupprimer.id, 'delete', { confirmed: true })
             toast('Article supprimé définitivement, avec ses commentaires associés.', 'info')
           }
           setASupprimer(null)
-        }}
+        })}
         title="Supprimer définitivement cet article ?"
         confirmLabel="Supprimer définitivement"
       >
         <Alert kind="attention" title="Action définitive">
           <p>
             « {aSupprimer?.titre} » sera supprimé définitivement, ainsi que tous ses commentaires
-            associés. Les données associées qui ne sont plus nécessaires seront supprimées
-            conformément aux règles RGPD. Cette action ne peut pas être annulée.
+            associés. Cette action ne peut pas être annulée.
           </p>
         </Alert>
       </ConfirmDialog>
@@ -569,23 +531,21 @@ export function ArticlesAdmin() {
       <ConfirmDialog
         open={!!aRetirer}
         onClose={() => setARetirer(null)}
-        onConfirm={() => {
+        onConfirm={() => effectuer(async () => {
           if (aRetirer) {
-            unpublish(aRetirer.id, adminId)
+            await articleAction(aRetirer.id, 'unpublish')
             toast(
               "Article retiré de la publication : il redevient un brouillon non visible publiquement.",
               'info',
             )
           }
           setARetirer(null)
-        }}
+        })}
         title="Retirer cet article de la publication ?"
         confirmLabel="Retirer de la publication"
       >
         <p>
-          « {aRetirer?.titre} » ne sera plus visible publiquement et redeviendra un brouillon. Le
-          comportement précis des dates lors d'un retrait est un point à confirmer en phase
-          technique (le cahier des charges laisse ce comportement à préciser).
+          « {aRetirer?.titre} » ne sera plus visible publiquement et redeviendra un brouillon.
         </p>
       </ConfirmDialog>
     </>
