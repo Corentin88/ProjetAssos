@@ -96,6 +96,35 @@ describe('Bannière de l’accueil', () => {
   })
 })
 
+describe('Fond des images affichées en entier', () => {
+  it('prolonge un bord opaque et homogène et conserve le thème si le bord est irrégulier ou l’image transparente', async () => {
+    const { imageEdgeBackground } = await import('../../src/lib/imageEdgeBackground')
+    const image = new Image()
+    Object.defineProperties(image, { naturalWidth: { value: 120 }, naturalHeight: { value: 240 } })
+    const pixels = Uint8ClampedArray.from(Array.from({ length: 256 }, () => [28, 62, 94, 255]).flat())
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
+      getImageData: () => ({ data: pixels }),
+    } as unknown as CanvasRenderingContext2D)
+    try {
+      expect(imageEdgeBackground(image)).toBe('rgb(28, 62, 94)')
+      const centerAlpha = (16 * 8 + 8) * 4 + 3
+      pixels[centerAlpha] = 0
+      expect(imageEdgeBackground(image)).toBeUndefined()
+      pixels[centerAlpha] = 255
+      for (let x = 0; x < 16; x++) pixels.set([230, 160, 30, 255], x * 4)
+      expect(imageEdgeBackground(image)).toBeUndefined()
+    } finally {
+      context.mockRestore()
+    }
+  })
+})
+
 describe('Lecteur PDF intégré', () => {
   const path = '/articles/a/blocks/b/pdf'
   async function reader() {

@@ -29,6 +29,7 @@ test('respecte les cinq niveaux, la disponibilité et l’ordre des catégories'
   const cover = (input = article, generic = 'générique') =>
     resolveArticleListCover(input, id => cards.get(id), id => images.get(id), id => id === 'apple', generic)
   assert.equal(cover().media.id, 'explicite')
+  assert.equal(Boolean(cover().isDefaultCover), false)
   assert.equal(cover({ ...article, coverMediaId: 'supprimé' }).media.id, 'contenu')
   const fallback = { ...article, coverMediaId: null, firstImageMediaId: null }
   assert.equal(cover(fallback).media.id, 'photo-b')
@@ -38,6 +39,8 @@ test('respecte les cinq niveaux, la disponibilité et l’ordre des catégories'
   assert.deepEqual(cover(fallback).visual, { icon: 'apple' })
   assert.equal(cover({ ...fallback, categorieIds: ['b'] }).pictogram.id, 'pictogramme')
   assert.equal(cover({ ...fallback, categorieIds: [] }).media.id, 'générique')
+  assert.equal(cover({ ...fallback, categorieIds: [] }).isDefaultCover, true)
+  assert.equal(Boolean(cover(article, 'explicite').isDefaultCover), false)
   assert.equal(cover({ ...fallback, categorieIds: ['absente'] }, null).media, undefined)
   assert.equal(cover().media.id, 'explicite')
 })

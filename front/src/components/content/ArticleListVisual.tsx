@@ -19,7 +19,7 @@ export function ArticleListVisual({ article, className, photoClassName = 'object
   const snapshot = admin ? db : publicContent
   // Public : uniquement les médias reçus avec les réponses publiques (jamais ceux de l’administration).
   const findImage = (id: string) => admin ? db.medias.find(media => media.id === id) ?? getMedia(id) : publicMedia(id)
-  const { media, visual, pictogram } = resolveArticleListCover(
+  const { media, visual, pictogram, isDefaultCover } = resolveArticleListCover(
     {
       ...article,
       firstImageMediaId: 'blocks' in article ? firstArticleImage(publicBlocks(article)) : article.firstImageMediaId,
@@ -33,8 +33,8 @@ export function ArticleListVisual({ article, className, photoClassName = 'object
 
   if (media) {
     // Les listes utilisent un aperçu fixe. L’animation reste disponible dans le détail de l’article.
-    return <ContentImage {...responsiveImage(media, sizes)} alt="" animated={media.animated} paused loading="lazy"
-      className={`${className} ${media.fromPdf ? 'bg-sand object-contain' : photoClassName}`} />
+    return <ContentImage {...responsiveImage(media, sizes)} alt="" animated={media.animated} paused loading="lazy" matchBackground={isDefaultCover}
+      className={`${className} ${media.fromPdf || isDefaultCover ? 'bg-sand object-contain' : photoClassName}`} />
   }
   if (Icon || pictogram) return <div aria-hidden="true" className={`grid place-items-center bg-leaf-pale text-forest ${className}`}>
     {Icon ? <Icon className="size-1/2 max-h-20 max-w-20" /> : pictogram &&

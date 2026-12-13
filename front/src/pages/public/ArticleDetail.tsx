@@ -11,11 +11,10 @@ import { articleContentPath, suggestionsPath, usePublicResource } from '../../li
 import type { ArticleContent, SuggestionsContent } from '../../lib/publicContent'
 import {
   articleAuthorLabel,
-  articleCoverMediaId,
   getCategory,
-  getMedia,
   getTag,
   publicBlocks,
+  resolveArticleCover,
 } from '../../lib/selectors'
 import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { articleOrigin, previousArticle } from '../../lib/article-navigation'
@@ -95,8 +94,7 @@ export function ArticleDetail() {
     return detail.error ? <ContentUnavailable retry={detail.retry} /> : <ContentLoading label="Chargement de l’article…" />
   }
 
-  const coverId = articleCoverMediaId(article)
-  const cover = getMedia(coverId)
+  const { media: cover, isDefaultCover } = resolveArticleCover(article.coverMediaId, publicBlocks(article))
   const auteur = article.auteurId ? { id: article.auteurId } : undefined
   const compteActif = sessionUser?.statut === 'actif'
   const nbCommentaires = thread.data?.filter(comment => !isDeletedComment(comment)).length ?? 0
@@ -180,7 +178,9 @@ export function ArticleDetail() {
             fetchPriority="high"
             alt={cover.alt}
             animated={cover.animated}
-            className={`aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
+            matchBackground={isDefaultCover}
+            className={`w-full rounded-2xl border border-line ${isDefaultCover ? 'h-[clamp(11rem,55vw,18rem)]' : 'aspect-video sm:aspect-[2/1]'}
+              ${cover.fromPdf || isDefaultCover ? 'bg-sand object-contain' : 'object-cover'}`}
           />
         ) : <NeutralArticleVisual className="h-24 w-full rounded-2xl border border-line sm:h-32" />}
         <DecorationFrame variant="featured" index={article.id.charCodeAt(article.id.length - 1)} />
