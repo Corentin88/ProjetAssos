@@ -13,10 +13,12 @@ import { trafficDay, trafficPeriodStart, trafficRetentionDays } from './admin/tr
  * - notifications : 1 an au maximum ;
  * - données de modération d'un commentaire supprimé par un administrateur (contenu, auteur, motif,
  *   historique des modifications) : 6 mois, puis suppression automatique ;
- * - compteurs de fréquentation : `trafficRetentionDays` jours (agrégats anonymes, voir admin/traffic.ts).
+ * - compteurs de fréquentation : `trafficRetentionDays` jours (agrégats anonymes, voir admin/traffic.ts) ;
+ * - newsletter : demandes jamais confirmées dès l'expiration du lien, désabonnements synchronisés après
+ *   30 jours, identifiants de webhooks après 7 jours (voir purgeNewsletter).
  *
  * Les purges sont idempotentes : une exécution manquée (redémarrage) est rattrapée à la suivante.
- * Les deux familles sont indépendantes : l'échec de l'une n'empêche pas l'autre et n'est que journalisé.
+ * Les familles sont indépendantes : l'échec de l'une n'empêche pas l'autre et n'est que journalisé.
  */
 @Injectable()
 export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
@@ -50,11 +52,14 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       this.prisma.trafficDaily.deleteMany({
         where: { day: { lt: trafficPeriodStart(trafficDay(now), trafficRetentionDays) } },
       }),
+      purgeNewsletter(this.prisma, now),
     ]);
     if (operations[0].status === 'rejected')
       this.logger.warn('La purge des données d’authentification et de communauté a échoué.');
     if (operations[1].status === 'rejected')
       this.logger.warn('La purge des compteurs de fréquentation a échoué.');
+    if (operations[2].status === 'rejected')
+      this.logger.warn('La purge des données de la newsletter a échoué.');
   }
 
   private async purgeAccountsAndCommunity(now: Date) {
@@ -74,4 +79,30 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       await tx.$executeRaw`DELETE FROM comment_moderations WHERE created_at <= now() - INTERVAL '6 months'`;
     });
   }
+}
+
+/**
+ * Minimisation des données de la newsletter :
+ * - lien de confirmation expiré : jeton effacé ; une adresse jamais confirmée est alors supprimée ;
+ * - désabonnement depuis plus de 30 jours et déjà répercuté chez Resend : ligne supprimée ;
+ * - identifiants de webhooks : 7 jours, bien au-delà de la fenêtre de rejeu de 5 minutes.
+ * Les campagnes (titre d'article et statut, sans donnée personnelle) restent dans l'historique.
+ */
+export async function purgeNewsletter(prisma: PrismaService, now: Date) {
+  await prisma.$transaction(async tx => {
+    await tx.newsletterSubscription.updateMany({
+      where: { confirmExpiresAt: { lte: now } },
+      data: { confirmTokenHash: null, confirmExpiresAt: null, requestUserId: null },
+    });
+    await tx.newsletterSubscription.deleteMany({ where: { status: 'PENDING', confirmTokenHash: null } });
+    await tx.newsletterSubscription.deleteMany({
+      where: {
+        status: 'UNSUBSCRIBED',
+        syncStatus: 'SYNCED',
+        confirmTokenHash: null,
+        unsubscribedAt: { lte: new Date(now.getTime() - 30 * 86_400_000) },
+      },
+    });
+    await tx.newsletterWebhookEvent.deleteMany({ where: { receivedAt: { lte: new Date(now.getTime() - 7 * 86_400_000) } } });
+  });
 }

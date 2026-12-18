@@ -94,6 +94,7 @@ const targetNames: Record<ActivityTarget, string> = {
   TAG: 'Tag', COMMENT: 'Commentaire', MEDIA: 'Média', ASSOCIATION: 'Page Association',
   CONTACT_MESSAGE: 'Message de contact', ACTIVITY_LOG: 'Entrée du journal', DECORATION: 'Décoration',
   PAGE_TEXTS: 'Textes d’une page publique',
+  NEWSLETTER: 'Newsletter',
 };
 const parisDay = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short' });
 const entries = (count: number) => `${count} entrée${count > 1 ? 's' : ''}`;

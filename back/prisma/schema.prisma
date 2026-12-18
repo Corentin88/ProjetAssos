@@ -166,6 +166,7 @@ enum ActivityTarget {
   HOME_BANNER
   DECORATION
   PAGE_TEXTS
+  NEWSLETTER
 
   @@map("activity_target")
 }
@@ -193,6 +194,8 @@ model User {
   notifications Notification[]
   activityLogs  ActivityLog[]
   uploadedDocuments DocumentMedia[]
+  newsletterSubscription NewsletterSubscription? @relation("NewsletterSubscriber")
+  newsletterRequests     NewsletterSubscription[] @relation("NewsletterRequester")
 
   @@index([role, status])
   @@map("users")
@@ -306,6 +309,7 @@ model Article {
   comments      Comment[]
   notifications Notification[]
   homeBannerLinks HomeBanner[]
+  newsletterCampaign NewsletterCampaign?
 
   @@index([userId], map: "idx_articles_user_id")
   @@index([status, publishedAt])
@@ -893,4 +897,94 @@ model PageText {
   updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("page_texts")
+}
+
+/// État d'un abonnement à la newsletter (une ligne par adresse normalisée, avec ou sans compte).
+enum NewsletterStatus {
+  PENDING // jamais confirmé : ne reçoit rien
+  ACTIVE // confirmé (double opt-in) : synchronisé dans le segment Resend
+  UNSUBSCRIBED // désabonné depuis le site, un e-mail ou l'administration
+
+  @@map("newsletter_status")
+}
+
+/// Synchronisation de l'état souhaité vers Resend.
+enum NewsletterSyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+
+  @@map("newsletter_sync_status")
+}
+
+model NewsletterSubscription {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email            String               @unique @db.VarChar(254)
+  status           NewsletterStatus     @default(PENDING)
+  /// Compte rattaché, uniquement après preuve de contrôle de l'adresse.
+  userId           String?              @unique @map("user_id") @db.Uuid
+  /// Compte à l'origine de la demande en attente ; rattaché à la confirmation.
+  requestUserId    String?              @map("request_user_id") @db.Uuid
+  confirmTokenHash String?              @unique @map("confirm_token_hash") @db.Char(64)
+  confirmExpiresAt DateTime?            @map("confirm_expires_at") @db.Timestamptz(6)
+  requestedAt      DateTime             @default(now()) @map("requested_at") @db.Timestamptz(6)
+  confirmedAt      DateTime?            @map("confirmed_at") @db.Timestamptz(6)
+  unsubscribedAt   DateTime?            @map("unsubscribed_at") @db.Timestamptz(6)
+  syncStatus       NewsletterSyncStatus @default(SYNCED) @map("sync_status")
+  syncVersion      Int                  @default(0) @map("sync_version")
+  syncAttempts     Int                  @default(0) @map("sync_attempts")
+  syncNextAt       DateTime             @default(now()) @map("sync_next_at") @db.Timestamptz(6)
+  syncError        String?              @map("sync_error") @db.VarChar(200)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User? @relation("NewsletterSubscriber", fields: [userId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  requestUser User? @relation("NewsletterRequester", fields: [requestUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status, createdAt])
+  @@index([syncStatus, syncNextAt])
+  @@index([requestUserId])
+  @@map("newsletter_subscriptions")
+}
+
+/// Cycle de vie d'une campagne : une seule par article, créée à sa première publication.
+enum NewsletterCampaignStatus {
+  PENDING // en attente de traitement
+  SENDING // Broadcast créé, envoi en cours
+  SENT // envoi accepté par Resend (pas une preuve de réception)
+  FAILED // refus définitif ou tentatives épuisées
+  UNCERTAIN // résultat inconnu : à vérifier auprès de Resend avant toute relance
+  SKIPPED // non envoyée : newsletter inactive, délai dépassé ou article retiré
+
+  @@map("newsletter_campaign_status")
+}
+
+model NewsletterCampaign {
+  id            String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  articleId     String?                  @unique @map("article_id") @db.Uuid
+  articleTitle  String                   @map("article_title") @db.VarChar(255)
+  status        NewsletterCampaignStatus @default(PENDING)
+  broadcastId   String?                  @unique @map("broadcast_id") @db.VarChar(100)
+  attempts      Int                      @default(0)
+  nextAttemptAt DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedAt      DateTime?                @map("locked_at") @db.Timestamptz(6)
+  lastError     String?                  @map("last_error") @db.VarChar(300)
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt        DateTime?                @map("sent_at") @db.Timestamptz(6)
+  updatedAt     DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  article Article? @relation(fields: [articleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+  @@map("newsletter_campaigns")
+}
+
+/// Identifiants Svix déjà traités : protection contre le rejeu et les doublons de webhooks.
+model NewsletterWebhookEvent {
+  id         String   @id @db.VarChar(100)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  @@index([receivedAt])
+  @@map("newsletter_webhook_events")
 }

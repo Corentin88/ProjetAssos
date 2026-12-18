@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { isEmail } from 'class-validator';
 import { Prisma } from '../../generated/prisma/client.js';
+import { NewsletterSubscriptionsService } from '../newsletter/newsletter-subscriptions.service.js';
 import { RuntimeConfig } from '../config/runtime.module.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { normalizeEmail } from './auth.dto.js';
@@ -30,6 +31,8 @@ type Flow = {
   sub?: string;
   sid?: string;
   rememberMe?: boolean;
+  /** Choix facultatif de la newsletter, appliqué uniquement si un compte est créé. */
+  newsletter?: boolean;
 };
 
 export const googleFlowSeconds = 600;
@@ -43,6 +46,7 @@ export class GoogleService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly sessions: SessionService,
+    private readonly newsletter: NewsletterSubscriptionsService,
   ) {
     if (config.googleClientId && config.googleClientSecret) {
       this.client = new OAuth2Client(
@@ -60,14 +64,14 @@ export class GoogleService {
    * - nonce : le jeton d'identité reçu a été émis pour ce parcours précis (protection contre le rejeu).
    * `sub` et `sid` ne sont présents que pour lier Google à un compte déjà connecté.
    */
-  async start(principal?: Principal, rememberMe = false) {
+  async start(principal?: Principal, rememberMe = false, newsletter = false) {
     const client = this.client;
     if (!client) throw new ServiceUnavailableException();
     const flow = {
       state: opaqueToken(),
       nonce: opaqueToken(),
       verifier: opaqueToken(),
-      ...(principal ? { sub: principal.userId, sid: principal.sessionId } : { rememberMe }),
+      ...(principal ? { sub: principal.userId, sid: principal.sessionId } : { rememberMe, ...(newsletter && { newsletter }) }),
     };
     const challenge = createHash('sha256')
       .update(flow.verifier)
@@ -163,7 +167,8 @@ export class GoogleService {
       return null;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    let createdUserId: string | undefined;
+    const session = await this.prisma.$transaction(async (tx) => {
       const account = await tx.user.findUnique({
         where: { googleId: identity.sub },
         select: { id: true },
@@ -215,8 +220,13 @@ export class GoogleService {
         },
         select: { id: true },
       });
+      createdUserId = user.id;
       return this.sessions.create(tx, user.id, flow.rememberMe === true);
     });
+    // Après le COMMIT et sans effet sur la création du compte. Google a vérifié l'adresse
+    // (email_verified) : le choix explicite suffit, sans second e-mail de confirmation.
+    if (createdUserId && flow.newsletter === true) await this.newsletter.subscribeAfterVerifiedSignup(createdUserId, identity.email);
+    return session;
   }
 
   async unlink(principal: Principal) {

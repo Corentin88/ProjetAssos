@@ -8,6 +8,7 @@ Ce guide s’adresse à la personne qui déploie et maintient ProjetAssos sur un
 - [Architecture de production](#architecture-de-production)
 - [Préparer l’hôte](#préparer-lhôte)
 - [Configuration](#configuration)
+- [Courriels et newsletter (Resend)](#courriels-et-newsletter-resend)
 - [PostgreSQL et privilèges](#postgresql-et-privilèges)
 - [Workers PDF et documents](#workers-pdf-et-documents)
 - [Premier déploiement](#premier-déploiement)
@@ -32,6 +33,7 @@ Aucun hébergeur, serveur ni nom de domaine n’a encore été retenu. Ce guide 
 | Workers PDF et documents isolés | Implémentés et testés en CI |
 | Scripts `deploy/backup.sh` et `deploy/restore.sh` | Implémentés. Garde-fous testés en CI. Restauration complète validée sur un environnement fictif isolé avec les images actuelles |
 | Serveur, DNS, pare-feu, SMTP de production | À choisir et configurer |
+| Resend (SMTP et newsletter) | Implémenté et testé avec une API simulée ; à configurer au déploiement, voir [Courriels et newsletter](#courriels-et-newsletter-resend) |
 | Planification des sauvegardes, copie externe, alertes, surveillance | À configurer, voir [Configuration future des sauvegardes](#configuration-future-des-sauvegardes) |
 
 ## Architecture de production
@@ -91,7 +93,8 @@ Ce fichier n’est jamais versionné. Les secrets ne doivent apparaître ni dans
 | `MIGRATOR_DB_PASSWORD` | Oui | Compte de migration. Hexadécimal, 32 caractères au moins. |
 | `APP_DB_PASSWORD` | Oui | Compte de l’API. Hexadécimal, 32 caractères au moins, différent du précédent. |
 | `AUTH_JWT_SECRET` | Oui | Signature des jetons d’accès. |
-| `SMTP_URL`, `MAIL_FROM` | Pour les courriels | Invitations, liens de sécurité, réponses au contact. Requis pour inviter le premier administrateur. |
+| `SMTP_URL`, `MAIL_FROM` | Pour les courriels | Invitations, liens de sécurité, réponses au contact, confirmations d’abonnement. Requis pour inviter le premier administrateur. |
+| `NEWSLETTER_ENABLED`, `RESEND_*`, `NEWSLETTER_*` | Non | Annonces des nouveaux articles, voir [Courriels et newsletter](#courriels-et-newsletter-resend). Sans elles, aucune inscription n’est proposée. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Non | Connexion Google. |
 | `PDF_MAX_MIB` | Non | Taille maximale des PDF, de 1 à 50 Mio (20 par défaut). |
 | `EDGE_SUBNET`, `EDGE_IP_RANGE`, `EDGE_IP` | Non | Réseau entre Caddy et l’API (défaut `172.30.72.0/24`). |
@@ -117,6 +120,38 @@ L’API ne fait confiance qu’à l’adresse de Caddy (`EDGE_IP`) pour détermi
 Le réseau interne `database` reçoit un sous-réseau du pool par défaut de Docker. Sur un hôte qui compte déjà de nombreux réseaux, ce pool peut chevaucher `EDGE_SUBNET` et Compose refuse alors de créer `edge`. Choisir dans ce cas un sous-réseau libre (`docker network inspect` liste les sous-réseaux utilisés).
 
 Si un CDN ou un autre proxy précède Caddy, adapter la chaîne de confiance et vérifier la limitation par IP depuis deux clients avant l’ouverture.
+
+## Courriels et newsletter (Resend)
+
+Deux usages distincts, deux clés distinctes :
+
+| Usage | Service | Clé Resend | Variables |
+|---|---|---|---|
+| Courriels transactionnels : invitations, mots de passe, changement d’adresse, réponses au contact, confirmation d’abonnement | Resend SMTP | « Sending access » **limitée au domaine du CAPSC** | `SMTP_URL=smtps://resend:<clé>@smtp.resend.com:465`, `MAIL_FROM` |
+| Annonce de la première publication d’un article | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` |
+
+Le compte Resend peut être partagé avec un autre projet (portfolio) :
+
+- **Permissions** : la clé « Sending access » ne peut qu’envoyer, depuis le seul domaine choisi. Les API Contacts, Segments, Topics, Broadcasts et la consommation exigent « Full access » ; Resend ne permet pas de limiter cette clé à un domaine ni à un segment. Elle peut donc lire et modifier **tout le compte**, y compris le domaine, les contacts, les clés et les webhooks de l’autre projet. Ne jamais la réutiliser ailleurs, la conserver uniquement dans `.env.production`, la révoquer à tout doute.
+- **Séparation fonctionnelle** : domaine d’envoi propre au CAPSC (sous-domaine conseillé, ex. `news.<domaine>`), segment réservé « CAPSC – newsletter », Topic CAPSC (abonnement par défaut `opt_out`, visibilité `private`) : la page de préférences permet de quitter la seule newsletter du CAPSC. L’application cible toujours le segment, ne supprime aucun contact, ne lève jamais un désabonnement global (sauf `RESEND_DEDICATED_ACCOUNT=true`) et ne touche ni aux domaines, ni aux clés, ni aux webhooks.
+- **Limites d’un compte partagé** : un contact appartient à tout le compte ; un désabonnement global, d’un projet ou de l’autre, bloque toutes les diffusions (l’abonné apparaît « Synchronisation en échec »). Les quotas (contacts marketing, courriels transactionnels quotidiens et mensuels) sont communs ; l’offre gratuite n’a qu’**un** point de réception de webhooks : s’il est déjà utilisé par l’autre projet, les désabonnements faits chez Resend restent respectés à l’envoi mais ne remontent pas dans l’administration.
+- **Contacts désinscrits** : retirés du segment et du Topic, jamais supprimés automatiquement. Nettoyage manuel dans le tableau de bord Resend, uniquement pour des contacts dont on est sûr qu’ils ne servent pas à l’autre projet.
+- **Consommation** : Administration → Newsletter → Configuration → « Vérifier auprès de Resend » (lecture ponctuelle de `GET /usage`, compteurs du compte entier).
+
+Checklist d’activation (domaine définitif disponible) :
+
+- [ ] Ajouter le domaine d’envoi dans Resend, recopier chez OVH les enregistrements fournis (DKIM `resend._domainkey`, MX et TXT SPF `send`), ajouter `_dmarc`, puis vérifier le domaine dans Resend.
+- [ ] Laisser désactivés le suivi des ouvertures et des clics.
+- [ ] Créer la clé « Sending access » limitée au domaine CAPSC et la clé « Full access » `projetassos-newsletter` ; ne jamais réutiliser les clés de l’autre projet.
+- [ ] Créer le segment « CAPSC – newsletter » et le Topic CAPSC (`opt_out`, `private`).
+- [ ] Si un point de réception est disponible : webhook `https://<domaine>/api/v1/newsletter/webhooks/resend`, événements `contact.updated`, `contact.deleted`, `contact.topics.updated` ; copier le secret dans `RESEND_WEBHOOK_SECRET`.
+- [ ] Renseigner `MAIL_FROM` et `NEWSLETTER_FROM_EMAIL` sur le domaine vérifié, `SMTP_URL`, les variables `RESEND_*`, puis `NEWSLETTER_ENABLED=true` (jamais `NEWSLETTER_SIMULATION` en production) et redémarrer l’API.
+- [ ] Administration → Newsletter → Configuration : état « complète », vérification Resend réussie, quotas lus et suffisants.
+- [ ] Test réel de réinitialisation du mot de passe avec une adresse de recette autorisée.
+- [ ] Test réel avec une adresse de recette : abonnement, confirmation, publication d’un article de test, réception, désabonnement par le lien du courriel, mise à jour de l’administration par le webhook ; vérifier le champ `topic_id` du Broadcast dans Resend.
+- [ ] Vérifier le rendu des courriels dans Gmail et Outlook (ordinateur et mobile), images bloquées comprises.
+
+Restauration : mettre `NEWSLETTER_ENABLED=false` **avant** de restaurer, comparer la liste des Broadcasts Resend à l’historique des campagnes et revoir les désabonnements faits chez Resend, puis réactiver. Les annonces créées pendant la désactivation ne partent jamais.
 
 ## PostgreSQL et privilèges
 
@@ -381,8 +416,9 @@ Les déclinaisons d’images ne sont pas sauvegardées. Après une restauration,
 ### Avant de rouvrir le service
 
 1. **Réconcilier les suppressions** intervenues depuis la date de la sauvegarde : demandes d’effacement traitées (registre de l’association), entrées « Compte supprimé » et suppressions de contenus du journal d’administration si l’instance d’origine est encore lisible, demandes reçues par courriel. Rejouer chaque suppression depuis l’administration et la noter dans le registre. Sans ces sources, des données personnelles effacées peuvent réapparaître : l’indiquer dans le registre et prévenir le responsable des données.
-2. Contrôler la santé de l’API, un article avec image, un original et un aperçu de document, et un téléchargement GPX avec un compte actif.
-3. Basculer ensuite le trafic.
+2. Laisser la newsletter désactivée jusqu’à la réconciliation avec Resend ([Courriels et newsletter](#courriels-et-newsletter-resend)).
+3. Contrôler la santé de l’API, un article avec image, un original et un aperçu de document, et un téléchargement GPX avec un compte actif.
+4. Basculer ensuite le trafic.
 
 L’API refuse de démarrer si un répertoire de stockage restauré est un lien symbolique, et ouvre les médias sans suivre de lien symbolique final.
 
@@ -446,7 +482,7 @@ La rotation d’une sauvegarde `--daily` supprime le dossier quotidien précéde
 - [ ] Choisir l’hébergeur et le serveur, installer Docker et les outils listés.
 - [ ] Choisir le nom de domaine, configurer le DNS et le pare-feu.
 - [ ] Créer `.env.production` (mode `0600`) et générer les secrets.
-- [ ] Configurer un relais SMTP avec TLS, et Google si utilisé.
+- [ ] Configurer Resend (SMTP et newsletter) selon la [checklist dédiée](#courriels-et-newsletter-resend), et Google si utilisé.
 - [ ] Effectuer le premier déploiement, contrôler les privilèges PostgreSQL et inviter le premier administrateur.
 - [ ] Vérifier HTTPS, les en-têtes de sécurité et la limitation par IP derrière l’infrastructure réelle.
 - [ ] Préparer le répertoire de sauvegarde chiffré et lancer une première sauvegarde manuelle.

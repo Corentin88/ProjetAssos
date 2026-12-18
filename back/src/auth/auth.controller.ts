@@ -262,7 +262,7 @@ export class AuthController {
     @Body() dto: GoogleStartDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return this.googleFlow(response, undefined, dto?.rememberMe);
+    return this.googleFlow(response, undefined, dto?.rememberMe, dto?.newsletter);
   }
 
   @Post('google/link')
@@ -350,8 +350,8 @@ export class AuthController {
     return access;
   }
 
-  private async googleFlow(response: Response, principal?: Principal, rememberMe = false) {
-    const { authorizationUrl, cookie } = await this.google.start(principal, rememberMe);
+  private async googleFlow(response: Response, principal?: Principal, rememberMe = false, newsletter = false) {
+    const { authorizationUrl, cookie } = await this.google.start(principal, rememberMe, newsletter);
     response.cookie(googleCookie, cookie, { ...this.cookie, maxAge: googleFlowSeconds * 1000 });
     return { authorizationUrl };
   }

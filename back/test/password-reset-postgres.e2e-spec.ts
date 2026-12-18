@@ -29,7 +29,7 @@ describe.skipIf(!isolatedUrl)('Récupération avec PostgreSQL isolé et SMTP sim
       .overrideProvider(RuntimeConfig).useValue({
         databaseUrl, jwtSecret: randomBytes(32).toString('hex'),
         frontOrigin: 'http://localhost:5173', apiOrigin: 'http://localhost:3000',
-        smtpUrl: new URL('smtp://smtp.example.test'), mailFrom: 'projetassos@example.test',
+        smtpUrl: new URL('smtp://127.0.0.1:9'), mailFrom: 'projetassos@example.test',
       }).compile();
     app = module.createNestApplication({ logger: false });
     configureHttp(app);
