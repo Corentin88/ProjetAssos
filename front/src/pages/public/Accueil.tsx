@@ -15,6 +15,8 @@ import { useScrollMemory } from '../../hooks/common'
 import { defaultBanner, defaultFeaturedSeconds } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
+import { NewsletterSignup } from '../../components/content/NewsletterSignup'
+import { useNewsletterAvailable } from '../../lib/newsletter'
 import { usePublicPageView } from '../../lib/traffic'
 import { usePageTexts } from '../../lib/pageTexts'
 import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage } from '../../decorations/Decorations'
@@ -23,6 +25,7 @@ import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage 
 export function Accueil() {
   usePublicPageView('HOME')
   useScrollMemory('accueil')
+  const newsletterOuverte = useNewsletterAvailable()
   const navigate = useNavigate()
   const utilisateur = useCurrentUser()
   const textes = usePageTexts('HOME')
@@ -184,6 +187,9 @@ export function Accueil() {
           </Link>
         </div>
       </section>
+
+      {/* Abonnement à la newsletter sans compte (même composant que le pied de page) */}
+      {newsletterOuverte ? <NewsletterSignup title="Recevoir les nouveaux articles" /> : null}
     </div>
   )
 }
