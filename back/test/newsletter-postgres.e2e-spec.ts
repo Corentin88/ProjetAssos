@@ -31,7 +31,10 @@ const prefix = '/api/v1';
 const frontOrigin = 'http://localhost:5173';
 const webhookKey = randomBytes(24);
 const webhookSecret = `whsec_${webhookKey.toString('base64')}`;
-const password = 'Newsletter-Recette-2026!';
+// Identifiants de recette générés à chaque exécution : aucune valeur sensible figée dans le dépôt.
+// 32 caractères base64url, conformes à la politique de mot de passe (12 à 128 caractères).
+const password = randomBytes(24).toString('base64url');
+const apiKey = `re_${randomBytes(24).toString('base64url')}`;
 type Actor = { id: string; token: string; sessionId: string; email: string };
 type Mail = { to: string; subject: string; text: string; html?: string };
 
@@ -97,7 +100,7 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
     if (databaseUrl.hostname !== '127.0.0.1' || databaseUrl.pathname !== '/projetassos_newsletter_test')
       throw new Error('Cette suite exige une base PostgreSQL locale et jetable projetassos_newsletter_test.');
     Object.assign(process.env, {
-      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: 're_simulee', RESEND_SEGMENT_ID: 'segment-capsc',
+      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: apiKey, RESEND_SEGMENT_ID: 'segment-capsc',
       NEWSLETTER_FROM_EMAIL: 'newsletter@example.test', RESEND_WEBHOOK_SECRET: webhookSecret,
       RESEND_API_URL: 'http://127.0.0.1:9', NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS: '24',
     });
@@ -640,7 +643,7 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
 
       const configuration = await as(api().get(`${prefix}/admin/newsletter/config`), admin).expect(200);
       expect(configuration.body).toMatchObject({ state: 'READY', apiKeyConfigured: true, webhookConfigured: true });
-      expect(JSON.stringify(configuration.body)).not.toContain('re_simulee');
+      expect(JSON.stringify(configuration.body)).not.toContain(apiKey);
       expect(JSON.stringify(configuration.body)).not.toContain(webhookSecret);
       expect((await as(api().post(`${prefix}/admin/newsletter/config/check`), admin).expect(200)).body.ok).toBe(true);
       expect((await as(api().post(`${prefix}/admin/newsletter/config/check`), admin).expect(200)).body.ok).toBe(false);

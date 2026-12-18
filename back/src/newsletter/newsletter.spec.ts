@@ -8,6 +8,9 @@ import { NewsletterConfig } from './newsletter.config.js';
 import { NewsletterProviderError, ResendNewsletterProvider } from './newsletter-provider.js';
 import { verifySvixSignature } from './svix.js';
 
+// Clé et secret simulés, générés à chaque exécution : aucune valeur ressemblant à un secret dans le dépôt.
+const apiKey = `re_${randomBytes(24).toString('base64url')}`;
+const webhookSecret = `whsec_${randomBytes(24).toString('base64')}`;
 const runtime = { frontOrigin: 'https://capsc.example', production: false } as RuntimeConfig;
 const newsletterEnv = ['NEWSLETTER_ENABLED', 'NEWSLETTER_SIMULATION', 'RESEND_API_KEY', 'RESEND_SEGMENT_ID', 'RESEND_TOPIC_ID', 'RESEND_DEDICATED_ACCOUNT',
   'NEWSLETTER_FROM_EMAIL', 'NEWSLETTER_FROM_NAME', 'RESEND_WEBHOOK_SECRET', 'RESEND_API_URL', 'NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS'];
@@ -136,8 +139,8 @@ describe('Configuration de la newsletter', () => {
 
   it('prête avec une configuration complète', () => {
     const config = configure({
-      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: 're_test', RESEND_SEGMENT_ID: 'seg-1',
-      NEWSLETTER_FROM_EMAIL: 'newsletter@capsc.example', RESEND_WEBHOOK_SECRET: 'whsec_dGVzdA==',
+      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: apiKey, RESEND_SEGMENT_ID: 'seg-1',
+      NEWSLETTER_FROM_EMAIL: 'newsletter@capsc.example', RESEND_WEBHOOK_SECRET: webhookSecret,
     });
     expect(config.state).toBe('READY');
     expect(config.summary()).toMatchObject({ sender: 'CAPSC d’Arches <newsletter@capsc.example>', campaignMaxAgeHours: 24 });
@@ -176,8 +179,8 @@ describe('Adaptateur Resend (API simulée)', () => {
     received.length = 0;
     routes.clear();
     const config = configure({
-      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: 're_test', RESEND_SEGMENT_ID: 'seg-1',
-      NEWSLETTER_FROM_EMAIL: 'newsletter@capsc.example', RESEND_WEBHOOK_SECRET: 'whsec_dGVzdA==',
+      NEWSLETTER_ENABLED: 'true', RESEND_API_KEY: apiKey, RESEND_SEGMENT_ID: 'seg-1',
+      NEWSLETTER_FROM_EMAIL: 'newsletter@capsc.example', RESEND_WEBHOOK_SECRET: webhookSecret,
       RESEND_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, ...extra,
     });
     provider = new ResendNewsletterProvider(config);
@@ -191,7 +194,7 @@ describe('Adaptateur Resend (API simulée)', () => {
     expect(received[1].body).toEqual({
       email: 'lou@example.fr', unsubscribed: false, segments: [{ id: 'seg-1' }], topics: [{ id: 'topic-1', subscription: 'opt_in' }],
     });
-    expect(received[1].authorization).toBe('Bearer re_test');
+    expect(received[1].authorization).toBe(`Bearer ${apiKey}`);
   });
 
   it('préférences du Topic : corps en tableau JSON, conforme à l’API Resend', async () => {
