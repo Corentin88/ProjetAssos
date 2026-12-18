@@ -1,39 +1,63 @@
 import { authErrorMessage } from '../../lib/auth'
-import type { AssociationPage } from '../../types'
+import type { AssociationPage, Block, Media } from '../../types'
 import { loadContent } from '../../lib/content'
-import { invalidatePublicContent } from '../../lib/publicContent'
-import { useCallback, useState } from 'react'
+import { associationPath, invalidatePublicContent } from '../../lib/publicContent'
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { MapPin, Save } from 'lucide-react'
 import { saveAssociation, useResource } from '../../lib/community'
+import { rememberMedia } from '../../lib/contentStore'
 import { toInputDateTime } from '../../lib/format'
+import { blockValidationErrors } from '../../lib/articleValidation'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { BlockEditor } from '../../components/admin/BlockEditor'
 import { AddressSearch } from '../../components/admin/AddressSearch'
+import { BlockView } from '../../components/content/BlockRenderer'
 import { LocationMap } from '../../components/content/LocationMap'
 import { Button, Field, Input } from '../../components/ui/form'
 import { TabPanel, Tabs } from '../../components/ui/nav'
 import { useToast } from '../../hooks/useToast'
 import { Alert } from '../../components/ui/feedback'
 
-/** Gestion de la page « L'association » (§32 à §34) : contenu par blocs +
- *  coordonnées et réseaux sociaux. Aucune modification du code nécessaire. */
+type AdminAssociationPage = AssociationPage & { medias?: Media[] }
+
+/** Gestion de la page « L'association » (§32 à §34) : contenu par blocs (mêmes blocs que les articles),
+ *  aperçu avant enregistrement, coordonnées et réseaux sociaux. */
 export function AssociationAdmin() {
-  const { data, error } = useResource<AssociationPage>('/association')
+  // Lecture d'administration : elle inclut les références des PDF, GPX et documents des blocs.
+  const { data, error } = useResource<AdminAssociationPage>('/admin/association', true)
   if (error) return <Alert kind="erreur" title="Présentation indisponible">{error}</Alert>
   if (!data) return <p role="status">Chargement…</p>
   return <AssociationForm initial={data} />
 }
 
-function AssociationForm({ initial }: { initial: AssociationPage }) {
+function AssociationForm({ initial }: { initial: AdminAssociationPage }) {
   const [updatedAt, setUpdatedAt] = useState(initial.updatedAt)
   const [enCours, setEnCours] = useState(false)
   const { toast } = useToast()
   const [onglet, setOnglet] = useState('contenu')
   const [blocks, setBlocks] = useState(initial.blocks)
+  // Blocs tels qu'enregistrés : seuls ceux-là ont des fichiers servis par l'API (PDF) pour l'aperçu.
+  const [enregistres, setEnregistres] = useState(initial.blocks)
+  // Clé de l'éditeur : renouvelée quand les blocs sont remplacés par la réponse de l'API.
+  const [revisionBlocs, setRevisionBlocs] = useState(0)
   const [coords, setCoords] = useState({ ...initial.coordonnees })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
+  const [verifierBlocs, setVerifierBlocs] = useState(false)
+  const [gpxEnCours, setGpxEnCours] = useState<string[]>([])
+  const [champsDureeInvalides, setChampsDureeInvalides] = useState<Record<string, string | undefined>>({})
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const query = [coords.adresse, coords.codePostal, coords.ville].map(value => value.trim()).filter(Boolean).join(' ')
+
+  // Les images de la page sont connues de l'éditeur avant l'affichage des blocs.
+  useLayoutEffect(() => { for (const media of initial.medias ?? []) rememberMedia(media) }, [initial.medias])
+
+  // La page est publiée dès son enregistrement : les blocs sont vérifiés comme pour une publication.
+  const erreursBlocs = (liste: Block[]) => blockValidationErrors(liste, { publication: true, invalidDurationFields: champsDureeInvalides })
+  const erreursAffichees = verifierBlocs ? erreursBlocs(blocks) : undefined
+  const blocsInchanges = useMemo(() => {
+    const saved = new Map(enregistres.map(block => [block.id, JSON.stringify(block)]))
+    return new Set(blocks.filter(block => saved.get(block.id) === JSON.stringify(block)).map(block => block.id))
+  }, [blocks, enregistres])
 
   const deplacerMarqueur = useCallback((latitude: number, longitude: number) => {
     setCoords(current => ({
@@ -52,7 +76,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
   }
 
   const enregistrer = async () => {
-    if (enCours) return
+    if (enCours || gpxEnCours.length) return
     const errs: Record<string, string> = {}
     if (coords.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(coords.email.trim()))
       errs.email = 'Saisissez une adresse e-mail de contact valide.'
@@ -62,9 +86,15 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
       if (!coords.longitude.trim() || !Number.isFinite(Number(coords.longitude)) || Math.abs(Number(coords.longitude)) > 180)
         errs.longitude = 'Saisissez une longitude entre −180 et 180.'
     }
-    if (Object.keys(errs).length) {
+    const premierBloc = Object.keys(erreursBlocs(blocks))[0]
+    if (premierBloc || Object.keys(errs).length) {
       setErreurs(errs)
+      setVerifierBlocs(true)
       if (errs.latitude || errs.longitude) setAdvancedOpen(true)
+      // Le focus va au premier champ en erreur, dans l'onglet qui le contient.
+      const premierChamp = premierBloc ?? `co-${errs.email ? 'email' : errs.latitude ? 'lat' : 'lon'}`
+      setOnglet(premierBloc ? 'contenu' : 'coordonnees')
+      requestAnimationFrame(() => document.getElementById(premierChamp)?.focus())
       toast('Le formulaire contient des erreurs : corrigez les champs signalés.', 'erreur')
       return
     }
@@ -72,6 +102,11 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
     try {
       const saved = await saveAssociation(blocks, coords)
       setUpdatedAt(saved.updatedAt)
+      // Les blocs reçoivent de nouveaux identifiants à l'enregistrement : l'éditeur reprend ceux de l'API.
+      setBlocks(saved.blocks)
+      setEnregistres(saved.blocks)
+      setRevisionBlocs(revision => revision + 1)
+      setVerifierBlocs(false)
       invalidatePublicContent()
       void loadContent('admin')
     } catch (error) { toast(authErrorMessage(error), 'erreur'); return }
@@ -85,7 +120,7 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
         titre="Page « L'association »"
         description="Gérez le contenu de la page de présentation de l'association, ses coordonnées et ses réseaux sociaux."
       >
-        <Button onClick={enregistrer} disabled={enCours}>
+        <Button onClick={enregistrer} disabled={enCours || gpxEnCours.length > 0}>
           <Save aria-hidden="true" className="h-5 w-5" />
           Enregistrer la page
         </Button>
@@ -98,15 +133,36 @@ function AssociationForm({ initial }: { initial: AssociationPage }) {
           onChange={setOnglet}
           tabs={[
             { id: 'contenu', label: 'Contenu de la page' },
+            { id: 'apercu', label: 'Aperçu' },
             { id: 'coordonnees', label: 'Coordonnées et réseaux sociaux' },
           ]}
         />
 
         <div className="mt-6">
           <TabPanel panelId="contenu" activeId={onglet}>
-            <div className="rounded-2xl border border-line bg-white p-6">
-              <BlockEditor blocks={blocks} onChange={setBlocks} />
-            </div>
+            <fieldset className="min-w-0 rounded-2xl border border-line bg-white p-4 sm:p-6" disabled={enCours}>
+              <BlockEditor key={revisionBlocs} contexte="association" blocks={blocks} onChange={setBlocks} errors={erreursAffichees}
+                onTrailDurationError={(id, champ) => setChampsDureeInvalides(champs => ({ ...champs, [id]: champ }))}
+                onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
+            </fieldset>
+          </TabPanel>
+
+          <TabPanel panelId="apercu" activeId={onglet}>
+            <p className="mb-4 text-[0.9375rem] text-mist">
+              Aperçu de la rédaction en cours, non publiée tant que la page n'est pas enregistrée.
+            </p>
+            <article aria-label="Aperçu de la présentation de l’association" className="carte [overflow-wrap:anywhere] p-4 sm:p-7 lg:p-8">
+              {blocks.length ? <div className="block-content">
+                {blocks.map(block => {
+                  // Un PDF n'est servi par l'API que pour un bloc enregistré et non modifié depuis.
+                  const enregistre = blocsInchanges.has(block.id)
+                  if (block.type === 'pdf' && !enregistre) return <p key={block.id} className="rounded-xl border border-dashed border-line bg-sand p-4 text-mist">
+                    Document PDF « {block.text || 'sans titre'} » : lecteur disponible dans l'aperçu après l'enregistrement.
+                  </p>
+                  return <BlockView key={block.id} block={block} contentPath={enregistre ? associationPath : undefined} adminPreview />
+                })}
+              </div> : <p className="text-mist">Aucun bloc de contenu : ajoutez du contenu dans l'onglet « Contenu de la page ».</p>}
+            </article>
           </TabPanel>
 
           <TabPanel panelId="coordonnees" activeId={onglet}>

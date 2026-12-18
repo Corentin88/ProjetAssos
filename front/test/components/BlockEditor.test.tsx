@@ -14,11 +14,11 @@ vi.mock('../../src/lib/auth', async importOriginal => ({
 vi.mock('../../src/components/admin/MediaPicker', () => ({ MediaPicker: () => null }))
 
 /** Éditeur contrôlé comme dans la page d'article : l'état des blocs est tenu par le parent. */
-function renderEditor(initial: Block[], article = false, errors?: Record<string, string>) {
+function renderEditor(initial: Block[], contexte: 'article' | 'association' = 'article', errors?: Record<string, string>) {
   let blocks = initial
   function Parent() {
     const [value, setValue] = useState(initial)
-    return <BlockEditor blocks={value} article={article} errors={errors} onChange={next => setValue(previous => {
+    return <BlockEditor blocks={value} contexte={contexte} errors={errors} onChange={next => setValue(previous => {
       blocks = typeof next === 'function' ? next(previous) : next
       return blocks
     })} />
@@ -30,12 +30,11 @@ function renderEditor(initial: Block[], article = false, errors?: Record<string,
 const items = () => screen.getAllByRole('listitem').filter(item => /bloc \d+ sur \d+/.test(item.textContent ?? ''))
 
 describe('BlockEditor', () => {
-  it('ajoute des blocs avec leurs valeurs initiales, sans types réservés aux articles hors article', async () => {
+  it('ajoute des blocs avec leurs valeurs initiales', async () => {
     const user = userEvent.setup()
     const { blocks } = renderEditor([])
     expect(screen.getByText(/Aucun bloc/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Ajouter un bloc' }))
-    expect(screen.queryByRole('button', { name: 'Randonnée / GPX' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Liste' }))
     // Le menu se referme après l'ajout.
     expect(screen.getByRole('button', { name: 'Ajouter un bloc' }).getAttribute('aria-expanded')).toBe('false')
@@ -54,15 +53,16 @@ describe('BlockEditor', () => {
       { id: 'b', type: 'paragraphe', text: '' },
       { id: 'c', type: 'citation', text: 'Fin' },
     ])
-    await user.type(screen.getByRole('textbox', { name: /^Texte du paragraphe/ }), 'Corps du texte')
+    const paragraphe = () => screen.findByRole('textbox', { name: 'Texte du paragraphe' })
+    expect((await paragraphe()).textContent).toBe('')
     const [first, second, third] = items()
     expect(within(first).getByRole('button', { name: 'Monter' }).hasAttribute('disabled')).toBe(true)
     expect(within(third).getByRole('button', { name: 'Descendre' }).hasAttribute('disabled')).toBe(true)
 
     await user.click(within(second).getByRole('button', { name: 'Monter' }))
     expect(blocks().map(block => block.id)).toEqual(['b', 'a', 'c'])
-    // La saisie suit son bloc déplacé.
-    expect((screen.getByRole('textbox', { name: /^Texte du paragraphe/ }) as HTMLTextAreaElement).value).toBe('Corps du texte')
+    // L'éditeur du paragraphe suit son bloc déplacé.
+    expect(within(items()[0]).getByRole('textbox', { name: 'Texte du paragraphe' })).toBe(await paragraphe())
 
     await user.click(within(items()[2]).getByRole('button', { name: 'Supprimer le bloc' }))
     const dialog = screen.getByRole('dialog', { name: 'Supprimer ce bloc ?' })
@@ -71,14 +71,14 @@ describe('BlockEditor', () => {
     await user.click(within(items()[2]).getByRole('button', { name: 'Supprimer le bloc' }))
     await user.click(within(screen.getByRole('dialog', { name: 'Supprimer ce bloc ?' })).getByRole('button', { name: 'Supprimer le bloc' }))
     expect(blocks()).toEqual([
-      { id: 'b', type: 'paragraphe', text: 'Corps du texte' },
+      { id: 'b', type: 'paragraphe', text: '' },
       { id: 'a', type: 'titre', text: 'Introduction' },
     ])
   })
 
   it('vidéo : adresse reconnue ou non, et erreur du parent reliée au champ', async () => {
     const user = userEvent.setup()
-    const { blocks } = renderEditor([{ id: 'v', type: 'video', url: '' }], false, { 'blk-v': 'Adresse YouTube invalide.' })
+    const { blocks } = renderEditor([{ id: 'v', type: 'video', url: '' }], 'article', { 'blk-v': 'Adresse YouTube invalide.' })
     const field = screen.getByRole('textbox', { name: /^Adresse de la vidéo YouTube/ })
     expect(field.getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByText('Adresse YouTube invalide.')).toBeTruthy()
@@ -88,12 +88,26 @@ describe('BlockEditor', () => {
     expect(blocks()[0].url).toBe('https://youtu.be/dQw4w9WgXcQ')
   })
 
-  it('article : éditeur enrichi chargé à la demande pour les blocs de texte', async () => {
-    renderEditor([{ id: 'p', type: 'paragraphe', text: 'Texte existant' }], true)
+  it.each(['article', 'association'] as const)('%s : éditeur enrichi chargé à la demande pour les blocs de texte', async contexte => {
+    renderEditor([{ id: 'p', type: 'paragraphe', text: 'Texte existant' }], contexte)
     const editor = await screen.findByRole('textbox', { name: 'Texte du paragraphe' })
     expect(editor.getAttribute('contenteditable')).toBe('true')
     expect(editor.textContent).toBe('Texte existant')
     expect(screen.getByRole('group', { name: 'Mise en forme du texte' })).toBeTruthy()
+  })
+
+  it('page Association : mêmes types de blocs que les articles, textes adaptés à la page', async () => {
+    const user = userEvent.setup()
+    renderEditor([{ id: 'v', type: 'video', url: 'https://youtu.be/dQw4w9WgXcQ' }], 'association')
+    expect(screen.getByRole('heading', { name: 'Contenu de la page (blocs)' })).toBeTruthy()
+    expect(screen.queryByText(/Contenu de l'article/)).toBeNull()
+    expect(screen.getByText('Adresse reconnue : le lecteur sera intégré à la page.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Ajouter un bloc' }))
+    for (const nom of ['Carrousel', 'Document PDF', 'Document / Fichier', 'Randonnée / GPX', 'Carte / Localisation'])
+      expect(screen.getByRole('button', { name: nom })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Fermer le menu d\'ajout' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer le bloc' }))
+    expect(screen.getByText(/La page publique n'est modifiée qu'après « Enregistrer la page »/)).toBeTruthy()
   })
 })
 

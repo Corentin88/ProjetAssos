@@ -13,6 +13,7 @@ import { useForm, validateEmail } from '../../hooks/common'
 import { PageHead } from '../../components/layout/PublicLayout'
 import { usePublicPageView } from '../../lib/traffic'
 import { siteName } from '../../lib/siteIdentity'
+import { associationPath } from '../../lib/publicContent'
 
 const SUJETS = [
   'Inscription et adhésion',
@@ -219,7 +220,7 @@ export function AssociationPage() {
         {erreurAssociation ? <Alert kind="erreur" title="Présentation indisponible">{erreurAssociation}</Alert>
           : !association ? <p role="status">Chargement…</p> : association.blocks.length ? (
           <article aria-label="Présentation de l’association" className="carte [overflow-wrap:anywhere] p-4 sm:p-7 lg:p-8">
-            <BlockRenderer blocks={association.blocks} />
+            <BlockRenderer blocks={association.blocks} contentPath={associationPath} />
           </article>
         ) : (
           <EmptyState title="La présentation sera bientôt disponible" />

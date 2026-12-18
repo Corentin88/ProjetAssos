@@ -15,40 +15,44 @@ import { RichText } from './RichText'
 import { defaultRichColor, plainRichText } from '../../lib/richText'
 
 
-/** Rendu public d'une liste de blocs (§18) */
-export function BlockRenderer({ blocks, articleId }: { blocks: Block[]; articleId?: string }) {
+/**
+ * Rendu public d'une liste de blocs (§18).
+ * `contentPath` désigne le contenu propriétaire des blocs dans l'API (`/articles/<id>` ou `/association`) :
+ * les PDF, documents et GPX d'un bloc sont servis sous `<contentPath>/blocks/<id du bloc>/…`.
+ */
+export function BlockRenderer({ blocks, contentPath }: { blocks: Block[]; contentPath?: string }) {
   return (
     <div className="block-content [overflow-wrap:anywhere]">
       {blocks.map((b) => (
-        articleId && ['randonnee', 'document', 'pdf', 'carrousel'].includes(b.type) ? (
+        contentPath && ['randonnee', 'document', 'pdf', 'carrousel'].includes(b.type) ? (
           <div key={b.id} id={`bloc-${b.id}`} tabIndex={-1} className="scroll-mt-24">
-            <BlockView block={b} articleId={articleId} sousPage />
+            <BlockView block={b} contentPath={contentPath} sousPage />
           </div>
-        ) : <BlockView key={b.id} block={b} articleId={articleId} sousPage />
+        ) : <BlockView key={b.id} block={b} contentPath={contentPath} sousPage />
       ))}
     </div>
   )
 }
 
-export function BlockView({ block, sousPage = false, articleId, adminPreview = false }: { block: Block; sousPage?: boolean; articleId?: string; adminPreview?: boolean }) {
+export function BlockView({ block, sousPage = false, contentPath, adminPreview = false }: { block: Block; sousPage?: boolean; contentPath?: string; adminPreview?: boolean }) {
   const Titre = sousPage ? 'h2' : 'h3'
   const SousTitre = sousPage ? 'h3' : 'h4'
-  const pdfPath = articleId ? `${adminPreview ? '/admin/content' : ''}/articles/${articleId}/blocks/${block.id}/pdf` : undefined
+  const pdfPath = contentPath ? `${contentPath}/blocks/${block.id}/pdf` : undefined
   const format = block.format
   const textAttributes = {
     'data-rich-align': format?.alignment,
-    'data-rich-color': articleId || adminPreview ? defaultRichColor : undefined,
+    'data-rich-color': contentPath || adminPreview ? defaultRichColor : undefined,
   }
   const richText = <RichText segments={format?.richText} fallback={block.text} />
   const retours = format?.richText ? 'whitespace-pre-line' : ''
   switch (block.type) {
     case 'document':
-      return block.document ? <DocumentBlock document={block.document} articleId={articleId} blockId={block.id} adminPreview={adminPreview} titleTag={Titre} /> : null
+      return block.document ? <DocumentBlock document={block.document} contentPath={contentPath} blockId={block.id} adminPreview={adminPreview} titleTag={Titre} /> : null
     case 'randonnee':
       return block.trail ? <TrailDetails trail={block.trail} mapPreview={block.mapPreview} visibility={block.visibility}
         mapSettings={block.mapSettings} mediaId={block.mediaId} gpxAvailable={block.gpxAvailable}
         elevationSource={block.elevationSource}
-        articleId={articleId} blockId={block.id} /> : null
+        contentPath={contentPath} blockId={block.id} /> : null
     case 'localisation':
       return block.location ? <LocationDetails location={block.location} /> : null
     case 'titre':

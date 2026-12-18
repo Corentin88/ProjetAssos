@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AssociationPage, Block, Comment, ContactMessage, UserNotification } from '../types'
 import { ApiError, authErrorMessage, protectedRequest, request, useCurrentUser } from './auth'
+import { blocksPayload } from './blocksPayload'
 
 export function useResource<T>(path: string | undefined, secure = false, {
   version = 0, keepDataOnError = false,
@@ -101,11 +102,8 @@ export async function changeNotifications(owner: string, action: 'read' | 'delet
   await loadNotifications(owner)
 }
 
-export function blockPayload(blocks: Block[]) {
-  return blocks.map(({ type, text, url, mediaId, alt, decorative, items }) => ({ type, text, url, mediaId, alt: decorative ? '' : alt, decorative, items }))
-}
 export function saveAssociation(blocks: Block[], coordonnees: AssociationPage['coordonnees']) {
-  return protectedRequest<AssociationPage>('/admin/association', 'PATCH', { blocks: blockPayload(blocks), coordonnees })
+  return protectedRequest<AssociationPage>('/admin/association', 'PATCH', { blocks: blocksPayload(blocks), coordonnees })
 }
 export function sendContact(data: Pick<ContactMessage, 'prenom' | 'nom' | 'email' | 'sujet' | 'message'> & { site_web: string; consentement: boolean }) {
   return request('/contact', 'POST', data)

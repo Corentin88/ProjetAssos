@@ -44,6 +44,21 @@ export function articleValidationErrors(
   // Un brouillon peut rester incomplet ; une version destinée à être publiée, non.
   const publication = mode !== 'draft' || input.scheduled
   if (publication && !titre.trim()) errors['art-titre'] = 'Renseignez le titre de l’article.'
+  Object.assign(errors, blockValidationErrors(blocks, { publication, invalidDurationFields: input.invalidDurationFields }))
+  return errors
+}
+
+/**
+ * Erreurs des blocs, communes à l'éditeur d'article et à celui de la page « L'association ».
+ * `publication` ajoute les règles d'un contenu publié (blocs complets) : toujours vraie pour la page
+ * Association, publiée dès son enregistrement.
+ */
+export function blockValidationErrors(blocks: Block[], { publication, invalidDurationFields = {} }: {
+  publication: boolean
+  /** Identifiant du champ de durée invalide en cours de saisie, par bloc de randonnée. */
+  invalidDurationFields?: Record<string, string | undefined>
+}): Record<string, string> {
+  const errors: Record<string, string> = {}
   for (const block of blocks) {
     const richError = formattingError(block.format)
     if (richError) errors[`blk-${block.id}`] = richError
@@ -74,7 +89,7 @@ export function articleValidationErrors(
         errors[`blk-${block.id}`] = 'Limitez la liste à 100 éléments de 4 000 caractères chacun.'
     }
     if (block.type === 'randonnee') {
-      const champDureeInvalide = input.invalidDurationFields[block.id]
+      const champDureeInvalide = invalidDurationFields[block.id]
       if (champDureeInvalide) errors[champDureeInvalide] = 'Vérifiez la durée de la randonnée.'
       if (publication && !block.trail?.name.trim()) errors[`blk-${block.id}-name`] = 'Renseignez le nom du parcours.'
       if (publication && !block.mediaId) errors[`blk-${block.id}-file`] = 'Importez ou choisissez un fichier GPX.'
