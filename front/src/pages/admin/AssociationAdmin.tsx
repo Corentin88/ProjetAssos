@@ -10,6 +10,7 @@ import { toInputDateTime } from '../../lib/format'
 import { blockValidationErrors } from '../../lib/articleValidation'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { BlockEditor } from '../../components/admin/BlockEditor'
+import { PageTextsForm } from '../../components/admin/PageTextsForm'
 import { AddressSearch } from '../../components/admin/AddressSearch'
 import { BlockView } from '../../components/content/BlockRenderer'
 import { LocationMap } from '../../components/content/LocationMap'
@@ -118,7 +119,7 @@ function AssociationForm({ initial }: { initial: AdminAssociationPage }) {
     <>
       <AdminPageHead
         titre="Page « L'association »"
-        description="Gérez le contenu de la page de présentation de l'association, ses coordonnées et ses réseaux sociaux."
+        description="Gérez le contenu de la page de présentation de l'association, son titre, ses coordonnées et ses réseaux sociaux."
       >
         <Button onClick={enregistrer} disabled={enCours || gpxEnCours.length > 0}>
           <Save aria-hidden="true" className="h-5 w-5" />
@@ -135,6 +136,7 @@ function AssociationForm({ initial }: { initial: AdminAssociationPage }) {
             { id: 'contenu', label: 'Contenu de la page' },
             { id: 'apercu', label: 'Aperçu' },
             { id: 'coordonnees', label: 'Coordonnées et réseaux sociaux' },
+            { id: 'presentation', label: 'Titre et introduction' },
           ]}
         />
 
@@ -246,16 +248,30 @@ function AssociationForm({ initial }: { initial: AdminAssociationPage }) {
               </section>
             </div>
           </TabPanel>
+
+          {/* Panneau toujours monté : les saisies en cours survivent au changement d'onglet.
+              Les textes ont leur propre enregistrement, indépendant du bouton « Enregistrer la page ». */}
+          <div role="tabpanel" id="panel-presentation" aria-labelledby="tab-presentation" tabIndex={0}
+            hidden={onglet !== 'presentation'}>
+            <PageTextsForm page="ASSOCIATION" titre="Titre et introduction de la page"
+              description="Textes affichés en haut de la page publique « L’association » et titre de l’encadré des coordonnées."
+              labels={{
+                title: { label: 'Titre de la page' },
+                introduction: { label: 'Introduction', hint: 'Texte affiché sous le titre. Laissez vide pour ne pas afficher d’introduction.' },
+                coordinatesTitle: { label: 'Titre de l’encadré des coordonnées',
+                  hint: 'Les coordonnées se modifient dans l’onglet « Coordonnées et réseaux sociaux ».' },
+              }} />
+          </div>
         </div>
 
-        <div className="mt-8">
+        {onglet !== 'presentation' && <div className="mt-8">
           <Alert kind="info" title="Aperçu">
             <p>
               Les modifications n'apparaissent publiquement qu'après « Enregistrer la page ».
               {updatedAt && ` Dernière modification le ${toInputDateTime(updatedAt).replace('T', ' à ')}.`}
             </p>
           </Alert>
-        </div>
+        </div>}
       </div>
     </>
   )

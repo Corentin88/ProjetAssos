@@ -5,7 +5,7 @@ import { useScrollMemory } from '../../hooks/common'
 import { articleResultsHash } from '../../components/content/ArticleCategories'
 import { useSearchParams } from 'react-router-dom'
 import { usePublicPageView } from '../../lib/traffic'
-import { siteShortName } from '../../lib/siteIdentity'
+import { usePageTexts } from '../../lib/pageTexts'
 import { revalidatePublicContent } from '../../lib/publicContent'
 import { usePageVisible } from '../../hooks/usePageVisible'
 
@@ -15,6 +15,7 @@ import { usePageVisible } from '../../hooks/usePageVisible'
 export function Actualites() {
   usePublicPageView('NEWS')
   const visible = usePageVisible()
+  const textes = usePageTexts('NEWS')
   const [params] = useSearchParams()
   useScrollMemory('actualites', articleResultsHash, Boolean(params.get('cat') ?? params.get('categorie')) && !params.has('avancee'))
 
@@ -33,10 +34,7 @@ export function Actualites() {
 
   return (
     <div>
-      <PageHead
-        titre="Actualités"
-        sousTitre={`Événements, ateliers, vie du village et de l'association : retrouvez ici toute l'actualité du ${siteShortName}. Utilisez la recherche et les filtres pour affiner.`}
-      />
+      <PageHead titre={textes.title} sousTitre={textes.introduction} />
       <div className="mx-auto max-w-7xl px-4 py-4 sm:py-10">
         <ArticlesExplorer />
       </div>

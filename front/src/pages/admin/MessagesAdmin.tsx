@@ -9,13 +9,14 @@ import { CheckCheck, Mail, MailOpen, Reply, Trash2 } from 'lucide-react'
 import type { ContactMessage, ContactReply } from '../../types'
 import type { ContactPage } from '../../lib/admin'
 import { useListParams, usePagedResource } from '../../hooks/useAdminList'
-import { ListPagination, PageSizeField } from '../../components/ui/nav'
+import { ListPagination, PageSizeField, TabPanel, Tabs } from '../../components/ui/nav'
 import { formatDateTime } from '../../lib/format'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Alert, Badge, EmptyState } from '../../components/ui/feedback'
 import { Button, Field, FilterBar, FilterField, Select, Textarea } from '../../components/ui/form'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
+import { PageTextsForm } from '../../components/admin/PageTextsForm'
 
 const libelles = {
   PENDING: 'Envoi en cours',
@@ -42,6 +43,8 @@ export function MessagesAdmin() {
   // Chaque action modifie à la fois la page affichée et le compteur de la navigation.
   const refresh = useCallback(async () => { await Promise.all([actualiserListe(), refreshUnread()]) }, [actualiserListe, refreshUnread])
   const { toast } = useToast()
+  // Deux sections : les messages reçus et les textes de la page publique Contact.
+  const [section, setSection] = useState('messages')
   const [envoiEnCours, setEnvoiEnCours] = useState(false)
   const operationEnCours = useRef(false)
   const tentative = useRef<{ operationId: string; message: string }>()
@@ -138,7 +141,7 @@ export function MessagesAdmin() {
     <>
       <AdminPageHead
         titre="Messages de contact"
-        description="Retrouvez les messages envoyés depuis le formulaire de contact et répondez-y par courriel."
+        description="Retrouvez les messages envoyés depuis le formulaire de contact, répondez-y par courriel et modifiez la présentation de la page Contact."
       >
         <Button
           variant="secondaire"
@@ -155,99 +158,125 @@ export function MessagesAdmin() {
       </AdminPageHead>
 
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-        <FilterBar label="Filtrer les messages">
-          <FilterField label="Afficher" htmlFor="msg-filtre">
-            <Select id="msg-filtre" value={filtre} onChange={(e) => setParam('filtre', e.target.value === 'tous' ? '' : e.target.value)}>
-              <option value="tous">Tous les messages</option>
-              <option value="non-lus">Non lus ({nonLus})</option>
-              <option value="lus">Lus</option>
-            </Select>
-          </FilterField>
-          <PageSizeField id="msg-taille" label="Messages par page" value={limit} onChange={size => setParam('taille', size)} />
-        </FilterBar>
-        {shown && <p className="mt-4 text-mist">{shown.total} message{shown.total > 1 ? 's' : ''} sur {shown.totals.tous}</p>}
-
-        {pagination('Pagination des messages, en haut', 'haut')}
-        {error ? <Alert kind="erreur" title="Messages indisponibles">{error}</Alert> : !data ? <p role="status">Chargement…</p> : messages.length === 0 ? (
+        <Tabs
+          label="Sections des messages de contact"
+          activeId={section}
+          onChange={setSection}
+          tabs={[
+            { id: 'messages', label: 'Messages reçus' },
+            { id: 'presentation', label: 'Présentation de la page Contact' },
+          ]}
+        />
+        <TabPanel panelId="messages" activeId={section}>
           <div className="mt-6">
-            <EmptyState
-              icon={filtre === 'non-lus' ? MailOpen : Mail}
-              title="Aucun message"
-              description={
-                filtre === 'non-lus'
-                  ? 'Aucun message en attente de lecture : tout est traité.'
-                  : 'Aucun message reçu pour le moment.'
-              }
-            />
-          </div>
-        ) : (
-          <ul className="mt-6 flex flex-col gap-4">
-            {messages.map((m) => {
-              const suivi = m.replies?.find(estEnAttente)
-              return (
-              <li
-                key={m.id}
-                className={`rounded-2xl border bg-white p-5 ${
-                  m.lu ? 'border-line' : 'border-ocre'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {!m.lu ? <Badge variant="ocre">Non lu</Badge> : <Badge variant="gris">Lu</Badge>}
-                  {m.repliedAt ? <Badge variant="vert">Répondu</Badge> : null}
-                  {suivi && <Badge variant="ocre">{libelles[suivi.status]}</Badge>}
-                  <span className="text-[0.9375rem] text-mist">
-                    Reçu le <time dateTime={m.at}>{formatDateTime(m.at)}</time>
-                  </span>
-                </div>
-                <h2 className="mt-2 text-lg font-bold">{m.sujet}</h2>
-                <p className="text-[0.9375rem] text-mist">
-                  {m.prenom} {m.nom} — <span className="break-all">{m.email}</span>
-                </p>
-                <p className="mt-2 line-clamp-2 text-[1.0625rem]">{m.message}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    size="petit"
-                    variant={m.lu ? 'secondaire' : 'primaire'}
-                    onClick={() => {
-                      setOuvert(m)
-                      setResolution(undefined)
-                      tentative.current = undefined
-                      setReponse('')
-                      setErreurReponse('')
-                      if (!m.lu) markMessage(m.id, true)
-                    }}
+            <FilterBar label="Filtrer les messages">
+              <FilterField label="Afficher" htmlFor="msg-filtre">
+                <Select id="msg-filtre" value={filtre} onChange={(e) => setParam('filtre', e.target.value === 'tous' ? '' : e.target.value)}>
+                  <option value="tous">Tous les messages</option>
+                  <option value="non-lus">Non lus ({nonLus})</option>
+                  <option value="lus">Lus</option>
+                </Select>
+              </FilterField>
+              <PageSizeField id="msg-taille" label="Messages par page" value={limit} onChange={size => setParam('taille', size)} />
+            </FilterBar>
+            {shown && <p className="mt-4 text-mist">{shown.total} message{shown.total > 1 ? 's' : ''} sur {shown.totals.tous}</p>}
+
+            {pagination('Pagination des messages, en haut', 'haut')}
+            {error ? <Alert kind="erreur" title="Messages indisponibles">{error}</Alert> : !data ? <p role="status">Chargement…</p> : messages.length === 0 ? (
+              <div className="mt-6">
+                <EmptyState
+                  icon={filtre === 'non-lus' ? MailOpen : Mail}
+                  title="Aucun message"
+                  description={
+                    filtre === 'non-lus'
+                      ? 'Aucun message en attente de lecture : tout est traité.'
+                      : 'Aucun message reçu pour le moment.'
+                  }
+                />
+              </div>
+            ) : (
+              <ul className="mt-6 flex flex-col gap-4">
+                {messages.map((m) => {
+                  const suivi = m.replies?.find(estEnAttente)
+                  return (
+                  <li
+                    key={m.id}
+                    className={`rounded-2xl border bg-white p-5 ${
+                      m.lu ? 'border-line' : 'border-ocre'
+                    }`}
                   >
-                    <MailOpen aria-hidden="true" className="h-4 w-4" />
-                    Lire et répondre
-                  </Button>
-                  {!m.lu ? (
-                    <Button
-                      size="petit"
-                      variant="fantome"
-                      onClick={() => markMessage(m.id, true)}
-                    >
-                      Marquer comme lu
-                    </Button>
-                  ) : (
-                    <Button
-                      size="petit"
-                      variant="fantome"
-                      onClick={() => markMessage(m.id, false)}
-                    >
-                      Marquer comme non lu
-                    </Button>
-                  )}
-                  <Button size="petit" variant="danger" disabled={!!suivi} onClick={() => setASupprimer(m)}>
-                    <Trash2 aria-hidden="true" className="h-4 w-4" />
-                    Supprimer
-                  </Button>
-                </div>
-              </li>
-              )
-            })}
-          </ul>
-        )}
-        {messages.length > 0 && pagination('Pagination des messages, en bas', 'bas')}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!m.lu ? <Badge variant="ocre">Non lu</Badge> : <Badge variant="gris">Lu</Badge>}
+                      {m.repliedAt ? <Badge variant="vert">Répondu</Badge> : null}
+                      {suivi && <Badge variant="ocre">{libelles[suivi.status]}</Badge>}
+                      <span className="text-[0.9375rem] text-mist">
+                        Reçu le <time dateTime={m.at}>{formatDateTime(m.at)}</time>
+                      </span>
+                    </div>
+                    <h2 className="mt-2 text-lg font-bold">{m.sujet}</h2>
+                    <p className="text-[0.9375rem] text-mist">
+                      {m.prenom} {m.nom} — <span className="break-all">{m.email}</span>
+                    </p>
+                    <p className="mt-2 line-clamp-2 text-[1.0625rem]">{m.message}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        size="petit"
+                        variant={m.lu ? 'secondaire' : 'primaire'}
+                        onClick={() => {
+                          setOuvert(m)
+                          setResolution(undefined)
+                          tentative.current = undefined
+                          setReponse('')
+                          setErreurReponse('')
+                          if (!m.lu) markMessage(m.id, true)
+                        }}
+                      >
+                        <MailOpen aria-hidden="true" className="h-4 w-4" />
+                        Lire et répondre
+                      </Button>
+                      {!m.lu ? (
+                        <Button
+                          size="petit"
+                          variant="fantome"
+                          onClick={() => markMessage(m.id, true)}
+                        >
+                          Marquer comme lu
+                        </Button>
+                      ) : (
+                        <Button
+                          size="petit"
+                          variant="fantome"
+                          onClick={() => markMessage(m.id, false)}
+                        >
+                          Marquer comme non lu
+                        </Button>
+                      )}
+                      <Button size="petit" variant="danger" disabled={!!suivi} onClick={() => setASupprimer(m)}>
+                        <Trash2 aria-hidden="true" className="h-4 w-4" />
+                        Supprimer
+                      </Button>
+                    </div>
+                  </li>
+                  )
+                })}
+              </ul>
+            )}
+            {messages.length > 0 && pagination('Pagination des messages, en bas', 'bas')}
+          </div>
+        </TabPanel>
+        <TabPanel panelId="presentation" activeId={section}>
+          <div className="mt-6">
+            <PageTextsForm page="CONTACT" titre="Présentation de la page Contact"
+              description="Textes affichés sur la page publique du formulaire de contact. Le formulaire et ses messages restent inchangés."
+              labels={{
+                title: { label: 'Titre de la page' },
+                introduction: { label: 'Introduction', hint: 'Texte affiché sous le titre. Laissez vide pour ne pas afficher d’introduction.' },
+                formTitle: { label: 'Titre du formulaire' },
+                coordinatesTitle: { label: 'Titre de l’encadré des coordonnées',
+                  hint: 'Les coordonnées affichées se modifient dans l’administration de la page de l’association, onglet « Coordonnées et réseaux sociaux ».' },
+              }} />
+          </div>
+        </TabPanel>
       </div>
 
       {/* Lecture + réponse (modale accessible) */}

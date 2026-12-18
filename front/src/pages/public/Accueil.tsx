@@ -16,6 +16,7 @@ import { defaultBanner, defaultFeaturedSeconds } from '../../lib/homeBanner'
 import type { HomeBannerResponse } from '../../lib/homeBanner'
 import { HomeBannerPhotos } from '../../components/content/HomeBannerPhotos'
 import { usePublicPageView } from '../../lib/traffic'
+import { usePageTexts } from '../../lib/pageTexts'
 import { DecorationAction, DecorationBanner, DecorationFrame, DecorationMessage } from '../../decorations/Decorations'
 
 /** Accueil (§26) : présentation, recherche, catégories, carrousel et dernières actualités. */
@@ -24,6 +25,7 @@ export function Accueil() {
   useScrollMemory('accueil')
   const navigate = useNavigate()
   const utilisateur = useCurrentUser()
+  const textes = usePageTexts('HOME')
 
   // Six derniers articles et carrousel (sélection complétée par les récents) calculés par l’API ;
   // ContentGate attend cette ressource avant le premier affichage.
@@ -136,7 +138,7 @@ export function Accueil() {
       {/* Zone d'articles mis en avant (§26) — carrousel contrôlable et pausable */}
       {aLaUne.length > 0 ? (
         <section aria-labelledby="titre-une">
-          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">À la une</h2>
+          <h2 id="titre-une" className="mb-3 text-2xl text-forest sm:mb-4">{textes.featuredTitle}</h2>
           <ArticleCarousel articles={aLaUne} seconds={accueil?.featuredSeconds ?? defaultFeaturedSeconds} />
         </section>
       ) : null}
@@ -144,7 +146,7 @@ export function Accueil() {
       {/* Les six dernières actualités (§26) */}
       <section aria-labelledby="titre-derniers">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 sm:mb-4">
-          <h2 id="titre-derniers" className="text-2xl text-forest">Les dernières actualités</h2>
+          <h2 id="titre-derniers" className="text-2xl text-forest">{textes.recentTitle}</h2>
           <Link
             to="/actualites"
             className="inline-flex min-h-11 items-center gap-2 rounded-lg text-base font-bold text-forest underline underline-offset-4 hover:bg-leaf-pale"
@@ -173,10 +175,8 @@ export function Accueil() {
       >
         <DecorationFrame variant="section" />
         <div className="relative">
-          <h2 id="titre-presentation" className="text-2xl text-forest">L’association</h2>
-          <p className="mt-2 max-w-xl text-base text-bark sm:text-lg">
-            Découvrez la présentation, les activités et les coordonnées de l’association.
-          </p>
+          <h2 id="titre-presentation" className="text-2xl text-forest">{textes.associationTitle}</h2>
+          {textes.associationText && <p className="mt-2 max-w-xl text-base text-bark sm:text-lg">{textes.associationText}</p>}
           <Link to="/association" className={`mt-4 ${buttonClasses('secondaire', 'petit')}`}>
             <DecorationAction />
             Découvrir l’association

@@ -12,7 +12,7 @@ import { Alert, EmptyState } from '../../components/ui/feedback'
 import { useForm, validateEmail } from '../../hooks/common'
 import { PageHead } from '../../components/layout/PublicLayout'
 import { usePublicPageView } from '../../lib/traffic'
-import { siteName } from '../../lib/siteIdentity'
+import { usePageTexts } from '../../lib/pageTexts'
 import { associationPath } from '../../lib/publicContent'
 
 const SUJETS = [
@@ -30,6 +30,7 @@ const CLASSE_LIEN = 'rounded text-forest underline underline-offset-4 [overflow-
 /** Formulaire de contact (§35) : prénom, nom, e-mail, sujet, message et honeypot. */
 export function Contact() {
   usePublicPageView('CONTACT')
+  const textes = usePageTexts('CONTACT')
   const { data: association, error: erreurAssociation } = useResource<AssociationData>('/association')
   const { values, errors, set, setFieldErrors, reset } = useForm(CONTACT_VIDE)
   const [envoye, setEnvoye] = useState(false)
@@ -74,10 +75,10 @@ export function Contact() {
 
   return (
     <>
-      <PageHead titre="Contact" sousTitre="Une question sur l’adhésion, une activité ou la salle polyvalente ? Écrivez à l’association." />
+      <PageHead titre={textes.title} sousTitre={textes.introduction} />
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:py-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-8">
         <section aria-labelledby="titre-formulaire-contact">
-          <h2 id="titre-formulaire-contact" className="text-forest">Formulaire de contact</h2>
+          <h2 id="titre-formulaire-contact" className="text-forest">{textes.formTitle}</h2>
           {envoye ? (
             <div ref={confirmation} tabIndex={-1} className="mt-4 scroll-mt-24 space-y-4">
               <Alert kind="succes" title="Message enregistré">
@@ -197,7 +198,7 @@ export function Contact() {
           )}
         </section>
         {erreurAssociation ? <Alert kind="erreur" title="Coordonnées indisponibles">{erreurAssociation}</Alert>
-          : association && <CoordonneesAssociation coordonnees={association.coordonnees} />}
+          : association && <CoordonneesAssociation titre={textes.coordinatesTitle} coordonnees={association.coordonnees} />}
       </div>
     </>
   )
@@ -206,6 +207,7 @@ export function Contact() {
 // Page « L'association » rendue depuis le contenu administrable (§32, §33).
 export function AssociationPage() {
   usePublicPageView('ASSOCIATION')
+  const textes = usePageTexts('ASSOCIATION')
   useDbVersion()
   const { data: association, error: erreurAssociation } = useResource<AssociationData & { medias?: Media[] }>('/association')
   // La réponse transporte les seuls médias de la présentation : ils sont enregistrés avant l’affichage.
@@ -215,7 +217,7 @@ export function AssociationPage() {
 
   return (
     <>
-      <PageHead titre="L’association" sousTitre={`L’histoire, les valeurs et les activités du ${siteName}.`} />
+      <PageHead titre={textes.title} sousTitre={textes.introduction} />
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:py-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-8">
         {erreurAssociation ? <Alert kind="erreur" title="Présentation indisponible">{erreurAssociation}</Alert>
           : !association ? <p role="status">Chargement…</p> : association.blocks.length ? (
@@ -225,13 +227,13 @@ export function AssociationPage() {
         ) : (
           <EmptyState title="La présentation sera bientôt disponible" />
         )}
-        {association && <CoordonneesAssociation coordonnees={association.coordonnees} lienContact />}
+        {association && <CoordonneesAssociation titre={textes.coordinatesTitle} coordonnees={association.coordonnees} lienContact />}
       </div>
     </>
   )
 }
 
-function CoordonneesAssociation({ coordonnees: c, lienContact }: { coordonnees: Coordonnees; lienContact?: boolean }) {
+function CoordonneesAssociation({ titre, coordonnees: c, lienContact }: { titre: string; coordonnees: Coordonnees; lienContact?: boolean }) {
   const latitude = Number(c.latitude)
   const longitude = Number(c.longitude)
   const carteDisponible = Boolean(c.latitude.trim() && c.longitude.trim())
@@ -244,7 +246,7 @@ function CoordonneesAssociation({ coordonnees: c, lienContact }: { coordonnees: 
 
   return (
     <aside aria-labelledby="titre-coordonnees" className="min-w-0">
-      <h2 id="titre-coordonnees" className="text-forest">Nos coordonnées</h2>
+      <h2 id="titre-coordonnees" className="text-forest">{titre}</h2>
       <div className="carte mt-4 p-4 text-base sm:p-5">
         <address className="not-italic">
           <ul className="grid gap-3 [overflow-wrap:anywhere]">

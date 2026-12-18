@@ -9,6 +9,7 @@
 // ============================================================
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Article, ArticleSuggestion, Category, Media, Tag } from '../types'
+import type { PageTexts } from './pageTexts'
 import { apiUrl } from './auth'
 import { updatePublicContent } from './contentStore'
 import { validCivilDay } from './article-date'
@@ -38,6 +39,8 @@ export type SiteContent = {
   usedCategoryIds: string[]
   years: string[]
   defaultArticleCoverId: string | null
+  /** Textes de présentation des pages publiques, valeurs par défaut comprises. */
+  pageTexts: PageTexts
   medias: Media[]
 }
 export type HomeContent = { recents: ArticleSummary[]; carrousel: ArticleSummary[]; featuredSeconds: number; medias: Media[] }
