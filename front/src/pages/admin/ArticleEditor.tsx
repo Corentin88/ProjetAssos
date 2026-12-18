@@ -15,11 +15,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import type { Article, Category, PublicNameFormat } from '../../types'
+import type { Article, ArticleSignature, Category } from '../../types'
 import { ApiError, useCurrentUser } from '../../lib/auth'
 import { discardRecovery, pauseRecovery, readRecovery, storeRecovery, usePendingRecovery } from '../../lib/editor-recovery'
 import type { EditorialFields, EditorRecovery } from '../../lib/editor-recovery'
-import { publicNameOptions } from '../../lib/publicName'
+import { articleSignatureOptions } from '../../lib/publicName'
 import { db, rememberMedia, useDb } from '../../lib/contentStore'
 import { articleAction, saveArticle, useAdminArticle, useContentAction } from '../../lib/content'
 import { articleAuthorLabel, articleExcerpt, getMedia, resolveArticleCover } from '../../lib/selectors'
@@ -118,7 +118,7 @@ function RecoverableEditor({ owner, articleKey, existant }: { owner: string; art
   return <ArticleForm existant={existant} owner={owner} articleKey={articleKey} restored={restored} />
 }
 
-function editorialFields(article?: Article, defaultFormat: PublicNameFormat = 'INITIAL'): EditorialFields {
+function editorialFields(article?: Article, defaultFormat: ArticleSignature = 'INITIAL'): EditorialFields {
   return {
     titre: article?.titre ?? '',
     blocks: editableArticleBlocks(article),
@@ -166,10 +166,10 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
   const [editingCategory, setEditingCategory] = useState<Category>()
   const categoryTrigger = useRef<HTMLButtonElement>()
   const [tagIds, setTagIds] = useState(values.tagIds)
-  const [authorNameFormat, setAuthorNameFormat] = useState<PublicNameFormat>(
+  const [authorNameFormat, setAuthorNameFormat] = useState<ArticleSignature>(
     values.authorNameFormat ?? 'INITIAL',
   )
-  const authorOptions = existant?.authorNameOptions ?? publicNameOptions(user?.prenom ?? '', user?.nom ?? '')
+  const authorOptions = existant?.authorNameOptions ?? articleSignatureOptions(user?.prenom ?? '', user?.nom ?? '')
   const [coverMediaId, setCoverMediaId] = useState(values.coverMediaId)
   const [pickerCouverture, setPickerCouverture] = useState(false)
   const [editorialDate, setEditorialDate] = useState(values.editorialDate)
@@ -511,7 +511,7 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
           </section>
 
           <fieldset className="carte min-w-0 p-4 sm:p-6" disabled={enCorbeille || saving}>
-            <BlockEditor key={revisionBlocs} article blocks={blocks} onChange={setBlocks} errors={erreurs}
+            <BlockEditor key={revisionBlocs} blocks={blocks} onChange={setBlocks} errors={erreurs}
               onTrailDurationError={(id, champ) => setChampsDureeInvalides(champs => ({ ...champs, [id]: champ }))}
               onTrailBusy={(id, busy) => setGpxEnCours(ids => busy ? [...ids, id] : ids.filter(item => item !== id))} />
           </fieldset>
@@ -728,13 +728,16 @@ function ArticleForm({ existant, owner, articleKey, restored }: {
 
             <section className="carte p-4 sm:p-6">
               <Field label="Nom affiché comme auteur" htmlFor="art-auteur">
-                <Select id="art-auteur" value={authorNameFormat} onChange={event => setAuthorNameFormat(event.target.value as PublicNameFormat)}>
+                <Select id="art-auteur" value={authorNameFormat} onChange={event => setAuthorNameFormat(event.target.value as ArticleSignature)}
+                  describedBy="art-auteur-apercu">
                   <option value="FULL">{authorOptions.FULL}</option>
                   <option value="INITIAL">{authorOptions.INITIAL}</option>
                   {user?.role === 'administrateur' && <option value="ADMIN">Admin</option>}
+                  {/* Signature institutionnelle : le rédacteur reste enregistré comme auteur technique et dans le journal. */}
+                  {user?.role === 'administrateur' && <option value="ASSOCIATION">{authorOptions.ASSOCIATION} (au nom de l’association)</option>}
                 </Select>
               </Field>
-              <p className="mt-2 text-sm text-mist">Aperçu public · {authorOptions[authorNameFormat]}</p>
+              <p id="art-auteur-apercu" className="mt-2 text-sm text-mist">Aperçu public · {authorOptions[authorNameFormat]}</p>
             </section>
 
             <section className="carte p-4 sm:p-6">
@@ -902,7 +905,7 @@ export function ArticlePreview() {
               <p className="text-mist">Aucun bloc de contenu : ajoutez du contenu dans l'éditeur.</p>
             ) : (
               blocks.map((b) => <BlockView key={b.id} block={b}
-                articleId={['pdf', 'image', 'carrousel'].includes(b.type) ? article.id : undefined} adminPreview />)
+                contentPath={['pdf', 'image', 'carrousel'].includes(b.type) ? `/admin/content/articles/${article.id}` : undefined} adminPreview />)
             )}
           </div>
         </div>

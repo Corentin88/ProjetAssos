@@ -1,8 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
-import type { PublicNameFormat } from '../../generated/prisma/client.js';
+import type { ArticleSignature } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { formatPublicName } from '../profiles/public-name.js';
+import { articleSignatureLabel } from '../profiles/public-name.js';
 import { effectiveArticleDateSql } from './article-date.js';
 import { ArticlesService } from './articles.service.js';
 import { categoryVisual } from './classification.service.js';
@@ -22,7 +22,7 @@ const excerptLength = 220;
 
 type SummaryRow = {
   id: string; slug: string; createdAt: Date; carouselPosition: number | null; userId: string | null;
-  title: string; date: Date; coverMediaId: string | null; authorNameFormat: PublicNameFormat | null;
+  title: string; date: Date; coverMediaId: string | null; authorNameFormat: ArticleSignature | null;
   firstName: string | null; lastName: string | null; hasProfile: boolean;
   categorieIds: string[]; tagIds: string[]; firstImageMediaId: string | null; excerptSource: string | null;
 };
@@ -205,8 +205,9 @@ function presentSummary(row: SummaryRow) {
     id: row.id,
     slug: row.slug,
     titre: row.title,
-    auteurId: format !== 'ADMIN' ? row.userId ?? '' : '',
-    auteurLabel: formatPublicName(profile, format),
+    // Signature Admin ou Association : aucun lien vers le profil du rédacteur.
+    auteurId: format !== 'ADMIN' && format !== 'ASSOCIATION' ? row.userId ?? '' : '',
+    auteurLabel: articleSignatureLabel(profile, format),
     createdAt: row.createdAt,
     publishedAt: row.date,
     coverMediaId: row.coverMediaId,

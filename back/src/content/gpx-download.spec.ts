@@ -44,7 +44,7 @@ function fixture(bytes: Buffer<ArrayBuffer>, elevations: Prisma.JsonValue, allow
 }
 
 async function download(service: TrailsService) {
-  const { stream, size } = await service.download(id, id);
+  const { stream, size } = await service.download({ kind: 'article', id }, id);
   const chunks = await stream.toArray() as Buffer[];
   const downloaded = Buffer.concat(chunks);
   expect(downloaded.length).toBe(size);
@@ -86,7 +86,7 @@ describe('Téléchargement automatique du GPX publié', () => {
 
   it('exige une version publiée avec le téléchargement activé avant de lire les fichiers', async () => {
     const { service, findFirst } = fixture(original(), [[0, 0, 348]], false);
-    await expect(service.download(id, id)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.download({ kind: 'article', id }, id)).rejects.toBeInstanceOf(NotFoundException);
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         id,
@@ -102,9 +102,9 @@ describe('Téléchargement automatique du GPX publié', () => {
 describe('Nom du GPX téléchargé', () => {
   it('reprend le nom actuel du média, pour l’original comme pour la variante enrichie', async () => {
     const { service } = fixture(original(true), null, true, '2026-11-03 9 Km Pres Francais.gpx');
-    expect((await service.download(id, id)).filename).toBe('2026-11-03 9 Km Pres Francais.gpx');
+    expect((await service.download({ kind: 'article', id }, id)).filename).toBe('2026-11-03 9 Km Pres Francais.gpx');
     const enriched = fixture(original(), [[0, 0, 348.83], [0, 1, 432.93]], true, 'Mon parcours renommé');
-    expect((await enriched.service.download(id, id)).filename).toBe('Mon parcours renommé.gpx');
+    expect((await enriched.service.download({ kind: 'article', id }, id)).filename).toBe('Mon parcours renommé.gpx');
   });
 
   it.each([
@@ -147,7 +147,7 @@ describe('Carte publique du GPX', () => {
       gpxMediaId: id, visibility: { ...visibility, map: true, download: false },
       mapSettings: { profile, slopes: false, initialMode: 'classic' },
     } } });
-    const { samples } = await service.map(id, id);
+    const { samples } = await service.map({ kind: 'article', id }, id);
     expect(samples[0][0]).toMatchObject({ time: withTime ? time : null, elevation: withElevation ? 348.83 : null });
   });
 
@@ -156,12 +156,12 @@ describe('Carte publique du GPX', () => {
     findFirst.mockResolvedValue({ type: 'PARAGRAPH', data: { kind: 'randonnee', trail: {
       gpxMediaId: id, visibility: { map: true, download: true, dates: true, altitude: true },
     } } });
-    const [first, second] = await Promise.all([service.map(id, id), service.map(id, id)]);
+    const [first, second] = await Promise.all([service.map({ kind: 'article', id }, id), service.map({ kind: 'article', id }, id)]);
     expect(second).toEqual(first);
-    await service.map(id, id);
+    await service.map({ kind: 'article', id }, id);
     expect(readStoredFile).toHaveBeenCalledTimes(1);
     expect(findFirst).toHaveBeenCalledTimes(3);
     findFirst.mockResolvedValue(null);
-    await expect(service.map(id, id)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.map({ kind: 'article', id }, id)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

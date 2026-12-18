@@ -527,6 +527,44 @@ export const routeDocs: Record<string, RouteDoc> = {
     ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
     errors: { 404: 'Article, bloc, PDF ou mode introuvable.' },
   },
+  PublicContentController_associationPdf: {
+    tag: 'PDF',
+    summary: 'PDF d’un bloc de la page Association',
+    params: {
+      blockId: uuidOf('du bloc'),
+      mode: pdfMode,
+      slide: { description: 'Position du PDF dans un carrousel.', required: false },
+      page: { description: 'Numéro de page (modes `page` et `hd`).', required: false },
+    },
+    ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
+    errors: { 404: 'Bloc, PDF ou mode introuvable.' },
+  },
+  PublicContentController_associationDocument: {
+    tag: 'Documents',
+    summary: 'Document d’un bloc de la page Association',
+    params: {
+      blockId: uuidOf('du bloc'),
+      mediaId: uuidOf('du document'),
+      mode: documentMode,
+      page: { description: 'Numéro de page (modes `page`, `hd` et `text`).', required: false },
+    },
+    ok: { description: 'Contenu selon le mode.', content: documentContent },
+    errors: { 404: 'Document introuvable, aperçu indisponible ou mode inconnu.' },
+  },
+  PublicContentController_associationGpxMap: {
+    tag: 'Parcours GPX',
+    summary: 'Carte du parcours d’un bloc de la page Association',
+    params: { blockId: uuidOf('du bloc') },
+    ok: json('Tracé simplifié et métadonnées du parcours.'),
+    errors: { 404: 'Parcours introuvable ou carte masquée.' },
+  },
+  PublicContentController_associationGpx: {
+    tag: 'Parcours GPX',
+    summary: 'Télécharger le GPX d’un bloc de la page Association',
+    params: { blockId: uuidOf('du bloc') },
+    ok: binary('application/gpx+xml', 'Fichier GPX, avec son nom dans Content-Disposition.'),
+    errors: { 404: 'Parcours introuvable ou téléchargement masqué.' },
+  },
   PublicContentController_gpx: {
     tag: 'Parcours GPX',
     summary: 'Télécharger le GPX d’un article',
@@ -975,9 +1013,16 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Lire la fiche de l’association',
     ok: json('Coordonnées et présentation de l’association.'),
   },
+  AssociationController_adminGet: {
+    tag: 'Association',
+    summary: 'Lire la fiche de l’association pour l’éditeur',
+    description: 'Comme la lecture publique, avec les références internes des blocs (PDF, GPX, documents bloqués).',
+    ok: json('Coordonnées et présentation de l’association.'),
+  },
   AssociationController_update: {
     tag: 'Association',
     summary: 'Modifier la fiche de l’association',
+    description: 'Les blocs sont ceux des articles. La page étant publiée dès l’enregistrement, chaque bloc doit être complet.',
     ok: json('Fiche enregistrée.'),
   },
 

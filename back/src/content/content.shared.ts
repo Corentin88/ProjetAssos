@@ -13,6 +13,12 @@ export function contentSlug(label: string) {
   return (slug || 'contenu') + '-' + randomUUID();
 }
 
+/**
+ * Contenu auquel appartient un bloc servi publiquement (PDF, documents, GPX) : un article, désigné
+ * par son identifiant, ou la page Association, unique et publiée dès son enregistrement.
+ */
+export type BlockOwner = { kind: 'article'; id: string } | { kind: 'association' };
+
 export function contentLog(
   tx: Prisma.TransactionClient,
   userId: string | null,

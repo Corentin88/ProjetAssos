@@ -110,7 +110,7 @@ describe('DocumentBlock : niveau du titre', () => {
   }
 
   it('article public : h2 directement sous le titre de l’article', () => {
-    render(<MemoryRouter><BlockRenderer blocks={[block]} articleId="article-1" /></MemoryRouter>)
+    render(<MemoryRouter><BlockRenderer blocks={[block]} contentPath="/articles/article-1" /></MemoryRouter>)
     expect(screen.getByRole('heading', { name: 'Comptes rendus' }).tagName).toBe('H2')
   })
 

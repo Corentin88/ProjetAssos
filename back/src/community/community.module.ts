@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
+import { ContentModule } from '../content/content.module.js';
 import { AssociationController, AssociationService } from './association.js';
 import {
   AdminCommentsController,
@@ -11,7 +12,7 @@ import { NotificationsController } from './notifications.js';
 import { HomeBannerController, HomeBannerService } from './home-banner.js';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, ContentModule],
   controllers: [
     CommentsController,
     AdminCommentsController,

@@ -8,8 +8,9 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
-import type { ArticleStatus, PublicNameFormat } from '../../generated/prisma/client.js';
-import { formatPublicName } from '../profiles/public-name.js';
+import type { ArticleSignature, ArticleStatus } from '../../generated/prisma/client.js';
+import { articleSignatureLabel, formatPublicName } from '../profiles/public-name.js';
+import { associationName } from '../community/association-identity.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -17,21 +18,16 @@ import {
   AdminArticlesQuery,
   ArticleActionDto,
   ArticleDto,
-  BlockDto,
-  blockTypes,
 } from './content.dto.js';
 import { editorialDate, effectiveArticleDate, effectiveArticleDateSql } from './article-date.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog, contentSlug } from './content.shared.js';
 import { initialHomeBanner } from './home-settings.js';
 import { ContentInputError } from './content-input.error.js';
-import { mapBlockInput, presentMapBlock, storedMapBlock } from './map-blocks.js';
-import { documentLibrary } from './documents.service.js';
+import { blockRelations, contentBlocksInput, presentBlocks, validatePublishableBlocks, verifyBlockMedia } from './content-blocks.js';
 import { TrailsService } from './trails.js';
 import type { TrailDto } from './trails.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
-import { articleFormatting, isContentLink, richTextProjection } from './rich-text.js';
-import type { RichBlockDto } from './rich-text.js';
 
 const articleInclude = {
   user: {
@@ -39,12 +35,7 @@ const articleInclude = {
   },
   versions: {
     include: {
-      blocks: { orderBy: { position: 'asc' }, include: {
-        slides: { orderBy: { position: 'asc' } },
-        documents: { orderBy: { position: 'asc' }, include: { document: { select: {
-          extension: true, blockedAt: true, media: { select: { name: true, sizeBytes: true } },
-        } } } },
-      } },
+      blocks: { orderBy: { position: 'asc' }, include: blockRelations },
       categories: {
         orderBy: [{ category: { name: 'asc' } }, { categoryId: 'asc' }],
       },
@@ -65,57 +56,6 @@ const states = {
   TRASHED: 'corbeille',
 } as const;
 
-const frontendType = Object.fromEntries(
-  Object.entries(blockTypes).map(([key, value]) => [value, key]),
-);
-
-type PresentedBlock = Pick<Version['blocks'][number], 'id' | 'type' | 'data' | 'mediaId'> &
-  Partial<Pick<Version['blocks'][number], 'slides' | 'documents'>>;
-
-export function presentBlocks(version: { blocks: PresentedBlock[] }, admin = false) {
-  return version.blocks.map((block) => {
-    const mapBlock = storedMapBlock(block.type, block.data);
-    if (mapBlock) return presentMapBlock(mapBlock, block.id, admin);
-    if (block.type === 'PDF') return {
-      ...(block.data as { text: string; pdf: { display: boolean; download: boolean; description?: string; presentation?: 'integrated' | 'link' } }),
-      id: block.id, type: 'pdf' as const, ...(admin ? { mediaId: block.mediaId ?? undefined } : {}),
-    };
-    if (block.type === 'DOCUMENT') {
-      const { title, description } = block.data as { title?: string; description?: string };
-      return { id: block.id, type: 'document' as const, document: { title, description,
-        items: block.documents?.map(({ mediaId, title, description, document }) => ({
-          mediaId, title: title ?? undefined, description: description ?? undefined, name: document.media.name,
-          extension: document.extension, sizeBytes: Number(document.media.sizeBytes),
-          ...(admin ? { blocked: Boolean(document.blockedAt) } : {}),
-        })) ?? [],
-      } };
-    }
-    if (block.type === 'CAROUSEL') return {
-      id: block.id,
-      type: frontendType[block.type],
-      slides: block.slides?.map(({ mediaId, alt, caption, viewPdf, downloadPdf }) => ({
-        mediaId, alt, caption: caption ?? undefined, ...(alt === '' ? { decorative: true } : {}),
-        ...(viewPdf ? { viewPdf: true } : {}), ...(downloadPdf ? { downloadPdf: true } : {}),
-      })) ?? [],
-    };
-    const data = block.data as {
-      text?: string;
-      alt?: string;
-      decorative?: boolean;
-      url?: string;
-      items?: string[];
-      format?: RichBlockDto;
-    };
-    return {
-      ...data,
-      ...(data.format && richTextProjection(data.format)),
-      id: block.id,
-      type: frontendType[block.type],
-      mediaId: block.mediaId ?? undefined,
-    };
-  });
-}
-
 // L’empreinte couvre l’état éditorial et les deux versions, indépendamment de leur ordre de lecture.
 function articleRevision(article: StoredArticle) {
   const versions = [...article.versions].sort((a, b) => a.kind.localeCompare(b.kind));
@@ -134,12 +74,13 @@ function present(article: StoredArticle, admin: boolean) {
   const version = (admin ? (working ?? published) : published)!;
   const profile = article.user?.profile;
   const authorNameFormat = version.authorNameFormat ?? 'FULL';
-  const auteurLabel = formatPublicName(profile, authorNameFormat);
+  const auteurLabel = articleSignatureLabel(profile, authorNameFormat);
   return {
     id: article.id,
     slug: article.slug,
     statut: states[article.status],
-    auteurId: admin || authorNameFormat !== 'ADMIN' ? article.userId ?? '' : '',
+    // Signature Admin ou Association : le lien public vers le profil du rédacteur est masqué.
+    auteurId: admin || !anonymousSignature(authorNameFormat) ? article.userId ?? '' : '',
     auteurLabel,
     ...(admin ? {
       revision: articleRevision(article),
@@ -150,7 +91,8 @@ function present(article: StoredArticle, admin: boolean) {
         FULL: formatPublicName(profile, 'FULL'),
         INITIAL: formatPublicName(profile, 'INITIAL'),
         ADMIN: 'Admin',
-      },
+        ASSOCIATION: associationName,
+      } satisfies Record<ArticleSignature, string>,
     } : {}),
     createdAt: article.createdAt,
     updatedAt: version.updatedAt,
@@ -175,66 +117,6 @@ function present(article: StoredArticle, admin: boolean) {
       ...(admin ? { gpxMediaId: version.trail.gpxMediaId } : {}),
     } : null,
   };
-}
-
-function youtubeLink(value: string) {
-  const url = URL.parse(value);
-  if (!url || !['https:', 'http:'].includes(url.protocol)) return false;
-  const host = url.host.toLowerCase();
-  const id =
-    host === 'youtu.be'
-      ? url.pathname.slice(1)
-      : [
-            'youtube.com',
-            'www.youtube.com',
-            'm.youtube.com',
-            'www.youtube-nocookie.com',
-          ].includes(host)
-        ? url.pathname === '/watch'
-          ? url.searchParams.get('v')
-          : url.pathname.match(/^\/(?:embed|shorts)\/([^/]+)$/)?.[1]
-        : null;
-  return Boolean(
-    id && /^[\w-]{11}$/.test(id) && !url.username && !url.password,
-  );
-}
-
-export function blockInput(block: BlockDto, position: number) {
-  if (block.type === 'randonnee' || block.type === 'localisation' || block.type === 'carrousel' || block.type === 'pdf' || block.type === 'document')
-    throw new ContentInputError('Ce bloc est disponible dans les articles.');
-  const type = blockTypes[block.type];
-  const { text, items, alt, mediaId } = block;
-  const url = block.url?.trim();
-  if (type === 'IMAGE') {
-    if (!mediaId || (!block.decorative && !alt?.trim()))
-      throw new ContentInputError(`Bloc ${position + 1} : choisissez une image et renseignez son texte alternatif.`);
-    return { type, position, mediaId, data: {
-      alt: block.decorative ? '' : alt!.trim(),
-      ...(block.decorative ? { decorative: true } : {}),
-      ...(block.viewPdf ? { viewPdf: true } : {}),
-      ...(block.downloadPdf ? { downloadPdf: true } : {}),
-      ...(text === undefined ? {} : { text: text.trim() }),
-    } };
-  }
-  if (type === 'YOUTUBE' && url && !youtubeLink(url))
-    throw new ContentInputError(`Bloc ${position + 1} : saisissez une adresse de vidéo YouTube valide.`);
-  if (type === 'LINK' && url && !isContentLink(url))
-    throw new ContentInputError(`Bloc ${position + 1} : corrigez l’adresse du lien.`);
-  const data: Prisma.InputJsonObject = {
-    ...(text !== undefined ? { text } : {}),
-    ...(items !== undefined ? { items } : {}),
-    ...(url !== undefined ? { url } : {}),
-  };
-  return { type, position, data };
-}
-
-export function carouselBlockInput(block: BlockDto, position: number) {
-  // Jusqu’ici les alternatives de carrousel devaient être non vides. La chaîne vide identifie une image décorative.
-  const slides = (block.slides ?? []).map(({ mediaId, alt, caption, decorative, viewPdf, downloadPdf }, index) => {
-    if (!decorative && !alt.trim()) throw new ContentInputError(`Bloc ${position + 1}, image ${index + 1} : renseignez le texte alternatif.`);
-    return { mediaId, position: index, alt: decorative ? '' : alt.trim(), caption: caption?.trim() || null, viewPdf, downloadPdf };
-  });
-  return { type: 'CAROUSEL' as const, position, slides: { create: slides } };
 }
 
 @Injectable()
@@ -375,6 +257,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       ${search ? Prisma.sql`AND (
         strpos(lower(v.title), lower(${search})) > 0 OR
         strpos(lower(CASE
+          WHEN v.author_name_format = 'ASSOCIATION' THEN ${associationName}
           WHEN p.id IS NULL THEN 'Utilisateur supprimé'
           WHEN v.author_name_format = 'ADMIN' THEN 'Admin'
           WHEN v.author_name_format = 'INITIAL' THEN
@@ -434,7 +317,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
         const image = version.blocks[0];
         return {
           id, statut: states[article.status], titre: version.title,
-          auteurLabel: formatPublicName(article.user?.profile, version.authorNameFormat ?? 'FULL'),
+          auteurLabel: articleSignatureLabel(article.user?.profile, version.authorNameFormat ?? 'FULL'),
           updatedAt: version.updatedAt, publishedAt: effectiveArticleDate(article, version), programmeAt: article.scheduledAt,
           coverMediaId: version.coverMediaId, firstImageMediaId: image?.mediaId ?? image?.slides[0]?.mediaId ?? null,
           categorieIds: version.categories.map(link => link.categoryId),
@@ -747,52 +630,12 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     return article;
   }
 
-  private async versionData(tx: Prisma.TransactionClient, dto: ArticleDto, authorNameFormat: PublicNameFormat) {
-    const previews = new Map<string, Awaited<ReturnType<TrailsService['blockPreview']>>>();
-    const ids = new Set(dto.blocks.flatMap(block => block.type === 'randonnee' && block.mediaId ? [block.mediaId] : []));
-    for (const id of [...ids].sort()) previews.set(id, await this.trails.blockPreview(tx, id));
-    const blocks = dto.blocks.map((block, position) => {
-      const format = block.format && articleFormatting(block.format, block.type, position);
-      if (block.type === 'localisation' || block.type === 'randonnee')
-        return mapBlockInput(block, position, previews.get(block.mediaId ?? '') ?? null);
-      if (block.type === 'carrousel') return carouselBlockInput(block, position);
-      if (block.type === 'document' && block.document) {
-        const { title, description, items } = block.document;
-        return { type: 'DOCUMENT' as const, position, data: { title: title?.trim() ?? '', description: description?.trim() ?? '' },
-          documents: { create: items.map((item, index) => ({
-            document: { connect: { mediaId: item.mediaId } }, position: index,
-            title: item.title?.trim() || null, description: item.description?.trim() || null,
-          })) } };
-      }
-      if (block.type === 'pdf') {
-        const text = block.text?.trim();
-        const display = block.pdf?.display ?? true;
-        const download = block.pdf?.download ?? true;
-        if (!block.mediaId || !text || Array.from(text).length > 255 || (!display && !download))
-          throw new ContentInputError(`Bloc ${position + 1} : choisissez un PDF, donnez-lui un titre de 255 caractères maximum et activez au moins un accès.`);
-        return {
-          type: 'PDF' as const, position, mediaId: block.mediaId,
-          data: { text, pdf: { display, download, description: block.pdf?.description?.trim() ?? '',
-            ...(block.pdf?.presentation ? { presentation: block.pdf.presentation } : {}) } },
-        };
-      }
-      const input = blockInput(block, position);
-      if (!format) return input;
-      // Le texte simple utilisé par la recherche et les extraits est dérivé à la lecture.
-      const baseData: Prisma.InputJsonObject = input.data;
-      const { text, items, ...data } = baseData;
-      return { ...input, data: {
-        ...data,
-        ...(format.richText === undefined && text !== undefined && { text }),
-        ...(format.richItems === undefined && items !== undefined && { items }),
-        format,
-      } };
-    });
+  private async versionData(tx: Prisma.TransactionClient, dto: ArticleDto, authorNameFormat: ArticleSignature) {
     return {
       title: dto.titre.trim(),
       authorNameFormat,
       coverMediaId: dto.coverMediaId,
-      blocks: { create: blocks },
+      blocks: { create: await contentBlocksInput(tx, this.trails, dto.blocks) },
       categories: {
         create: dto.categorieIds.map((categoryId) => ({ categoryId })),
       },
@@ -800,63 +643,14 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async verifyMedia(tx: Prisma.TransactionClient, dto: ArticleDto) {
-    const ids = [
-      ...new Set(
-        [dto.coverMediaId, ...dto.blocks.flatMap(block => {
-          if (block.type === 'carrousel') return (block.slides ?? []).map(slide => slide.mediaId);
-          return block.type === 'randonnee' || block.type === 'pdf' || block.type === 'document' ? [] : [block.mediaId];
-        })].filter(
-          (id): id is string => Boolean(id),
-        ),
-      ),
-    ];
-    if (
-      ids.length !==
-      (await tx.media.count({
-        where: {
-          id: { in: ids },
-          type: 'IMAGE',
-          path: { startsWith: 'content/' },
-        },
-      }))
-    ) {
-      throw new ContentInputError('Une image sélectionnée est indisponible. Remplacez-la ou retirez-la.');
-    }
-    const pdfIds = [...new Set(dto.blocks.flatMap(block => block.type === 'pdf' && block.mediaId ? [block.mediaId] : []))];
-    if (pdfIds.length && pdfIds.length !== await tx.media.count({
-      where: { id: { in: pdfIds }, type: 'PDF', format: 'PDF', path: { startsWith: 'content/' } },
-    })) throw new ContentInputError('Un document PDF sélectionné est indisponible. Remplacez-le ou retirez son bloc.');
-    const documentIds = [...new Set(dto.blocks.flatMap(block =>
-      block.type === 'document' ? block.document?.items.map(item => item.mediaId) ?? [] : [],
-    ))].sort();
-    if (documentIds.length) {
-      // Même ordre de verrouillage que les suppressions et déplacements, puis vérification du média accepté.
-      await tx.$queryRaw`SELECT id FROM media WHERE id IN (${Prisma.join(documentIds.map(id => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR KEY SHARE`;
-      if (documentIds.length !== await tx.media.count({ where: { ...documentLibrary, id: { in: documentIds } } }))
-        throw new ContentInputError('Un document sélectionné est indisponible. Remplacez-le ou retirez-le.');
-    }
+  private verifyMedia(tx: Prisma.TransactionClient, dto: ArticleDto) {
+    return verifyBlockMedia(tx, dto.blocks, [dto.coverMediaId]);
   }
 
   private validateVersion(version?: Version) {
     if (!version) throw new ContentInputError('Enregistrez une version de l’article avant de le publier.');
     if (!version.title.trim()) throw new ContentInputError('Renseignez le titre de l’article.');
-    for (const block of version.blocks) {
-      const mapBlock = storedMapBlock(block.type, block.data);
-      if (mapBlock?.kind === 'randonnee' && (!mapBlock.trail.name || !mapBlock.trail.gpxMediaId || !mapBlock.trail.mapPreview))
-        throw new ContentInputError(`Bloc ${block.position + 1} : renseignez le nom du parcours et choisissez son GPX.`);
-      if (mapBlock?.kind === 'localisation' && (mapBlock.location.latitude == null || mapBlock.location.longitude == null))
-        throw new ContentInputError(`Bloc ${block.position + 1} : placez le marqueur en recherchant l’adresse ou en saisissant les coordonnées.`);
-      const data = block.data as { url?: string };
-      if (block.type === 'CAROUSEL' && block.slides.length < 2)
-        throw new ContentInputError(`Bloc ${block.position + 1} : ajoutez au moins deux images au carrousel.`);
-      if (block.type === 'DOCUMENT' && (!block.documents.length || block.documents.some(item => item.document.blockedAt)))
-        throw new ContentInputError(`Bloc ${block.position + 1} : sélectionnez au moins un document autorisé et retirez les documents bloqués.`);
-      if (block.type === 'YOUTUBE' && !data.url?.trim())
-        throw new ContentInputError(`Bloc ${block.position + 1} : renseignez l’adresse de la vidéo YouTube.`);
-      if (block.type === 'LINK' && !data.url?.trim())
-        throw new ContentInputError(`Bloc ${block.position + 1} : renseignez l’adresse du lien.`);
-    }
+    validatePublishableBlocks(version.blocks);
   }
 
   private async promote(
@@ -984,6 +778,11 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+}
+
+/** Signatures qui ne doivent pas révéler publiquement le compte du rédacteur. */
+function anonymousSignature(signature: ArticleSignature) {
+  return signature === 'ADMIN' || signature === 'ASSOCIATION';
 }
 
 /** Type d'erreur sans message : un message Prisma ou de validation peut contenir des données d'article. */

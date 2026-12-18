@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException, StreamableFile } from '@nestjs/
 import type { Response } from 'express';
 import type { MediaService } from './media.service.js';
 import { pdfMime } from './pdf-document.js';
+import type { BlockOwner } from './content.shared.js';
 
 /**
  * Politique de cache des images servies par l'API.
@@ -31,15 +32,15 @@ function pdfDownload(mode: string) {
   return mode === 'download';
 }
 
-export function pdfResponse(file: Awaited<ReturnType<MediaService['articlePdf']>>) {
+export function pdfResponse(file: Awaited<ReturnType<MediaService['blockPdf']>>) {
   return new StreamableFile(file.stream, { type: pdfMime, length: file.length, disposition: file.disposition });
 }
 
-export async function articlePdfResponse(media: MediaService, id: string, blockId: string, mode: string, admin: boolean, slide?: number, page?: number) {
+export async function blockPdfResponse(media: MediaService, owner: BlockOwner, blockId: string, mode: string, admin: boolean, slide?: number, page?: number) {
   if (mode === 'info' || mode === 'page' || mode === 'hd') {
     if (mode !== 'info' && page === undefined) throw new BadRequestException();
-    const result = await media.articlePdfRaster(id, blockId, admin, mode === 'info' ? undefined : page, slide, mode === 'hd');
+    const result = await media.blockPdfRaster(owner, blockId, admin, mode === 'info' ? undefined : page, slide, mode === 'hd');
     return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'image/webp' }) : result;
   }
-  return pdfResponse(await media.articlePdf(id, blockId, pdfDownload(mode), admin, slide));
+  return pdfResponse(await media.blockPdf(owner, blockId, pdfDownload(mode), admin, slide));
 }
