@@ -9,6 +9,7 @@ import { ClassificationService } from './classification.service.js';
 import { ContentSnapshotService } from './content-snapshot.service.js';
 import { DocumentsService } from './documents.service.js';
 import { MediaService } from './media.service.js';
+import { PageTextsController, PageTextsService } from './page-texts.js';
 import { PublicArticlesService } from './public-articles.service.js';
 import { PublicContentController } from './public-content.controller.js';
 import { TrailsService } from './trails.js';
@@ -21,6 +22,7 @@ import { TrailsService } from './trails.js';
     AdminClassificationController,
     AdminMediaController,
     AdminTrailsController,
+    PageTextsController,
   ],
   providers: [
     ArticlesService,
@@ -31,6 +33,7 @@ import { TrailsService } from './trails.js';
     DocumentUploadLimit,
     ContentSnapshotService,
     PublicArticlesService,
+    PageTextsService,
   ],
   // Les blocs Randonnée de la page Association (module Communauté) lisent leurs aperçus GPX ici.
   exports: [TrailsService],

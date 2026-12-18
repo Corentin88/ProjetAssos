@@ -82,6 +82,8 @@ function storage() {
           .map((id) => ({ id }));
       },
     ),
+    // Données communes du site : aucune page personnalisée, les textes d'origine sont publiés.
+    pageText: { findMany: vi.fn(async () => []) },
     homeBanner: {
       findUnique: vi.fn(readBanner),
       upsert: vi.fn(

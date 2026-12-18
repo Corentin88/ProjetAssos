@@ -165,6 +165,7 @@ enum ActivityTarget {
   ACTIVITY_LOG
   HOME_BANNER
   DECORATION
+  PAGE_TEXTS
 
   @@map("activity_target")
 }
@@ -871,4 +872,25 @@ model DecorationSchedule {
 
   @@index([enabled, startDate])
   @@map("decoration_schedules")
+}
+
+// Pages publiques dont les textes de présentation sont administrables. La liste des textes,
+// leurs valeurs par défaut et leurs longueurs maximales sont figées dans le code (content/page-texts.ts).
+enum EditablePage {
+  HOME
+  NEWS
+  ASSOCIATION
+  CONTACT
+
+  @@map("editable_page")
+}
+
+/// Textes personnalisés d'une page publique. Une page sans ligne affiche les textes par défaut ;
+/// la restauration des textes par défaut supprime la ligne.
+model PageText {
+  page      EditablePage @id
+  texts     Json
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("page_texts")
 }

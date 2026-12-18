@@ -27,6 +27,7 @@ export const tags = [
   { name: 'Association', description: 'Fiche de l’association.' },
   { name: 'Contact', description: 'Formulaire de contact et messagerie de l’administration.' },
   { name: 'Bandeau d’accueil', description: 'Bandeau d’information de la page d’accueil.' },
+  { name: 'Textes des pages', description: 'Textes de présentation administrables des pages publiques.' },
   { name: 'Décorations', description: 'Décorations événementielles programmées.' },
   { name: 'Tableau de bord et journal', description: 'Synthèse de l’administration et journal d’activité.' },
   { name: 'Statistiques', description: 'Mesure d’audience anonyme et rapports de fréquentation.' },
@@ -76,6 +77,10 @@ const tokens = (description: string): RouteDoc['ok'] => ({ ...json(description, 
 
 type ParamDoc = NonNullable<RouteDoc['params']>[string];
 const uuidOf = (what: string): ParamDoc => ({ description: `Identifiant ${what}.` });
+const editablePage: ParamDoc = {
+  description: 'Page publique concernée.',
+  schema: { type: 'string', enum: ['HOME', 'NEWS', 'ASSOCIATION', 'CONTACT'] },
+};
 const pdfMode: ParamDoc = {
   description:
     '`view` (consultation) ou `download` (téléchargement) renvoient le PDF ; `info` renvoie le nombre de pages ; ' +
@@ -445,7 +450,8 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Données communes du site public',
     description:
       'Catégories, étiquettes, années de publication, catégories contenant un article publié, couverture ' +
-      'par défaut et médias correspondants. ' + publicRevalidation,
+      'par défaut, textes de présentation des pages publiques (`pageTexts`, valeurs par défaut comprises) ' +
+      'et médias correspondants. ' + publicRevalidation,
     ok: { ...json('Données communes du site public.'), headers: publicCacheHeaders },
     errors: { 304: 'Données inchangées depuis la dernière lecture (If-None-Match).' },
   },
@@ -1096,6 +1102,30 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Modifier le bandeau d’accueil',
     description: 'Le lien éventuel vise une seule destination : un article publié ou un chemin interne.',
     ok: json('Bandeau enregistré.', { type: 'object', properties: { banner: { type: 'object', nullable: true } } }),
+  },
+
+  // ─── Textes des pages publiques ─────────────────────────────────────────────
+  PageTextsController_read: {
+    tag: 'Textes des pages',
+    summary: 'Lire les textes de présentation d’une page publique',
+    description: 'Textes affichés, valeurs par défaut, longueurs maximales et révision à renvoyer lors de l’enregistrement.',
+    ok: json('Textes de la page.'),
+    params: { page: editablePage },
+  },
+  PageTextsController_write: {
+    tag: 'Textes des pages',
+    summary: 'Modifier les textes de présentation d’une page publique',
+    description: 'Tous les textes de la page sont envoyés. Les titres sont obligatoires ; les espaces de début et de fin sont retirés.',
+    ok: json('Textes enregistrés.'),
+    errors: { 409: 'Les textes ont changé depuis leur lecture (`expectedRevision` périmée).' },
+    params: { page: editablePage },
+  },
+  PageTextsController_restore: {
+    tag: 'Textes des pages',
+    summary: 'Rétablir les textes d’origine d’une page publique',
+    ok: json('Textes d’origine de la page.'),
+    errors: { 409: 'Les textes ont changé depuis leur lecture (`expectedRevision` périmée).' },
+    params: { page: editablePage },
   },
 
   // ─── Décorations ────────────────────────────────────────────────────────────

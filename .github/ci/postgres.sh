@@ -79,6 +79,7 @@ admin-statistics-postgres STATISTICS projetassos_statistics_test
 articles-admin-postgres ARTICLES_ADMIN projetassos_articles_admin_test
 acid-postgres ACID projetassos_acid_test
 association-editor-postgres ASSOCIATION projetassos_association_test
+page-texts-postgres PAGE_TEXTS projetassos_page_texts_test
 contact-reply-postgres CONTACT_REPLY projetassos_contact_reply_test
 decorations-postgres DECORATIONS projetassos_decorations_test
 media-names-postgres MEDIA_NAMES projetassos_media_names_test
