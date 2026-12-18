@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // prévue par les gardes), avec un état de chargement accessible. Un module introuvable (fenêtre restée sur un
 // build précédent) aboutit à un écran de récupération, jamais à une page blanche ni à un rechargement imposé.
 
-const site = { categories: [], tags: [], usedCategoryIds: [], years: [], defaultArticleCoverId: null, medias: [] }
+const pageTexts = {
+  HOME: { featuredTitle: 'À la une', recentTitle: 'Les dernières actualités', associationTitle: 'L’association', associationText: '' },
+  NEWS: { title: 'Actualités', introduction: '' },
+  ASSOCIATION: { title: 'L’association', introduction: '', coordinatesTitle: 'Nos coordonnées' },
+  CONTACT: { title: 'Contact', introduction: '', formTitle: 'Formulaire de contact', coordinatesTitle: 'Nos coordonnées' },
+}
+const site = { categories: [], tags: [], usedCategoryIds: [], years: [], defaultArticleCoverId: null, pageTexts, medias: [] }
+/** Contact et Association attendent d'abord les données communes (textes de la page), puis leur code. */
+const loadingStates = ['Chargement de la page…', 'Chargement des contenus…']
 
 /** API factice : aucune session ouverte ; contenus publics vides. */
 function respond(input: RequestInfo | URL) {
@@ -15,6 +23,9 @@ function respond(input: RequestInfo | URL) {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }))
   if (url.includes('/auth/')) return json({ message: 'Non authentifié' }, 401)
   if (url.includes('/content/site')) return json(site)
+  if (url.endsWith('/association')) return json({ blocks: [], updatedAt: null, coordonnees: {
+    adresse: '', codePostal: '', ville: '', telephone: '', email: '', latitude: '', longitude: '',
+    horaires: '', facebook: '', instagram: '', youtube: '' } })
   return json({})
 }
 
@@ -48,7 +59,7 @@ describe('Routes chargées à la demande', () => {
     ['/association', 'L’association'],
   ])('%s affiche sa page après un état de chargement accessible', async (path, title) => {
     await renderApp(path)
-    expect(screen.getAllByRole('status').some(status => status.textContent === 'Chargement de la page…')).toBe(true)
+    expect(screen.getAllByRole('status').some(status => loadingStates.includes(status.textContent ?? ''))).toBe(true)
     expect(await screen.findByRole('heading', { level: 1, name: title }, { timeout: 5000 })).toBeTruthy()
   })
 

@@ -8,6 +8,7 @@ import { ArticlesService } from './articles.service.js';
 import { categoryVisual } from './classification.service.js';
 import type { PublicArticlesQuery } from './content.dto.js';
 import { publicMedias } from './media.service.js';
+import { publicPageTexts } from './page-texts.js';
 import {
   authorLabelSql, parisDaySql, publicArticleConditions, publicArticleOrder, publicBlockText, publishedSource,
 } from './public-search.js';
@@ -77,6 +78,8 @@ export class PublicArticlesService {
         usedCategoryIds: [...visible],
         years: years.map(row => row.year),
         defaultArticleCoverId,
+        // Textes de présentation des pages publiques : lus avec les données communes, sans requête de plus.
+        pageTexts: await publicPageTexts(tx),
         medias: await publicMedias(tx, [defaultArticleCoverId,
           ...presented.flatMap(category => [category.visual?.mediaId, category.defaultCoverMediaId])]),
       };

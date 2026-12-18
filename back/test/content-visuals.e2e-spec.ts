@@ -82,6 +82,7 @@ function storage() {
   const tx = {
     $queryRaw: vi.fn((query?: TemplateStringsArray): Promise<unknown> => Promise.resolve(nameCheck(query) ? [] : undefined)),
     homeBanner: { findUnique: vi.fn().mockResolvedValue(null) },
+    pageText: { findMany: vi.fn().mockResolvedValue([]) },
     category: {
       count: vi.fn().mockResolvedValue(0),
       findFirst: vi.fn(() => category),

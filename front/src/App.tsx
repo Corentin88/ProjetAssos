@@ -138,7 +138,7 @@ export default function App() {
           {/* Site public */}
           <Route element={<PublicLayout />}>
             <Route path="/" element={<ContentGate resources={[homeContentPath]} optional={[homeBannerPath]}><Accueil /></ContentGate>} />
-            <Route path="/association" element={<AssociationPage />} />
+            <Route path="/association" element={<ContentGate><AssociationPage /></ContentGate>} />
             <Route path="/actualites" element={<ActualitesRoute />} />
             <Route path="/actualites/:slug" element={<ContentGate>
               <Suspense fallback={<ContentLoading label="Chargement de l’article…" />}>
@@ -148,7 +148,7 @@ export default function App() {
             {/* La recherche est intégrée à la page des actualités (brief V3 §2) :
                 l'ancienne route redirige vers /actualites avec ses paramètres */}
             <Route path="/recherche" element={<RedirectionRecherche />} />
-            <Route path="/contact" element={<Contact />} />
+            <Route path="/contact" element={<ContentGate><Contact /></ContentGate>} />
 
             {/* Authentification (§3 à §9) */}
             <Route path="/connexion" element={<Connexion />} />

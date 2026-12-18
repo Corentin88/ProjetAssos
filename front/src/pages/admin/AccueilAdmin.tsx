@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowDown, ArrowUp, ImagePlus, Save, Trash2 } from 'lucide-react'
 import { MediaPicker } from '../../components/admin/MediaPicker'
+import { PageTextsForm } from '../../components/admin/PageTextsForm'
 import { DurationField } from '../../components/admin/DurationField'
 import { ContentImage } from '../../components/content/ContentImage'
 import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
@@ -97,7 +98,7 @@ function BannerForm({ initial }: { initial: AdminHomeBanner }) {
 
   return (
     <>
-      <AdminPageHead titre="Page d’accueil" description="Modifiez la bannière et le visuel par défaut des articles." />
+      <AdminPageHead titre="Page d’accueil" description="Modifiez la bannière, les titres des rubriques et le visuel par défaut des articles." />
       <form onSubmit={save} className="mx-auto max-w-5xl px-4 py-8 md:px-8">
         <fieldset disabled={saving} className="carte grid min-w-0 gap-5 p-4 sm:p-6">
           <h2 className="text-xl text-forest">Bannière</h2>
@@ -195,6 +196,17 @@ function BannerForm({ initial }: { initial: AdminHomeBanner }) {
           </Button>
         </fieldset>
       </form>
+      {/* Formulaire distinct : les textes ont leur propre enregistrement, sans toucher à la bannière. */}
+      <div className="mx-auto max-w-5xl px-4 pb-8 md:px-8">
+        <PageTextsForm page="HOME" titre="Titres des rubriques"
+          description="Titres affichés au-dessus des rubriques de la page d’accueil et encadré de présentation de l’association."
+          labels={{
+            featuredTitle: { label: 'Titre de la rubrique « à la une »', hint: 'Affiché au-dessus du carrousel des articles mis en avant.' },
+            recentTitle: { label: 'Titre de la rubrique des dernières actualités' },
+            associationTitle: { label: 'Titre de l’encadré de présentation de l’association', hint: 'Encadré affiché en bas de la page.' },
+            associationText: { label: 'Texte de l’encadré de présentation de l’association', hint: 'Laissez vide pour n’afficher que le titre et le bouton.' },
+          }} />
+      </div>
       {picker && <MediaPicker open onClose={() => setPicker(undefined)} multiple
         titre={picker.cover ? 'Choisir l’image par défaut des articles' : picker.replace ? 'Remplacer la photo' : 'Choisir les photos de la bannière'}
         limit={picker.cover || picker.replace ? 1 : maxBannerImages - images.length}
