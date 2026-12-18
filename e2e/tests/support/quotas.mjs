@@ -33,12 +33,14 @@ const authLimited = [
  */
 const mediaRead = /^\/(media\/[0-9a-f-]{36}(\/variants\/\d{1,4})?|admin\/content\/media\/[0-9a-f-]{36}\/(thumbnail|file))$/i;
 
-// Limites retenues sous les valeurs du backend (30, 180, 600, 6, 30), pour absorber les écarts d'horloge.
+// Limites retenues sous les valeurs du backend (30, 180, 600, 6, 5, 30), pour absorber les écarts d'horloge.
 const families = {
   auth: { limit: 26, applies: (method, path) => authLimited.some(([m, pattern]) => (m === '*' || m === method) && pattern.test(path)) },
   general: { limit: 165, applies: (method, path) => !(method === 'GET' && mediaRead.test(path)) },
   media: { limit: 560, applies: (method, path) => method === 'GET' && mediaRead.test(path) },
   registration: { limit: 5, applies: (method, path) => method === 'POST' && path === '/auth/register' },
+  // NewsletterRateGuard : 5 requêtes par minute et par IP (abonnement, confirmation, demande depuis Mon compte).
+  newsletter: { limit: 4, applies: (method, path) => method === 'POST' && /^\/newsletter\/(subscriptions|confirm|me)$/.test(path) },
   traffic: { limit: 26, applies: (method, path) => method === 'POST' && path.startsWith('/traffic/') },
 };
 
