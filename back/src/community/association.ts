@@ -18,10 +18,7 @@ import {
   ValidateNested,
   isEmail,
 } from 'class-validator';
-import type {
-  Association,
-  AssociationBlock,
-} from '../../generated/prisma/client.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import {
   AccessGuard,
   BrowserOriginGuard,
@@ -31,9 +28,17 @@ import {
 } from '../auth/access.guard.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
-import { blockInput, presentBlocks } from '../content/articles.service.js';
-import { BlockDto } from '../content/content.dto.js';
+import {
+  blockRelations,
+  contentBlocksInput,
+  presentBlocks,
+  presentedImageIds,
+  validatePublishableBlocks,
+  verifyBlockMedia,
+} from '../content/content-blocks.js';
+import { ContentBlockDto } from '../content/content.dto.js';
 import { publicMedias } from '../content/media.service.js';
+import { TrailsService } from '../content/trails.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog } from '../content/content.shared.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -59,8 +64,8 @@ class AssociationDto {
   @ArrayMaxSize(200)
   @IsObject({ each: true })
   @ValidateNested({ each: true })
-  @Type(() => BlockDto)
-  blocks: BlockDto[];
+  @Type(() => ContentBlockDto)
+  blocks: ContentBlockDto[];
   @IsDefined()
   @IsObject()
   @ValidateNested()
@@ -68,13 +73,15 @@ class AssociationDto {
   coordonnees: CoordinatesDto;
 }
 
-const include = { blocks: { orderBy: { position: 'asc' as const } } };
-function represent(
-  entity: (Association & { blocks: AssociationBlock[] }) | null,
-) {
+// Mêmes relations que les blocs d'article : carrousels et documents sont chargés en une seule lecture.
+const include = { blocks: { orderBy: { position: 'asc' }, include: blockRelations } } satisfies Prisma.AssociationInclude;
+type StoredAssociation = Prisma.AssociationGetPayload<{ include: typeof include }>;
+
+/** `admin` expose les références internes des blocs (PDF, GPX, documents bloqués) pour l'éditeur. */
+function represent(entity: StoredAssociation | null, admin = false) {
   const links = (entity?.socialLinks ?? {}) as Record<string, string>;
   return {
-    blocks: entity ? presentBlocks(entity) : [],
+    blocks: entity ? presentBlocks(entity, admin) : [],
     updatedAt: entity?.updatedAt ?? null,
     coordonnees: {
       adresse: entity?.address ?? '',
@@ -97,16 +104,21 @@ export class AssociationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
+    private readonly trails: TrailsService,
   ) {}
 
-  async read() {
-    const entity = await this.prisma.association.findFirst({
+  private find() {
+    return this.prisma.association.findFirst({
       include,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+  }
+
+  async read(admin = false) {
+    const page = represent(await this.find(), admin);
     // Les images de la page sont publiées avec elle : leurs métadonnées accompagnent la réponse
     // (aucun instantané public global ne les fournit : chaque ressource publique porte ses médias).
-    return { ...represent(entity), medias: await publicMedias(this.prisma, entity?.blocks.map(block => block.mediaId) ?? []) };
+    return { ...page, medias: await publicMedias(this.prisma, presentedImageIds(page.blocks)) };
   }
 
   write(actor: Principal, input: AssociationDto) {
@@ -130,27 +142,12 @@ export class AssociationService {
       instagram: safeLink(c.instagram),
       youtube: safeLink(c.youtube),
     };
-    const blocks = input.blocks.map(blockInput);
     return this.prisma.$transaction(async (tx) => {
       await lockAdmin(tx, this.sessions, actor);
       await lockAdvisory(tx, 'associationPage');
-      const ids = [
-        ...new Set(
-          blocks.flatMap((block) => (block.mediaId ? [block.mediaId] : [])),
-        ),
-      ];
-      if (
-        ids.length !==
-        (await tx.media.count({
-          where: {
-            id: { in: ids },
-            type: 'IMAGE',
-            path: { startsWith: 'content/' },
-          },
-        }))
-      ) {
-        throw new BadRequestException();
-      }
+      // Mêmes contrôles que l'éditeur d'article : médias encore disponibles, puis données des blocs.
+      await verifyBlockMedia(tx, input.blocks);
+      const blocks = await contentBlocksInput(tx, this.trails, input.blocks);
       const current = await tx.association.findFirst({
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: { id: true },
@@ -185,6 +182,9 @@ export class AssociationService {
             },
             include,
           });
+      // La page est publique dès son enregistrement : elle doit être complète, comme un article publié.
+      // Une erreur annule toute la transaction (blocs et coordonnées restent dans leur état précédent).
+      validatePublishableBlocks(entity.blocks);
       await contentLog(
         tx,
         actor.userId,
@@ -193,7 +193,7 @@ export class AssociationService {
         current ? 'UPDATE' : 'CREATE',
         'Contenu et coordonnées de l’association enregistrés.',
       );
-      return represent(entity);
+      return represent(entity, true);
     });
   }
 }
@@ -212,6 +212,14 @@ export class AssociationController {
   @Get('association')
   get() {
     return this.association.read();
+  }
+
+  /** Lecture pour l'éditeur : références des PDF, GPX et documents comprises. */
+  @Get('admin/association')
+  @UseGuards(AccessGuard, RoleGuard)
+  @Roles('ADMIN')
+  adminGet() {
+    return this.association.read(true);
   }
 
   @Patch('admin/association')

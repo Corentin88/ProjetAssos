@@ -32,5 +32,7 @@ import { TrailsService } from './trails.js';
     ContentSnapshotService,
     PublicArticlesService,
   ],
+  // Les blocs Randonnée de la page Association (module Communauté) lisent leurs aperçus GPX ici.
+  exports: [TrailsService],
 })
 export class ContentModule {}

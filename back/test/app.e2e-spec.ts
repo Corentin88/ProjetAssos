@@ -79,7 +79,7 @@ describe('AppController (e2e)', () => {
       .expect('Content-Disposition', "attachment; filename=\"Lac _t_.gpx\"; filename*=UTF-8''Lac%20%C3%A9t%C3%A9.gpx")
       .expect('Content-Type', /application\/gpx\+xml/);
     await request(app.getHttpServer()).get(path).auth(token, { type: 'bearer' }).expect(401);
-    expect(download).toHaveBeenCalledExactlyOnceWith(id, id);
+    expect(download).toHaveBeenCalledExactlyOnceWith({ kind: 'article', id }, id);
   });
 
   it('redirige une association Google réussie vers la sécurité du compte', () => {

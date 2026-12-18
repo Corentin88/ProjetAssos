@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArticleStatus, CategoryNavigationGroup, PublicNameFormat } from '../../generated/prisma/client.js';
+import { ArticleSignature, ArticleStatus, CategoryNavigationGroup } from '../../generated/prisma/client.js';
 import { TrailDto } from './trails.js';
 import { LocationBlockDto, TrailBlockFieldsDto, TrailMapSettingsDto, TrailVisibilityDto } from './map-blocks.dto.js';
 import { RichBlockDto } from './rich-text.js';
@@ -201,7 +201,8 @@ export class BlockDto extends VisualPdfOptionsDto {
   items?: string[];
 }
 
-class ArticleBlockDto extends BlockDto {
+/** Bloc avec mise en forme enrichie : commun aux articles et à la page Association. */
+export class ContentBlockDto extends BlockDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsObject() @ValidateNested() @Type(() => RichBlockDto)
   format?: RichBlockDto;
@@ -222,8 +223,8 @@ export class ArticleDto {
   expectedRevision?: string;
 
   @ValidateIf((_dto, value) => value !== undefined)
-  @IsEnum(PublicNameFormat)
-  authorNameFormat?: PublicNameFormat;
+  @IsEnum(ArticleSignature)
+  authorNameFormat?: ArticleSignature;
 
   @ValidateIf((_parent, value) => value != null)
   @IsObject()
@@ -238,8 +239,8 @@ export class ArticleDto {
   @ArrayMaxSize(200)
   @IsObject({ each: true })
   @ValidateNested({ each: true })
-  @Type(() => ArticleBlockDto)
-  blocks: ArticleBlockDto[];
+  @Type(() => ContentBlockDto)
+  blocks: ContentBlockDto[];
 
   @IsArray()
   @ArrayMaxSize(100)

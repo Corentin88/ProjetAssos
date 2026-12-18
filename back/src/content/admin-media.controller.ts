@@ -11,7 +11,7 @@ import { ConfirmDto } from '../auth/auth.dto.js';
 import type { Principal } from '../auth/session.service.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
 import { ImageUploadLimit, imageLimits } from '../image-input.js';
-import { articlePdfResponse, mediaResponse, pdfResponse } from './content-responses.js';
+import { blockPdfResponse, mediaResponse, pdfResponse } from './content-responses.js';
 import { MediaClassificationDto, MediaDto, MediaFolderDto, MediaLibraryQuery, MoveMediaDto, NamedDto } from './content.dto.js';
 import { presentationMaxBytes } from './document-input.js';
 import type { DocumentUpload } from './document-input.js';
@@ -124,7 +124,7 @@ export class AdminMediaController {
   @Get('articles/:id/blocks/:blockId/pdf/:mode')
   articlePdf(@Param('id', ParseUUIDPipe) id: string, @Param('blockId', ParseUUIDPipe) blockId: string, @Param('mode') mode: string,
     @Query('slide', new ParseIntPipe({ optional: true })) slide?: number, @Query('page', new ParseIntPipe({ optional: true })) page?: number) {
-    return articlePdfResponse(this.media, id, blockId, mode, true, slide, page);
+    return blockPdfResponse(this.media, { kind: 'article', id }, blockId, mode, true, slide, page);
   }
 
   @Post('media/:id/pdf-visual')

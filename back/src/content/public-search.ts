@@ -1,5 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import { effectiveArticleDateSql } from './article-date.js';
+import { associationName } from '../community/association-identity.js';
 
 /**
  * Requêtes SQL de la liste et de la recherche publiques des articles.
@@ -61,11 +62,12 @@ const blocksText = Prisma.sql`(
   FROM article_blocks b WHERE b.version_id = v.id)`;
 
 /**
- * Libellé public de l'auteur (formatPublicName, profiles/public-name.ts), utilisé pour la recherche et
- * le tri. L'affichage reste calculé en TypeScript par formatPublicName ; un test vérifie l'accord des deux.
+ * Libellé public de l'auteur (articleSignatureLabel, profiles/public-name.ts), utilisé pour la recherche et
+ * le tri. L'affichage reste calculé en TypeScript par articleSignatureLabel ; un test vérifie l'accord des deux.
  * Une valeur vide est remplacée par « Utilisateur supprimé » (articleAuthorLabel côté navigateur).
  */
 export const authorLabelSql = Prisma.sql`COALESCE(NULLIF(CASE
+  WHEN v.author_name_format::text = 'ASSOCIATION' THEN ${associationName}
   WHEN p.user_id IS NULL THEN 'Utilisateur supprimé'
   WHEN COALESCE(v.author_name_format::text, 'FULL') = 'ADMIN' THEN 'Admin'
   WHEN COALESCE(v.author_name_format::text, 'FULL') = 'FULL' THEN p.first_name || ' ' || p.last_name

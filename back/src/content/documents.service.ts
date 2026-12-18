@@ -11,6 +11,7 @@ import { documentStorageDirectory, storedFilePath } from '../storage-paths.js';
 import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../stored-file.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog, lockMediaFolder } from './content.shared.js';
+import type { BlockOwner } from './content.shared.js';
 import { documentWorkerSocket } from '../config/runtime.module.js';
 import { DocumentPageLimitError, DocumentRejectedError, documentSizeLimit, isDocumentExtension, isTextDocument, textPreview, validatedDocument } from './document-input.js';
 import type { DocumentUpload } from './document-input.js';
@@ -40,7 +41,7 @@ export function documentListItem(media: Pick<Media, 'id' | 'name' | 'createdAt' 
   };
 }
 
-type DocumentReference = { articleId: string; blockId: string };
+type DocumentReference = { owner: BlockOwner; blockId: string };
 const maxAttempts = 3;
 // Valeur de last_error (40 caractères au plus) exposée au client pour expliquer l'échec de l'aperçu.
 const documentPageLimitFailure = 'too-many-pages';
@@ -122,9 +123,13 @@ export class DocumentsService implements OnModuleInit, OnModuleDestroy {
     const document = await this.prisma.documentMedia.findFirst({
       where: {
         mediaId, blockedAt: null, media: { type: 'DOCUMENT', format: 'DOCUMENT' },
-        ...(reference && { blocks: { some: { blockId: reference.blockId, block: {
+        // Le document doit figurer dans ce bloc : bloc d'un article publié ou de la page Association.
+        ...(reference?.owner.kind === 'article' && { blocks: { some: { blockId: reference.blockId, block: {
           type: 'DOCUMENT',
-          version: { kind: 'PUBLISHED', articleId: reference.articleId, article: { status: 'PUBLISHED' } },
+          version: { kind: 'PUBLISHED', articleId: reference.owner.id, article: { status: 'PUBLISHED' } },
+        } } } }),
+        ...(reference?.owner.kind === 'association' && { associationBlocks: { some: { blockId: reference.blockId, block: {
+          type: 'DOCUMENT',
         } } } }),
       },
       include: { media: true },
