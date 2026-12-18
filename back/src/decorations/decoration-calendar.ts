@@ -7,7 +7,7 @@
  */
 
 export const decorationThemeIds = [
-  'NOEL', 'SAINT_NICOLAS', 'NOUVEL_AN', 'SAINT_VALENTIN', 'CHANDELEUR', 'PAQUES', 'HALLOWEEN',
+  'NOEL', 'SAINT_NICOLAS', 'NOUVEL_AN', 'GALETTE_DES_ROIS', 'SAINT_VALENTIN', 'CHANDELEUR', 'PAQUES', 'HALLOWEEN',
   'FETE_NATIONALE', 'COMMEMORATION', 'TARTELETTES', 'PRINTEMPS', 'ETE', 'AUTOMNE', 'HIVER',
 ] as const;
 export type DecorationThemeId = (typeof decorationThemeIds)[number];
@@ -24,12 +24,14 @@ const withoutLogo = all.filter(placement => placement !== 'LOGO');
 
 /**
  * Emplacements réellement dessinés par chaque thème (miroir de front/src/decorations/themes.ts) et
- * présence d'animations. Commémorations n'a aucune animation : le thème reste sobre.
+ * présence d'animations. Commémorations n'a aucune animation : le thème reste sobre. Ce catalogue
+ * ne fixe aucune date : la période proposée pour un thème n'est qu'un préremplissage du formulaire.
  */
 export const decorationThemes: Record<DecorationThemeId, { name: string; placements: readonly DecorationPlacementId[]; animated: boolean }> = {
   NOEL: { name: 'Noël', placements: all, animated: true },
   SAINT_NICOLAS: { name: 'Saint-Nicolas', placements: all, animated: true },
   NOUVEL_AN: { name: 'Nouvel An', placements: withoutLogo, animated: true },
+  GALETTE_DES_ROIS: { name: 'Galette des rois', placements: all, animated: true },
   SAINT_VALENTIN: { name: 'Saint-Valentin', placements: withoutLogo, animated: true },
   CHANDELEUR: { name: 'Chandeleur', placements: withoutLogo, animated: true },
   PAQUES: { name: 'Pâques', placements: withoutLogo, animated: true },

@@ -121,6 +121,26 @@ describe.skipIf(!isolatedUrl)('Décorations événementielles sur PostgreSQL iso
     expect(logs).toBe(2);
   });
 
+  it('programme la Galette des rois sur ses six emplacements, puis la modifie et la désactive', async () => {
+    const all = ['NAVBAR', 'BANNER', 'CORNERS', 'BACKGROUND', 'FOOTER', 'LOGO'];
+    const id = (await create(once('GALETTE_DES_ROIS', '2027-01-02', '2027-01-15', {
+      message: 'Belle Épiphanie !', placements: all, animations: true,
+    })).expect(201)).body.id as string;
+    expect(await active()).toEqual({ decoration: null, nextChangeAt: '2027-01-01T23:00:00.000Z' });
+    now = new Date('2027-01-06T12:00:00Z');
+    expect((await active()).decoration).toEqual({
+      theme: 'GALETTE_DES_ROIS', message: 'Belle Épiphanie !', placements: all, animations: true,
+    });
+    // Un emplacement décoché et les animations coupées sont enregistrés tels quels.
+    await update(id, once('GALETTE_DES_ROIS', '2027-01-02', '2027-01-15', {
+      message: 'Belle Épiphanie !', placements: all.filter(placement => placement !== 'BACKGROUND'), animations: false,
+    })).expect(200);
+    expect((await active()).decoration).toMatchObject({ placements: ['NAVBAR', 'BANNER', 'CORNERS', 'FOOTER', 'LOGO'], animations: false });
+    await setState(id, false).expect(200);
+    expect((await active()).decoration).toBeNull();
+    expect((await as(api().get(admin)).expect(200)).body.schedules).toMatchObject([{ id, state: 'disabled' }]);
+  });
+
   it('expose une configuration minimale et suit les dates de Paris', async () => {
     const { body } = await create(once('NOEL', '2026-12-10', '2026-12-12', {
       message: 'Joyeux Noël !', placements: ['NAVBAR', 'LOGO'], animations: true,

@@ -1,6 +1,6 @@
 import { ContentInputError } from '../content/content-input.error.js';
 import { describe, expect, it } from 'vitest';
-import { activeRule, dayNumber, decorationThemes, findOverlap, isCivilDate, nextChangeDay, parisMidnight, parisToday } from './decoration-calendar.js';
+import { activeRule, dayNumber, decorationPlacementIds, decorationThemes, findOverlap, isCivilDate, nextChangeDay, parisMidnight, parisToday } from './decoration-calendar.js';
 import { decorationData, decorationMessage } from './decoration-input.js';
 import type { DecorationInput } from './decoration-input.js';
 
@@ -92,8 +92,9 @@ describe('validation des programmations', () => {
     expect(decorationMessage('')).toBe('');
   });
 
-  it('décrit les 14 thèmes et réserve Commémorations sans animation', () => {
-    expect(Object.keys(decorationThemes)).toHaveLength(14);
+  it('décrit les 15 thèmes et réserve Commémorations sans animation', () => {
+    expect(Object.keys(decorationThemes)).toHaveLength(15);
+    expect(decorationThemes.GALETTE_DES_ROIS).toMatchObject({ name: 'Galette des rois', placements: decorationPlacementIds });
     expect(Object.entries(decorationThemes).filter(([, theme]) => !theme.animated).map(([id]) => id)).toEqual(['COMMEMORATION']);
   });
 });

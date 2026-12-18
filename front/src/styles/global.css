@@ -678,6 +678,13 @@ html[data-theme-affichage='sombre'] {
   transform-origin: top center;
   animation-name: deco-procession-foot;
 }
+/* Galette des rois : balancement d'un pas sur deux, la reine en décalé du roi. */
+.deco-passage .deco-royal-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: deco-royal-sway 1.88s ease-in-out infinite alternate;
+}
+.deco-passage .deco-royal-sway-late { animation-delay: -0.94s; }
 .deco-passage .deco-procession-other-step { animation-delay: -0.46s; }
 .deco-passage .deco-passage-wing {
   transform-box: fill-box;
@@ -688,6 +695,7 @@ html[data-theme-affichage='sombre'] {
 .deco-passage-art[data-reverse] { animation-direction: reverse; }
 .deco-passage-art :is(img, svg) { width: 100%; height: auto; display: block; }
 .deco-passage[data-deco-theme='HALLOWEEN'] .deco-passage-art { width: clamp(8rem, 24vw, 18rem); }
+.deco-passage[data-deco-theme='GALETTE_DES_ROIS'] .deco-passage-art { width: clamp(7rem, 19vw, 14.5rem); }
 
 @keyframes deco-cross-screen {
   0% { transform: translate3d(-105%, 1.25rem, 0) rotate(-3deg); }
@@ -709,6 +717,10 @@ html[data-theme-affichage='sombre'] {
 @keyframes deco-procession-foot {
   from { transform: rotate(-6deg); }
   to { transform: rotate(6deg); }
+}
+@keyframes deco-royal-sway {
+  from { transform: rotate(-2deg); }
+  to { transform: rotate(2deg); }
 }
 
 /* Bond : le lapin s'élève dans la marge prévue au-dessus de lui (padding), jamais hors du couloir. */

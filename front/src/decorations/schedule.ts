@@ -30,11 +30,24 @@ export function formatPeriod(startDate: string, endDate: string | null) {
   return startDate === endDate ? `le ${frenchDate(startDate)}` : `du ${frenchDate(startDate)} au ${frenchDate(endDate)}`
 }
 
+/**
+ * Prochaine occurrence de la période suggérée d'un thème, à partir d'aujourd'hui : celle de
+ * l'année en cours si elle n'est pas terminée, sinon celle de l'année suivante. Une période déjà
+ * commencée démarre aujourd'hui. Sans suggestion, la programmation porte sur le jour même.
+ */
+export function suggestedPeriod(id: DecorationThemeId, today: string) {
+  const suggestion = decorationTheme(id)?.suggestedPeriod
+  if (!suggestion) return { startDate: today, endDate: today }
+  const year = Number(today.slice(0, 4)) + (`${today.slice(0, 4)}-${suggestion.end}` < today ? 1 : 0)
+  const startDate = `${year}-${suggestion.start}`
+  return { startDate: startDate < today ? today : startDate, endDate: `${year}-${suggestion.end}` }
+}
+
 export function initialForm(id: DecorationThemeId, today: string, immediate = false): ScheduleForm {
   const theme = decorationTheme(id)!
   return {
-    theme: id, message: '', placements: [...theme.defaults], animations: theme.animated,
-    mode: immediate ? 'IMMEDIATE' : 'SCHEDULED', startDate: today, endDate: today,
+    theme: id, message: '', placements: [...theme.placements], animations: theme.animated,
+    mode: immediate ? 'IMMEDIATE' : 'SCHEDULED', ...suggestedPeriod(id, today),
   }
 }
 
