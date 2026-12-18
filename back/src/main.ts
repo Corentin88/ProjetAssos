@@ -7,7 +7,8 @@ import { storageDirectories } from './storage-paths.js';
 import { assertStorageDirectory } from './stored-file.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // Corps brut conservé pour vérifier la signature des webhooks Resend (newsletter).
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   // Refuser de démarrer sur un volume dont un répertoire a été remplacé par un lien symbolique.
   for (const directory of storageDirectories(app.get(RuntimeConfig).avatarDirectory))
     await assertStorageDirectory(directory);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react'
 import { announceBrowserSession, ApiError, authErrorMessage, completePassword, login, register, requestPasswordReset, restoreSession, startGoogle, useAuthSession } from '../../lib/auth'
+import { NEWSLETTER_CASE, NEWSLETTER_CASE_AIDE, useNewsletterAvailable } from '../../lib/newsletter'
 import { articleStateAfterLogin, consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
 import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
 import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
@@ -31,6 +32,10 @@ export function Connexion() {
   const [email, setEmail] = useState('')
   const [motdepasse, setMotdepasse] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
+  // Choix facultatif appliqué seulement si Google crée un nouveau compte.
+  const [newsletterGoogle, setNewsletterGoogle] = useState(false)
+  // Case proposée seulement si les inscriptions à la newsletter sont ouvertes.
+  const newsletterOuverte = useNewsletterAvailable()
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [globalErreur, setGlobalErreur] = useState<string>()
 
@@ -100,7 +105,7 @@ export function Connexion() {
     setEnCours(true)
     try {
       if (readRecovery(retour?.accountId)) {
-        popup.current = openRecoveryGoogle(window => startGoogle(false, rememberMe, window), async result => {
+        popup.current = openRecoveryGoogle(window => startGoogle(false, rememberMe, window, newsletterGoogle && newsletterOuverte === true), async result => {
           popup.current = undefined
           setAttenteGoogle(false)
           if (result === 'ok') {
@@ -118,7 +123,7 @@ export function Connexion() {
       } else {
         memoriserRetourGoogle(retour?.from ? { from: retour.from, accountId: retour.accountId,
           articleFrom: retour.articleFrom, articlePrevious: retour.articlePrevious } : null)
-        await startGoogle(false, rememberMe)
+        await startGoogle(false, rememberMe, undefined, newsletterGoogle && newsletterOuverte === true)
       }
     } catch (error) {
       memoriserRetourGoogle(null)
@@ -228,6 +233,15 @@ export function Connexion() {
           </svg>
           Se connecter avec Google
         </button>
+        {newsletterOuverte ? (
+          <div>
+            <Checkbox id="co-newsletter-google" checked={newsletterGoogle} onChange={event => setNewsletterGoogle(event.target.checked)}
+              aria-describedby="co-newsletter-google-aide" label={NEWSLETTER_CASE} />
+            <p id="co-newsletter-google-aide" className="ml-9 mt-1 text-sm text-mist">
+              Pris en compte uniquement si la connexion Google crée votre compte. {NEWSLETTER_CASE_AIDE}
+            </p>
+          </div>
+        ) : null}
         {attenteGoogle && <div>
           <p role="status">Terminez la connexion dans la fenêtre Google. Votre rédaction reste dans cet onglet.</p>
           <Button size="petit" variant="blanc" onClick={() => {
@@ -268,6 +282,9 @@ export function Inscription() {
   const [valeurs, setValeurs] = useState({ prenom: '', nom: '', email: '', mdp: '', confirmation: '' })
   const [erreurs, setErreurs] = useState<Record<string, string>>({})
   const [cgv, setCgv] = useState(false)
+  // Case facultative, décochée par défaut : jamais d'abonnement implicite.
+  const [newsletter, setNewsletter] = useState(false)
+  const newsletterOuverte = useNewsletterAvailable()
   const [enCours, setEnCours] = useState(false)
 
   const set = (champ: string, val: string) => {
@@ -304,8 +321,9 @@ export function Inscription() {
     setErreurs({})
     setEnCours(true)
     try {
-      await register(valeurs.prenom, valeurs.nom, valeurs.email, valeurs.mdp)
-      toast('Votre compte est activé.')
+      const abonnement = newsletter && newsletterOuverte === true
+      await register(valeurs.prenom, valeurs.nom, valeurs.email, valeurs.mdp, abonnement)
+      toast(abonnement ? 'Votre compte est activé. Confirmez votre abonnement depuis l’e-mail reçu.' : 'Votre compte est activé.')
       navigate('/mon-compte')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -384,6 +402,14 @@ export function Inscription() {
             </p>
           ) : null}
         </div>
+
+        {newsletterOuverte ? (
+          <div>
+            <Checkbox id="in-newsletter" checked={newsletter} onChange={event => setNewsletter(event.target.checked)}
+              aria-describedby="in-newsletter-aide" label={NEWSLETTER_CASE} />
+            <p id="in-newsletter-aide" className="ml-9 mt-1 text-sm text-mist">{NEWSLETTER_CASE_AIDE}</p>
+          </div>
+        ) : null}
 
         <div>
           <Button type="submit" disabled={enCours} className="w-full">

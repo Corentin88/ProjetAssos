@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { Bell, MessageSquare, ShieldCheck, Trash2, UserCircle } from 'lucide-react'
+import { Bell, Mail, MessageSquare, ShieldCheck, Trash2, UserCircle } from 'lucide-react'
 import { useCurrentUser } from '../../lib/auth'
 import { useNotifications } from '../../lib/community'
 import { RequireAuth } from '../../components/layout/guards'
@@ -7,12 +7,13 @@ import { formatDate, formatMoisAnnee } from '../../lib/format'
 import { Avatar } from '../../components/ui/misc'
 
 /** « Mon compte » (§13) : profil, sécurité/connexion, mes commentaires,
- *  notifications, suppression du compte */
+ *  notifications, newsletter, suppression du compte */
 const SECTIONS = [
   { to: '/mon-compte', label: 'Profil', icon: UserCircle, fin: true },
   { to: '/mon-compte/securite', label: 'Sécurité et connexion', icon: ShieldCheck },
   { to: '/mon-compte/mes-commentaires', label: 'Mes commentaires', icon: MessageSquare },
   { to: '/mon-compte/notifications', label: 'Notifications', icon: Bell },
+  { to: '/mon-compte/newsletter', label: 'Newsletter', icon: Mail },
   { to: '/mon-compte/supprimer', label: 'Supprimer mon compte', icon: Trash2, danger: true },
 ]
 

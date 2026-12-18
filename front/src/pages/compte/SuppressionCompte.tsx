@@ -30,6 +30,7 @@ export function SuppressionCompte() {
           <ul className="flex list-disc flex-col gap-1 pl-5">
             <li>Vos données personnelles et vos identifiants de connexion seront supprimés.</li>
             <li>Vous ne pourrez plus vous connecter.</li>
+            <li>Votre abonnement à la newsletter rattaché au compte sera résilié.</li>
             <li>
               Vos commentaires et réponses seront conservés pour préserver les discussions :
               leur auteur deviendra « Utilisateur supprimé ».

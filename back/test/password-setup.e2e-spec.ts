@@ -9,6 +9,7 @@ import type { App } from 'supertest/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountToken, Prisma, User } from '../generated/prisma/client.js';
 import { AccountLinksService } from '../src/auth/account-links.service.js';
+import { NewsletterSubscriptionsService } from '../src/newsletter/newsletter-subscriptions.service.js';
 import { AuthController } from '../src/auth/auth.controller.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { GoogleService } from '../src/auth/google.service.js';
@@ -285,6 +286,7 @@ describe('Premier mot de passe sur un compte Google (e2e)', () => {
         },
         { provide: PrismaService, useValue: database.prisma },
         { provide: AccountLinksService, useValue: mail },
+        { provide: NewsletterSubscriptionsService, useValue: { requestAfterSignup: vi.fn() } },
         { provide: SessionService, useValue: memorySessions() },
         {
           provide: JwtService,

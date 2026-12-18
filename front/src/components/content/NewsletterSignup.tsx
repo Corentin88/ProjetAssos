@@ -1,0 +1,98 @@
+import { useId, useState } from 'react'
+import { Mail, Send } from 'lucide-react'
+import { ApiError, authErrorMessage } from '../../lib/auth'
+import {
+  NEWSLETTER_DEMANDE_ENREGISTREE, NEWSLETTER_DESABONNEMENT, NEWSLETTER_INVITATION, NEWSLETTER_INVITATION_COURTE, subscribeNewsletter,
+} from '../../lib/newsletter'
+import { validateEmail } from '../../hooks/common'
+
+/**
+ * Abonnement à la newsletter sans compte (double opt-in) : seule l'adresse e-mail est demandée.
+ * Composant unique, utilisé en bas de l'accueil (variante claire) et dans le pied de page (sombre).
+ * La variante sombre est compacte : elle s'insère dans la première colonne du pied de page, sous le
+ * titre de l'association (d'où un titre de niveau 3), avec le texte court et un formulaire empilé.
+ * Le message de réussite est identique que l'adresse soit nouvelle ou déjà abonnée.
+ */
+export function NewsletterSignup({ variant = 'clair', title = 'Newsletter' }: { variant?: 'clair' | 'sombre'; title?: string }) {
+  const id = useId()
+  const [email, setEmail] = useState('')
+  const [erreur, setErreur] = useState('')
+  const [message, setMessage] = useState('')
+  const [enCours, setEnCours] = useState(false)
+  const sombre = variant === 'sombre'
+
+  const soumettre = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (enCours) return
+    const invalide = validateEmail(email)
+    if (invalide) {
+      setErreur(invalide)
+      setMessage('')
+      event.currentTarget.querySelector('input')?.focus()
+      return
+    }
+    setErreur('')
+    setEnCours(true)
+    try {
+      await subscribeNewsletter(email.trim())
+      setMessage(NEWSLETTER_DEMANDE_ENREGISTREE)
+      setEmail('')
+    } catch (error) {
+      setErreur(error instanceof ApiError && error.status === 503
+        ? 'L’abonnement est momentanément indisponible. Réessayez plus tard.'
+        : authErrorMessage(error))
+    } finally {
+      setEnCours(false)
+    }
+  }
+
+  const champ = `${id}-email`
+  const Titre = sombre ? 'h3' : 'h2'
+  return (
+    <section aria-labelledby={`${id}-titre`} className={sombre
+      ? 'mt-4 max-w-md'
+      : 'rounded-2xl border border-line bg-white px-5 py-6 sm:px-7'}>
+      <Titre id={`${id}-titre`} className={`flex items-center gap-2 font-bold ${sombre ? 'text-base' : 'text-2xl text-forest'}`}>
+        <Mail aria-hidden="true" className="h-5 w-5 shrink-0" />
+        {title}
+      </Titre>
+      <p id={`${id}-aide`} className={sombre ? 'mt-1 text-base text-white/85' : 'mt-2 max-w-2xl text-base text-bark'}>
+        {sombre ? <>{NEWSLETTER_INVITATION_COURTE} {NEWSLETTER_DESABONNEMENT}</> : NEWSLETTER_INVITATION}
+      </p>
+      <form onSubmit={soumettre} noValidate aria-label={title} className={sombre
+        ? 'mt-3 flex flex-wrap items-end gap-2'
+        : 'mt-4 flex flex-col gap-3 sm:flex-row sm:items-start'}>
+        <div className={sombre ? 'min-w-0 flex-[1_1_12rem]' : 'flex-1'}>
+          <label htmlFor={champ} className={`mb-1 block font-bold ${sombre ? 'text-white' : ''}`}>Votre adresse e-mail</label>
+          <input
+            id={champ}
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            maxLength={254}
+            value={email}
+            onChange={event => {
+              setEmail(event.target.value)
+              setErreur('')
+            }}
+            aria-invalid={erreur ? true : undefined}
+            aria-describedby={`${id}-aide${erreur ? ` ${id}-erreur` : ''}`}
+            className={`w-full rounded-xl border bg-white px-4 text-[1.0625rem] text-bark ${sombre ? 'min-h-[44px] py-2' : 'min-h-[48px] py-3'} ${erreur ? 'border-brique' : 'border-controle focus:border-forest'}`}
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={enCours}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 font-bold disabled:opacity-60 ${sombre
+            ? 'min-h-[44px] shrink-0 border border-white/60 bg-forest text-white hover:bg-forest-light'
+            : 'min-h-[48px] bg-forest text-white hover:bg-forest-light sm:mt-7'}`}
+        >
+          <Send aria-hidden="true" className="h-5 w-5" />
+          {enCours ? 'Envoi…' : 'M’abonner'}
+        </button>
+      </form>
+      {erreur && <p id={`${id}-erreur`} role="alert" className="mt-3 rounded-lg bg-brique-pale px-3 py-2 font-bold text-brique">{erreur}</p>}
+      <p role="status" className={`mt-3 empty:hidden ${sombre ? 'text-white' : 'font-bold text-forest'}`}>{message}</p>
+    </section>
+  )
+}

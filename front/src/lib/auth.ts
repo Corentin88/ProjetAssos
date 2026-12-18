@@ -278,9 +278,9 @@ export async function continueSession() {
   window.dispatchEvent(new Event(sessionTimingEvent))
 }
 
-export function register(firstName: string, lastName: string, email: string, password: string) {
+export function register(firstName: string, lastName: string, email: string, password: string, newsletter = false) {
   return locked(async () => {
-    const user = await accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password }))
+    const user = await accept(await request<Access>('/auth/register', 'POST', { firstName, lastName, email, password, newsletter }))
     announceBrowserSession('login')
     return user
   })
@@ -385,11 +385,12 @@ export async function deleteOwnAccount() {
   if (snapshot.user?.id === userId) clearSession()
 }
 
-export async function startGoogle(link = false, rememberMe = false, popup?: Window) {
+/** `newsletter` n'est pris en compte par l'API que si la connexion Google crée un nouveau compte. */
+export async function startGoogle(link = false, rememberMe = false, popup?: Window, newsletter = false) {
   try {
     const { authorizationUrl } = link
       ? await protectedRequest<{ authorizationUrl: string }>('/auth/google/link', 'POST')
-      : await request<{ authorizationUrl: string }>('/auth/google/start', 'POST', { rememberMe })
+      : await request<{ authorizationUrl: string }>('/auth/google/start', 'POST', { rememberMe, newsletter })
     const url = new URL(authorizationUrl)
     if (url.origin !== 'https://accounts.google.com') throw new Error()
     if (popup) popup.location.replace(url.href)

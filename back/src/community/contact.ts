@@ -35,8 +35,9 @@ import {
   RoleGuard,
   Roles,
 } from '../auth/access.guard.js';
-import { AccountLinksService } from '../auth/account-links.service.js';
-import type { ContactDelivery } from '../auth/account-links.service.js';
+import { brandedHtml } from '../mail/mail-layout.js';
+import { MailService } from '../mail/mail.service.js';
+import type { ContactDelivery } from '../mail/mail.service.js';
 import { lockUser, SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
 import { lockAdmin } from '../auth/admin-lock.js';
@@ -105,6 +106,19 @@ function present(item: ContactMessage & { replies: ContactReplySummary[] }) {
   };
 }
 
+/**
+ * Version HTML d'une réponse de contact : le texte de l'administrateur, échappé, paragraphes et retours à
+ * la ligne conservés, dans le gabarit commun. La version texte envoyée reste exactement ce texte.
+ */
+export function contactReplyHtml(text: string, logoUrl: string) {
+  return brandedHtml({
+    title: 'Réponse à votre message',
+    preheader: text.slice(0, 120),
+    logoUrl,
+    paragraphs: text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean),
+  });
+}
+
 @Controller('contact')
 export class ContactController {
   constructor(private readonly prisma: PrismaService) {}
@@ -145,7 +159,7 @@ export class AdminContactController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
-    private readonly mail: AccountLinksService,
+    private readonly mail: MailService,
   ) {}
 
   @Get()
@@ -267,7 +281,7 @@ export class AdminContactController {
     // Le Message-Id dérive de operationId : en cas de doute, il permet de retrouver le courriel chez le relais.
     const { email, subject } = reservation.recipient;
     const status = await this.mail.sendContactReply(
-      email, `Re: ${subject.replace(/[\r\n]/g, ' ')}`, text, reservation.reply.smtpMessageId,
+      email, `Re: ${subject.replace(/[\r\n]/g, ' ')}`, text, reservation.reply.smtpMessageId, contactReplyHtml(text, this.mail.logoUrl),
     ).catch((): ContactDelivery => 'UNCERTAIN');
     try {
       const reply = await this.prisma.$transaction(async tx => {

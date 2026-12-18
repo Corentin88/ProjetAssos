@@ -13,6 +13,7 @@ import { articleSignatureLabel, formatPublicName } from '../profiles/public-name
 import { associationName } from '../community/association-identity.js';
 import { SessionService } from '../auth/session.service.js';
 import type { Principal } from '../auth/session.service.js';
+import { queueNewsletterAnnouncement } from '../newsletter/newsletter-accounts.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import {
   AdminArticlesQuery,
@@ -514,7 +515,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
             (article.status === 'PUBLISHED' && !working)
           )
             throw new ConflictException();
-          await this.promote(tx, article, actor.userId);
+          await this.promote(tx, article, actor.userId, undefined, true);
           break;
         case 'schedule': {
           if (!['DRAFT', 'SCHEDULED'].includes(article.status))
@@ -658,6 +659,8 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
     article: StoredArticle,
     actor: string | null,
     date = article.publishedAt ?? new Date(),
+    /** Publication manuelle ou programmée : seule une première publication annonce l'article. */
+    announce = false,
   ) {
     const working = article.versions.find(
       (version) => version.kind === 'WORKING',
@@ -682,6 +685,11 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
       where: { id: article.id },
       data: { status: 'PUBLISHED', scheduledAt: null, publishedAt: date },
     });
+    // Première publication = aucune version publique antérieure. Republication, nouvelle version,
+    // restauration et archives importées (déjà publiées) n'ajoutent jamais de campagne. La campagne
+    // est créée dans la même transaction que la publication ; Resend n'est appelé qu'après, par le worker.
+    if (announce && !previous)
+      await queueNewsletterAnnouncement(tx, article.id, (working ?? previous)!.title);
     await contentLog(
       tx,
       actor,
@@ -755,7 +763,7 @@ export class ArticlesService implements OnModuleInit, OnModuleDestroy {
             AND scheduled_at <= statement_timestamp() FOR UPDATE SKIP LOCKED
           `;
           if (locked.length)
-            await this.promote(tx, await this.find(tx, id), null, new Date());
+            await this.promote(tx, await this.find(tx, id), null, new Date(), true);
         });
         const attempts = this.publishFailures.get(id);
         if (attempts) {

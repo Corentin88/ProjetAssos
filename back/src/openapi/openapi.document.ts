@@ -102,6 +102,7 @@ export function collectRoutes(app: INestApplication) {
 const quotas: Record<string, string> = {
   AuthRateGuard: '30 requêtes par minute et par adresse IP pour les routes d’authentification sensibles',
   RegistrationRateGuard: '6 inscriptions par minute et par adresse IP, et 16 toutes les 5 secondes au total',
+  NewsletterRateGuard: '5 requêtes par minute et par adresse IP, et 60 par minute au total',
   TrafficRateGuard: '30 mesures par minute et par adresse IP, et 600 par minute au total',
 };
 export const knownGuards = new Set(['AccessGuard', 'RoleGuard', 'BrowserOriginGuard', ...Object.keys(quotas)]);

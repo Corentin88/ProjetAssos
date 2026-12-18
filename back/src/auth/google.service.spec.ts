@@ -7,6 +7,7 @@ import type { RuntimeConfig } from '../config/runtime.module.js';
 import type { PrismaService } from '../prisma/prisma.module.js';
 import { GoogleAccountAlreadyLinkedError } from './google-account-already-linked.error.js';
 import { GoogleService } from './google.service.js';
+import type { NewsletterSubscriptionsService } from '../newsletter/newsletter-subscriptions.service.js';
 import type { SessionService } from './session.service.js';
 
 const userId = '00000000-0000-4000-a000-000000000001';
@@ -60,6 +61,7 @@ function fixture(currentGoogleId: string | null = null) {
     notification: { create: vi.fn() },
   };
   const assertLive = vi.fn();
+  const newsletter = { subscribeAfterVerifiedSignup: vi.fn() };
   const prisma = {
     $transaction: (run: (client: typeof tx) => unknown) => run(tx),
   };
@@ -70,8 +72,9 @@ function fixture(currentGoogleId: string | null = null) {
       verifyAsync: vi.fn().mockResolvedValue(workflow),
     } as unknown as JwtService,
     { assertLive } as unknown as SessionService,
+    newsletter as unknown as NewsletterSubscriptionsService,
   );
-  return { service, tx, assertLive, tokenExchange };
+  return { service, tx, assertLive, tokenExchange, newsletter };
 }
 
 describe('GoogleService · association', () => {
@@ -138,5 +141,45 @@ describe('GoogleService · association', () => {
       service.finish('cookie', 'code', 'x'.repeat(43)),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(tokenExchange).not.toHaveBeenCalled();
+  });
+});
+
+describe('GoogleService · newsletter à la création du compte', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // Parcours de création : pas de session (sub/sid absents), aucun compte existant.
+  function creation(newsletterChoice: boolean | undefined) {
+    const { service, tx, newsletter } = fixture();
+    const verifyAsync = (service as unknown as { jwt: { verifyAsync: ReturnType<typeof vi.fn> } }).jwt.verifyAsync;
+    verifyAsync.mockResolvedValue({ state, nonce: 'nonce', verifier: 'verifier', ...(newsletterChoice !== undefined && { newsletter: newsletterChoice }) });
+    const create = vi.fn().mockResolvedValue({ id: 'nouveau-compte' });
+    const sessions = { create: vi.fn().mockResolvedValue({ session: 'ouverte' }) };
+    Object.assign(tx.user, { create });
+    (service as unknown as { sessions: unknown }).sessions = sessions;
+    return { service, newsletter, create };
+  }
+
+  it('n’abonne jamais sans la case', async () => {
+    const { service, newsletter, create } = creation(undefined);
+    await expect(service.finish('cookie', 'code', state)).resolves.toEqual({ session: 'ouverte' });
+    expect(create).toHaveBeenCalledOnce();
+    expect(newsletter.subscribeAfterVerifiedSignup).not.toHaveBeenCalled();
+  });
+
+  it('demande l’abonnement de l’adresse vérifiée par Google, après la création du compte', async () => {
+    const { service, newsletter, create } = creation(true);
+    await expect(service.finish('cookie', 'code', state)).resolves.toEqual({ session: 'ouverte' });
+    expect(newsletter.subscribeAfterVerifiedSignup).toHaveBeenCalledWith('nouveau-compte', 'membre@example.test');
+    expect(create.mock.invocationCallOrder[0]).toBeLessThan(newsletter.subscribeAfterVerifiedSignup.mock.invocationCallOrder[0]);
+  });
+
+  it('transmet le choix dans le cookie signé du parcours', async () => {
+    const { service } = fixture();
+    const signAsync = vi.fn().mockResolvedValue('cookie');
+    (service as unknown as { jwt: unknown }).jwt = { signAsync };
+    await service.start(undefined, false, true);
+    expect(signAsync.mock.calls[0][0]).toMatchObject({ rememberMe: false, newsletter: true });
+    await service.start(undefined, false, false);
+    expect(signAsync.mock.calls[1][0]).not.toHaveProperty('newsletter');
   });
 });

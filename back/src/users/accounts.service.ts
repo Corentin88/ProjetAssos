@@ -37,6 +37,7 @@ import {
 
 import { presentAvatar, profileFields } from '../profiles/profile-avatar.js';
 import { containsText, pageWindow, searchTerms } from '../pagination.js';
+import { detachOnEmailChange, unsubscribeOnAccountDeletion } from '../newsletter/newsletter-accounts.js';
 import { lockAdvisory } from '../prisma/advisory-locks.js';
 import { RetryLaterError } from '../retry-later.error.js';
 
@@ -386,6 +387,8 @@ export class AccountsService {
         where: { id: accountToken.userId },
         data: { email: accountToken.newEmail },
       });
+      // L'abonnement newsletter reste sur l'ancienne adresse : jamais de transfert automatique.
+      await detachOnEmailChange(tx, accountToken.userId);
       await tx.accountToken.updateMany({
         where: {
           userId: accountToken.userId,
@@ -668,6 +671,8 @@ export class AccountsService {
       });
       if (admin)
         await this.log(tx, actor.userId, null, 'DELETE', 'Compte supprimé.');
+      // L'abonnement newsletter rattaché est désabonné avant la suppression (retrait du segment Resend).
+      await unsubscribeOnAccountDeletion(tx, userId);
       // Les FK préservent les discussions et effacent les identifiants ainsi que les sessions.
       await tx.user.delete({ where: { id: userId } });
       return removeAvatarRecord(tx, user.profile?.avatarMediaId);

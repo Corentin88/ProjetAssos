@@ -45,6 +45,8 @@ const Securite = lazy(() => loadCompte().then(module => ({ default: module.Secur
 const MesCommentaires = lazy(() => loadCompte().then(module => ({ default: module.MesCommentaires })))
 const NotificationsPage = lazy(() => loadCompte().then(module => ({ default: module.NotificationsPage })))
 const SuppressionCompte = lazy(() => loadCompte().then(module => ({ default: module.SuppressionCompte })))
+const NewsletterCompte = lazy(() => loadCompte().then(module => ({ default: module.NewsletterCompte })))
+const NewsletterConfirmation = lazy(() => import('./pages/public/NewsletterConfirmation').then(module => ({ default: module.NewsletterConfirmation })))
 
 const ArticleDetail = lazy(() => import('./pages/public/ArticleDetail').then(module => ({ default: module.ArticleDetail })))
 
@@ -66,6 +68,7 @@ const AssociationAdmin = lazy(() => import('./pages/admin/AssociationAdmin').the
 const AccueilAdmin = lazy(() => import('./pages/admin/AccueilAdmin').then(module => ({ default: module.AccueilAdmin })))
 const StatistiquesAdmin = lazy(() => import('./pages/admin/StatistiquesAdmin').then(module => ({ default: module.StatistiquesAdmin })))
 const DecorationsAdmin = lazy(() => import('./pages/admin/DecorationsAdmin').then(module => ({ default: module.DecorationsAdmin })))
+const NewsletterAdmin = lazy(() => import('./pages/admin/NewsletterAdmin').then(module => ({ default: module.NewsletterAdmin })))
 const JournalAdmin = lazy(() => import('./pages/admin/JournalAdmin').then(module => ({ default: module.JournalAdmin })))
 
 /** Actualités : la première page de résultats est attendue avec les données communes. */
@@ -155,6 +158,7 @@ export default function App() {
             <Route path="/inscription" element={<Inscription />} />
             <Route path="/mot-de-passe-oublie" element={<MotDePasseOublie />} />
             <Route path="/reinitialiser-mot-de-passe" element={<ConfirmerMotDePasse />} />
+            <Route path="/newsletter/confirmer" element={<NewsletterConfirmation />} />
             <Route path="/definir-mot-de-passe" element={<ConfirmerMotDePasse premierMotDePasse />} />
 
             {/* Profils publics (§14, §15) — réservés aux utilisateurs connectés */}
@@ -186,6 +190,7 @@ export default function App() {
               <Route path="securite" element={<Securite />} />
               <Route path="mes-commentaires" element={<MesCommentaires />} />
               <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="newsletter" element={<NewsletterCompte />} />
               <Route path="supprimer" element={<SuppressionCompte />} />
             </Route>
 
@@ -215,6 +220,7 @@ export default function App() {
             <Route path="utilisateurs" element={<UtilisateursAdmin />} />
             <Route path="utilisateurs/:id" element={<UtilisateurDetail />} />
             <Route path="messages" element={<MessagesAdmin />} />
+            <Route path="newsletter" element={<NewsletterAdmin />} />
             <Route path="association" element={<AssociationAdmin />} />
             <Route path="accueil" element={<AccueilAdmin />} />
             <Route path="decorations" element={<DecorationsAdmin />} />

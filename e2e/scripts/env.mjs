@@ -156,6 +156,14 @@ const commands = {
     });
   },
 
+  /**
+   * Aperçu de tous les courriels dans le Mailpit isolé : modèles réels de l'application,
+   * articles déjà présents (lecture seule), adresse fictive, aucun appel à Resend.
+   */
+  async 'mail-preview'(args) {
+    compose(readState(), ['exec', '-T', 'back', 'node', 'dist/src/mail-preview.js', ...args]);
+  },
+
   async stop() {
     compose(readState(), ['stop']);
   },

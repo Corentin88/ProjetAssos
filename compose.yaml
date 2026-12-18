@@ -90,6 +90,18 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Simulation par défaut en développement (aucun appel à Resend). Jamais transmise en production.
+      NEWSLETTER_SIMULATION: ${NEWSLETTER_SIMULATION:-true}
+      NEWSLETTER_ENABLED: ${NEWSLETTER_ENABLED:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_SEGMENT_ID: ${RESEND_SEGMENT_ID:-}
+      RESEND_TOPIC_ID: ${RESEND_TOPIC_ID:-}
+      RESEND_DEDICATED_ACCOUNT: ${RESEND_DEDICATED_ACCOUNT:-}
+      NEWSLETTER_FROM_EMAIL: ${NEWSLETTER_FROM_EMAIL:-}
+      NEWSLETTER_FROM_NAME: ${NEWSLETTER_FROM_NAME:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS: ${NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS:-}
+      RESEND_API_URL: ${RESEND_API_URL:-}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_FIRST_NAME: ${BOOTSTRAP_ADMIN_FIRST_NAME:-}
       BOOTSTRAP_ADMIN_LAST_NAME: ${BOOTSTRAP_ADMIN_LAST_NAME:-}
@@ -108,6 +120,20 @@ services:
           nocopy: true
       - document_worker_socket:/run/document-worker:ro
     group_add: ["10001"]
+
+  # Capture locale des courriels (facultative) : rien ne sort, interface sur http://127.0.0.1:8025.
+  # Démarrage à la demande : docker compose --profile mail up -d mailpit, avec SMTP_URL=smtp://mailpit:1025.
+  # Même image que l'environnement E2E ; SMTP joignable seulement depuis le réseau Compose.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    profiles: [mail]
+    restart: "no"
+    environment:
+      MP_DISABLE_VERSION_CHECK: "true"
+      MP_BLOCK_REMOTE_CSS_AND_FONTS: "true"
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:8025:8025"
 
 volumes:
   pdf_socket:

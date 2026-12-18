@@ -15,6 +15,9 @@ x-e2e-back-environment: &e2e-back-environment
   MAIL_FROM: ProjetAssos E2E <ne-pas-repondre@projetassos.test>
   GOOGLE_CLIENT_ID: ""
   GOOGLE_CLIENT_SECRET: ""
+  # Newsletter simulée : parcours complets sans aucun appel à Resend (le réseau est interne de toute façon).
+  NEWSLETTER_SIMULATION: "true"
+  NEWSLETTER_ENABLED: "false"
   # Autorité de test générée par le service mail-tls : STARTTLS reste exigé comme en production.
   NODE_EXTRA_CA_CERTS: /run/e2e-tls/ca.pem
 

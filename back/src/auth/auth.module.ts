@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { RuntimeConfig } from '../config/runtime.module.js';
+import { MailModule } from '../mail/mail.service.js';
+import { NewsletterCoreModule } from '../newsletter/newsletter-subscriptions.service.js';
 import { AccountsService } from '../users/accounts.service.js';
 import {
   AccessGuard,
@@ -17,6 +19,8 @@ import { SessionService } from './session.service.js';
 
 @Module({
   imports: [
+    MailModule,
+    NewsletterCoreModule,
     JwtModule.registerAsync({
       inject: [RuntimeConfig],
       useFactory: (config: RuntimeConfig) => ({
@@ -40,6 +44,7 @@ import { SessionService } from './session.service.js';
     RegistrationRateGuard,
   ],
   exports: [
+    MailModule,
     AccountLinksService,
     AccountsService,
     SessionService,
