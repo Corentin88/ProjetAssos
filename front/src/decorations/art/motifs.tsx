@@ -469,3 +469,44 @@ export function RibbonBow({ x = 0, y = 0, s = 1, r = 0, color = '#b74b68' }: Col
     <ellipse rx="2.6" ry="2.4" fill="#db849a" />
   </g>
 }
+
+/** Rosace rayée au couteau sur le dessus de la galette : arcs courbes du centre vers le bord. */
+const galetteScoring = Array.from({ length: 10 }, (_, index) => {
+  const angle = (index / 10) * Math.PI * 2
+  const bend = angle + 0.55
+  return `M0 0Q${(Math.cos(bend) * 5.5).toFixed(2)} ${(Math.sin(bend) * 2.6).toFixed(2)} `
+    + `${(Math.cos(angle) * 9.2).toFixed(2)} ${(Math.sin(angle) * 4.4).toFixed(2)}`
+}).join('')
+
+/** Galette des rois vue de biais : tranche feuilletée, dessus doré et rosace. */
+export function Galette({ x = 0, y = 0, s = 1, r = 0 }: P) {
+  return <g transform={at(x, y, s, r)} strokeLinejoin="round" strokeLinecap="round">
+    <path d="M-12 0V2.6A12 6 0 0 0 12 2.6V0Z" fill="#c98b36" stroke="#8f5a1c" strokeWidth={0.6} />
+    <path d="M-11.4 2.2A12 6 0 0 0 11.4 2.2" fill="none" stroke="#f2cf86" strokeWidth={0.5} strokeDasharray="1.6 1.1" />
+    <ellipse rx={12} ry={6} fill="#e7b45a" stroke="#8f5a1c" strokeWidth={0.7} />
+    <ellipse rx={9.8} ry={4.7} fill="#efc46c" />
+    <path d={galetteScoring} fill="none" stroke="#b37628" strokeWidth={0.55} opacity={0.85} />
+    <path d="M-7.4-2.8Q-4.2-4.4-0.8-4.3" fill="none" stroke="#fff3cf" strokeWidth={0.9} opacity={0.7} />
+  </g>
+}
+
+/** Couronne des rois en carton doré : cinq pointes ornées de pierres et bandeau serti. */
+export function KingCrown({ x = 0, y = 0, s = 1, r = 0 }: P) {
+  const tips = [[-11, -5, red], [-5.5, -8, blue], [0, -10, red], [5.5, -8, blue], [11, -5, red]] as const
+  return <g transform={at(x, y, s, r)} strokeLinejoin="round">
+    <path d="M-11 7V-5L-8.25-0.5-5.5-8-2.75-0.5 0-10 2.75-0.5 5.5-8 8.25-0.5 11-5V7Z" fill={gold} stroke={goldDark} strokeWidth={0.8} />
+    <path d="M-11 3H11V7H-11Z" fill="#ebc663" stroke={goldDark} strokeWidth={0.7} />
+    {tips.map(([cx, cy, color]) => <circle key={cx} cx={cx} cy={cy} r={1.3} fill={color} stroke={goldDark} strokeWidth={0.4} />)}
+    <ellipse cx={-6} cy={5} rx={1.5} ry={1.1} fill={red} /><ellipse cy={5} rx={1.5} ry={1.1} fill="#2f8a5b" /><ellipse cx={6} cy={5} rx={1.5} ry={1.1} fill={blue} />
+    <path d="M-8.5-1.5-5.5-6.4" stroke="#fff3cf" strokeWidth={0.7} strokeLinecap="round" opacity={0.7} />
+  </g>
+}
+
+/** Fève en porcelaine émaillée, ornée d'une petite étoile peinte. */
+export function Feve({ x = 0, y = 0, s = 1, r = 0 }: P) {
+  return <g transform={at(x, y, s, r)} strokeLinejoin="round">
+    <path d="M-6-3C-6-8 2-8.5 5.5-5.5S8 3 3 4.8C0 5.8-1.5 3.4-3.6 3.6S-6 1.5-6-3Z" fill="#f7f0e3" stroke="#8a7a66" strokeWidth={0.7} />
+    <path d={starPath(2.6)} transform="translate(0.6 -1.6)" fill={blue} />
+    <path d="M-4.2-4.2Q-2.6-6.4 0.4-6.6" fill="none" stroke="#fff" strokeWidth={0.8} strokeLinecap="round" opacity={0.9} />
+  </g>
+}
