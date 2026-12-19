@@ -25,7 +25,7 @@ test.describe('Newsletter', () => {
     await page.goto('/#/');
     const footer = page.getByRole('contentinfo');
     const signup = footer.getByRole('region', { name: 'Newsletter' });
-    await expect(signup.getByText('Recevez un e-mail à chaque nouvel article. Désabonnement à tout moment.')).toBeVisible();
+    await expect(signup.getByText('Recevez les nouvelles publications par e-mail. Désabonnement à tout moment.')).toBeVisible();
     await audit(page, testInfo, 'accueil avec formulaire newsletter');
 
     // Validation côté client, sans requête.
@@ -88,7 +88,7 @@ test.describe('Newsletter', () => {
     const form = page.getByRole('form', { name: 'Formulaire d\'inscription' });
     const caseNewsletter = form.getByRole('checkbox', { name: 'Je souhaite recevoir la newsletter du CAPSC d’Arches.' });
     await expect(caseNewsletter).not.toBeChecked();
-    await expect(form.getByText('Recevez un e-mail à chaque publication d’un nouvel article. Vous pourrez vous désabonner à tout moment depuis votre compte ou depuis les e-mails reçus.')).toBeVisible();
+    await expect(form.getByText('Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Vous pourrez vous désabonner à tout moment depuis votre compte ou depuis les e-mails reçus.')).toBeVisible();
     const password = `Newsletter-${uniqueSuffix()}-Aa1`;
     await form.getByRole('textbox', { name: /^Prénom/ }).fill('Nina');
     await form.getByRole('textbox', { name: /^Nom/ }).fill('Abonnée');
@@ -121,7 +121,7 @@ test.describe('Newsletter', () => {
     // Audit en haut de page, comme la recette d'accessibilité : après défilement, l'en-tête collant
     // recouvre des liens du pied de page et fausse la règle target-size.
     await audit(page, testInfo, 'accueil mobile');
-    for (const region of [page.getByRole('main').getByRole('region', { name: 'Recevoir les nouveaux articles' }),
+    for (const region of [page.getByRole('main').getByRole('region', { name: 'Recevoir les nouvelles publications' }),
       page.getByRole('contentinfo').getByRole('region', { name: 'Newsletter' })]) {
       await region.scrollIntoViewIfNeeded();
       const button = region.getByRole('button', { name: 'M’abonner' });
