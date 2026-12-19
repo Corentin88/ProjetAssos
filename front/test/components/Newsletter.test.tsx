@@ -37,7 +37,7 @@ describe('Formulaire d’abonnement public', () => {
 
   it('affiche le texte validé et ne demande que l’adresse', () => {
     render(<NewsletterSignup />)
-    expect(screen.getByText('Recevez un e-mail à chaque publication d’un nouvel article du CAPSC d’Arches. Vous pourrez vous désabonner à tout moment.')).toBeTruthy()
+    expect(screen.getByText('Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Désabonnement à tout moment.')).toBeTruthy()
     expect(screen.getAllByRole('textbox')).toHaveLength(1)
     expect(screen.getByLabelText('Votre adresse e-mail').getAttribute('autocomplete')).toBe('email')
   })
@@ -45,7 +45,7 @@ describe('Formulaire d’abonnement public', () => {
   it('affiche la version compacte du pied de page, titrée au niveau 3', () => {
     render(<NewsletterSignup variant="sombre" />)
     expect(screen.getByRole('heading', { level: 3, name: 'Newsletter' })).toBeTruthy()
-    expect(screen.getByText('Recevez un e-mail à chaque nouvel article. Désabonnement à tout moment.')).toBeTruthy()
+    expect(screen.getByText('Recevez les nouvelles publications par e-mail. Désabonnement à tout moment.')).toBeTruthy()
     expect(screen.getByLabelText('Votre adresse e-mail').getAttribute('aria-describedby')).toMatch(/-aide$/)
     expect(screen.getByRole('button', { name: 'M’abonner' })).toBeTruthy()
   })

@@ -189,7 +189,7 @@ export function Accueil() {
       </section>
 
       {/* Abonnement à la newsletter sans compte (même composant que le pied de page) */}
-      {newsletterOuverte ? <NewsletterSignup title="Recevoir les nouveaux articles" /> : null}
+      {newsletterOuverte ? <NewsletterSignup title="Recevoir les nouvelles publications" /> : null}
     </div>
   )
 }
