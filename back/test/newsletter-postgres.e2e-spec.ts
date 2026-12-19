@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import pg from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -1028,6 +1029,65 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
       expect(await row(old)).toBeNull();
       expect(await row(recent)).not.toBeNull();
       expect(await prisma.newsletterWebhookEvent.count()).toBe(0);
+    });
+  });
+
+  describe('révocation concurrente des droits d’administration', () => {
+    /**
+     * La ligne `users` de l'administrateur est verrouillée par une transaction concurrente qui le rétrograde.
+     * La requête a déjà franchi les gardes (rôle encore ADMIN) ; lockAdmin l'attend puis relit le rôle sous
+     * verrou : l'écriture est refusée, sans effet ni trace.
+     */
+    async function demotedDuring(revoked: Actor, path: string) {
+      const barrier = new pg.Client({ connectionString: isolatedUrl });
+      await barrier.connect();
+      try {
+        const { rows: [{ pid }] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await barrier.query('BEGIN');
+        await barrier.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [revoked.id]);
+        const pending = as(api().post(`${prefix}${path}`), revoked).then(response => response);
+        for (const start = Date.now(); ;) {
+          const [{ blocked }] = await prisma.$queryRaw<{ blocked: number }[]>`
+            SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+          if (blocked > 0) break;
+          if (Date.now() - start > 10_000) throw new Error('La requête n’a pas attendu le verrou de l’administrateur.');
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        await barrier.query(`UPDATE users SET role = 'USER' WHERE id = $1`, [revoked.id]);
+        await barrier.query('COMMIT');
+        expect((await pending).status).toBe(403);
+      } finally {
+        await barrier.end();
+      }
+      expect(await prisma.activityLog.count({ where: { userId: revoked.id } })).toBe(0);
+    }
+
+    it('désinscription par un administrateur rétrogradé : refusée', async () => {
+      const email = await activeSubscriber();
+      const { id } = (await row(email))!;
+      await demotedDuring(await actor('ADMIN'), `/admin/newsletter/subscriptions/${id}/unsubscribe`);
+      expect(await row(email)).toMatchObject({ status: 'ACTIVE' });
+    });
+
+    it('relance de synchronisation par un administrateur rétrogradé : refusée', async () => {
+      const email = await activeSubscriber();
+      const { id } = await prisma.newsletterSubscription.update({ where: { email }, data: { syncStatus: 'FAILED', syncError: 'Échec simulé.' } });
+      await demotedDuring(await actor('ADMIN'), `/admin/newsletter/subscriptions/${id}/sync`);
+      expect(await row(email)).toMatchObject({ syncStatus: 'FAILED', syncError: 'Échec simulé.' });
+    });
+
+    it('relance de campagne par un administrateur rétrogradé : refusée, aucun envoi', async () => {
+      await activeSubscriber();
+      const article = await draft();
+      await act(article.id, 'publish').expect(200);
+      provider.failNext('createBroadcast', 'REJECTED');
+      await worker.tick();
+      const failed = await prisma.newsletterCampaign.findFirstOrThrow({ where: { articleId: article.id } });
+      expect(failed.status).toBe('FAILED');
+      await demotedDuring(await actor('ADMIN'), `/admin/newsletter/campaigns/${failed.id}/retry`);
+      await worker.tick();
+      expect(await prisma.newsletterCampaign.findUniqueOrThrow({ where: { id: failed.id } })).toMatchObject({ status: 'FAILED' });
+      expect(provider.count('createBroadcast')).toBe(1);
     });
   });
 });

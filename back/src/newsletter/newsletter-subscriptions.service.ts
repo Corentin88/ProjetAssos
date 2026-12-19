@@ -21,6 +21,12 @@ export type ContactEvent = { type: string; createdAt: Date; email: string; unsub
 const unsubscribingEvents = new Set(['contact.updated', 'contact.topics.updated']);
 
 /**
+ * Autorisation d'une écriture d'administration, exécutée en tête de transaction (lockAdmin fourni par le
+ * contrôleur : ce module socle ne dépend pas de l'authentification, voir NewsletterCoreModule).
+ */
+export type AdminAuthorization = (tx: Prisma.TransactionClient) => Promise<void>;
+
+/**
  * Règles métier des abonnements : double opt-in, rattachement à un compte après preuve de
  * contrôle, désabonnements. Aucun appel à Resend ici : le worker synchronise l'état souhaité
  * après COMMIT (jamais d'appel réseau dans une transaction).
@@ -178,8 +184,9 @@ export class NewsletterSubscriptionsService {
   }
 
   /** Désabonnement par un administrateur : aucune adresse n'est écrite dans le journal. */
-  async adminUnsubscribe(actorId: string, id: string) {
+  async adminUnsubscribe(actorId: string, id: string, authorize: AdminAuthorization) {
     await this.prisma.$transaction(async (tx) => {
+      await authorize(tx);
       const [row] = await tx.$queryRaw<{ status: NewsletterStatus }[]>`
         SELECT status FROM newsletter_subscriptions WHERE id = ${id}::uuid FOR UPDATE`;
       if (!row) throw new NotFoundException();
@@ -193,8 +200,9 @@ export class NewsletterSubscriptionsService {
    * Relance d'une synchronisation en échec (ex. clé corrigée). Une désinscription non synchronisée
    * suspend les campagnes : cette relance est le moyen de les débloquer après correction.
    */
-  async adminResync(actorId: string, id: string) {
+  async adminResync(actorId: string, id: string, authorize: AdminAuthorization) {
     await this.prisma.$transaction(async (tx) => {
+      await authorize(tx);
       const [row] = await tx.$queryRaw<{ syncStatus: string }[]>`
         SELECT sync_status AS "syncStatus" FROM newsletter_subscriptions WHERE id = ${id}::uuid FOR UPDATE`;
       if (!row) throw new NotFoundException();
