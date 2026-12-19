@@ -5,7 +5,9 @@ import { contentLog } from '../content/content.shared.js';
 import { pageWindow, type PageQuery } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { loadAnnouncement } from './newsletter-announcement.js';
-import { announcementMail, broadcastNamePrefix } from './newsletter-mail.js';
+import { announcementMail, broadcastNamePrefix, digestMail, sortDigestArticles } from './newsletter-mail.js';
+import { campaignLeaseMinutes, latestDigestSlot, lockNewsletterSettings, processDueDigest } from './newsletter-schedule.js';
+import { mailLogoUrl } from '../mail/mail-layout.js';
 import { NewsletterConfig } from './newsletter.config.js';
 import {
   NEWSLETTER_PROVIDER,
@@ -19,8 +21,7 @@ const syncBatch = 10;
 const campaignBatch = 3;
 const maxSyncAttempts = 10;
 const maxCampaignAttempts = 6;
-/** Bail d'une campagne en cours : au-delà, un traitement interrompu (redémarrage) est repris. */
-const leaseMinutes = 10;
+const leaseMinutes = campaignLeaseMinutes;
 /** Report d'une campagne suspendue par une désinscription non synchronisée. */
 const blockedDelayMs = 60_000;
 
@@ -39,6 +40,9 @@ const failureSummary = (error: unknown) =>
  *   Avant toute création, un Broadcast déjà créé pour l'article est recherché chez Resend (préfixe du nom) :
  *   cela couvre un arrêt brutal entre la création et l'enregistrement, et la restauration d'une sauvegarde.
  * - aucune campagne n'est créée ni envoyée tant qu'une désinscription n'a pas été retirée du segment.
+ * - mode hebdomadaire : les annonces d'articles attendent l'échéance (samedi 10 h par défaut) ; elles sont
+ *   alors regroupées dans une campagne DIGEST unique, traitée ensuite comme une annonce (même file,
+ *   même verrou, même réconciliation par préfixe de nom, ici l'identifiant du récapitulatif).
  */
 @Injectable()
 export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
@@ -68,7 +72,8 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
     this.running = (async () => {
       // Désabonnements poussés d'abord : un désabonné du site sort du segment avant tout envoi.
       await this.syncSubscriptions();
-      await this.processCampaigns();
+      const weekly = await this.planDigest();
+      await this.processCampaigns(weekly && this.config.active);
     })().finally(() => {
       this.running = undefined;
     });
@@ -110,13 +115,39 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async processCampaigns() {
+  /**
+   * Crée le récapitulatif de l'échéance atteinte, s'il y a lieu. La ligne des réglages est verrouillée :
+   * deux instances ou un administrateur qui enregistre en même temps ne créent jamais deux récapitulatifs
+   * pour la même échéance. Le recalcul n'a lieu que si une échéance est due (une seule lecture sinon).
+   * Renvoie vrai en mode hebdomadaire.
+   */
+  async planDigest(now = new Date()) {
+    const settings = await this.prisma.newsletterSettings.findUnique({ where: { id: 1 } });
+    if (settings && settings.mode !== 'WEEKLY') return false;
+    // Newsletter inactive : aucune annonce n'est regroupée ; elles seront écartées sans envoi rétroactif.
+    if (!this.config.active) return true;
+    // Échéance déjà traitée : aucune transaction, une seule lecture par passage.
+    if (settings && latestDigestSlot(now, settings) <= settings.lastDigestAt) return true;
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await lockNewsletterSettings(tx);
+      await processDueDigest(tx, locked, now, this.config.maxAgeMs);
+    });
+    return true;
+  }
+
+  /**
+   * `waitForDigest` : en mode hebdomadaire, une annonce d'article jamais engagée auprès de Resend reste
+   * en attente du récapitulatif. Une annonce déjà engagée (Broadcast créé avant le changement de mode)
+   * poursuit son traitement individuel : jamais d'abandon d'un envoi en cours, jamais de doublon.
+   */
+  async processCampaigns(waitForDigest = false) {
     const claimed = await this.prisma.$queryRaw<{ id: string }[]>`
       UPDATE newsletter_campaigns SET locked_at = statement_timestamp()
       WHERE id IN (
         SELECT id FROM newsletter_campaigns
         WHERE status IN ('PENDING', 'SENDING', 'UNCERTAIN') AND attempts < ${maxCampaignAttempts}
           AND next_attempt_at <= statement_timestamp()
+          AND NOT (${waitForDigest} AND kind = 'ARTICLE' AND status = 'PENDING' AND broadcast_id IS NULL)
           AND (locked_at IS NULL OR locked_at < statement_timestamp() - make_interval(mins => ${leaseMinutes}))
         ORDER BY created_at LIMIT ${campaignBatch}
         FOR UPDATE SKIP LOCKED
@@ -155,11 +186,13 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
         lastError: 'Envoi suspendu : désinscriptions pas encore retirées du segment Resend.',
       });
 
+    // Identifiant du nom interne du Broadcast : l'article pour une annonce, la campagne pour un récapitulatif.
+    const anchorId = campaign.kind === 'DIGEST' ? campaign.id : campaign.articleId;
     let broadcastId = campaign.broadcastId;
-    if (!broadcastId && !expired && campaign.articleId) {
-      // Réconciliation : un Broadcast existe peut-être déjà pour cet article (création non enregistrée).
+    if (!broadcastId && !expired && anchorId) {
+      // Réconciliation : un Broadcast existe peut-être déjà pour cette campagne (création non enregistrée).
       try {
-        const existing = await this.provider.findBroadcast(broadcastNamePrefix(campaign.articleId));
+        const existing = await this.provider.findBroadcast(broadcastNamePrefix(anchorId));
         if (existing) {
           broadcastId = existing.id;
           await update({ status: 'SENDING', broadcastId, lastError: null });
@@ -193,11 +226,17 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
       if (expired) return update({ status: 'SKIPPED', lastError: 'Délai d’envoi dépassé : brouillon non envoyé.' });
     } else {
       if (expired) return update({ status: 'SKIPPED', lastError: 'Délai d’envoi dépassé.' });
-      const origins = { front: this.config.publicOrigin, api: this.config.apiOrigin };
-      const article = campaign.articleId ? await loadAnnouncement(this.prisma, origins, campaign.articleId) : undefined;
-      if (!article) return update({ status: 'SKIPPED', lastError: 'Article retiré de la publication avant l’envoi.' });
+      let content;
+      if (campaign.kind === 'DIGEST') {
+        content = await this.loadDigest(campaign);
+        if (!content) return update({ status: 'SKIPPED', lastError: 'Articles retirés de la publication avant l’envoi.' });
+      } else {
+        const article = campaign.articleId ? await loadAnnouncement(this.prisma, this.origins(), campaign.articleId) : undefined;
+        if (!article) return update({ status: 'SKIPPED', lastError: 'Article retiré de la publication avant l’envoi.' });
+        content = announcementMail(article);
+      }
       try {
-        broadcastId = await this.provider.createBroadcast(announcementMail(article));
+        broadcastId = await this.provider.createBroadcast(content);
       } catch (error) {
         // Une création en échec ou incertaine laisse au pire un brouillon orphelin : un brouillon n'envoie rien.
         const final = (error instanceof NewsletterProviderError && error.failure === 'REJECTED') || attempts >= maxCampaignAttempts;
@@ -222,37 +261,75 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private origins() {
+    return { front: this.config.publicOrigin, api: this.config.apiOrigin };
+  }
+
+  /**
+   * Contenu du récapitulatif relu au moment de l'envoi : un article dépublié ou supprimé depuis son
+   * regroupement est écarté ; sans article restant, aucun courriel n'est envoyé.
+   */
+  private async loadDigest(campaign: { id: string; periodStart: Date | null; periodEnd: Date | null }) {
+    const children = await this.prisma.newsletterCampaign.findMany({
+      where: { digestId: campaign.id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { articleId: true },
+    });
+    const origins = this.origins();
+    const articles = [];
+    for (const { articleId } of children) {
+      const article = articleId ? await loadAnnouncement(this.prisma, origins, articleId) : undefined;
+      if (article) articles.push(article);
+    }
+    if (!articles.length || !campaign.periodStart || !campaign.periodEnd) return undefined;
+    return digestMail({
+      digestId: campaign.id,
+      periodStart: campaign.periodStart,
+      periodEnd: campaign.periodEnd,
+      articles: sortDigestArticles(articles),
+      logoUrl: mailLogoUrl(origins.front),
+    });
+  }
+
   /** Désinscriptions dont le retrait du segment Resend n'est pas encore confirmé. */
   private unsyncedUnsubscriptions() {
     return this.prisma.newsletterSubscription.count({ where: { status: 'UNSUBSCRIBED', syncStatus: { not: 'SYNCED' } } });
   }
 
+  /** Campagnes envoyées ou à envoyer : les annonces regroupées n'apparaissent qu'au travers de leur récapitulatif. */
   async campaigns(query: PageQuery) {
-    const total = await this.prisma.newsletterCampaign.count();
+    const where = { status: { not: 'GROUPED' as const } };
+    const total = await this.prisma.newsletterCampaign.count({ where });
     const { meta, skip, take } = pageWindow(total, query);
     const items = await this.prisma.newsletterCampaign.findMany({
+      where,
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       skip,
       take,
       select: {
-        id: true, articleId: true, articleTitle: true, status: true, attempts: true, lastError: true,
-        createdAt: true, sentAt: true, broadcastId: true,
+        id: true, kind: true, articleId: true, articleTitle: true, status: true, attempts: true, lastError: true,
+        createdAt: true, sentAt: true, broadcastId: true, periodStart: true, periodEnd: true,
+        _count: { select: { articles: true } },
       },
     });
     const maxAge = this.config.maxAgeMs;
     return {
       ...meta,
       totals: { tous: total },
-      campaigns: items.map(({ broadcastId, ...item }) => ({
+      campaigns: items.map(({ broadcastId, _count, ...item }) => ({
         ...item,
+        articleCount: item.kind === 'DIGEST' ? _count.articles : 1,
         broadcastCreated: Boolean(broadcastId),
-        retryable: this.retryable(item.status, item.createdAt, item.articleId, maxAge),
+        retryable: this.retryable(item, maxAge),
       })),
     };
   }
 
-  private retryable(status: string, createdAt: Date, articleId: string | null, maxAge: number) {
-    return (status === 'FAILED' || status === 'UNCERTAIN') && Boolean(articleId) && Date.now() - createdAt.getTime() <= maxAge;
+  /** Une annonce sans article (supprimé) n'est plus relançable ; un récapitulatif l'est tant qu'il est récent. */
+  private retryable(campaign: { status: string; kind: string; createdAt: Date; articleId: string | null }, maxAge: number) {
+    return (campaign.status === 'FAILED' || campaign.status === 'UNCERTAIN')
+      && (campaign.kind === 'DIGEST' || Boolean(campaign.articleId))
+      && Date.now() - campaign.createdAt.getTime() <= maxAge;
   }
 
   /**
@@ -261,11 +338,11 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
    */
   async retry(actorId: string, id: string) {
     await this.prisma.$transaction(async (tx) => {
-      const [campaign] = await tx.$queryRaw<{ status: string; createdAt: Date; articleId: string | null; lockedAt: Date | null }[]>`
-        SELECT status, created_at AS "createdAt", article_id AS "articleId", locked_at AS "lockedAt"
+      const [campaign] = await tx.$queryRaw<{ status: string; kind: string; createdAt: Date; articleId: string | null; lockedAt: Date | null }[]>`
+        SELECT status, kind::text AS kind, created_at AS "createdAt", article_id AS "articleId", locked_at AS "lockedAt"
         FROM newsletter_campaigns WHERE id = ${id}::uuid FOR UPDATE`;
       if (!campaign) throw new NotFoundException();
-      if (campaign.lockedAt || !this.retryable(campaign.status, campaign.createdAt, campaign.articleId, this.config.maxAgeMs))
+      if (campaign.lockedAt || !this.retryable(campaign, this.config.maxAgeMs))
         throw new ConflictException();
       await tx.newsletterCampaign.update({
         where: { id },

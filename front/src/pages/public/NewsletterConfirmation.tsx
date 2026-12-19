@@ -50,7 +50,7 @@ export function NewsletterConfirmation() {
       <h1 className="text-forest">Confirmer mon abonnement</h1>
       <div className="carte mt-5 flex flex-col gap-4 p-4 sm:p-6">
         {etat === 'attente' || etat === 'erreur' ? <>
-          <p>Confirmez votre abonnement pour recevoir un e-mail à chaque publication d’un nouvel article du CAPSC d’Arches.</p>
+          <p>Confirmez votre abonnement pour recevoir les nouvelles publications du CAPSC d’Arches directement par e-mail.</p>
           {etat === 'erreur' ? <Alert kind="erreur" title="Confirmation impossible">{message}</Alert> : null}
           <Button onClick={() => void confirmer()} disabled={enCours} className="w-full">
             <MailCheck aria-hidden="true" className="h-5 w-5" />
@@ -60,7 +60,7 @@ export function NewsletterConfirmation() {
         {etat === 'confirme' ? (
           <div role="status">
             <Alert kind="succes" title="Abonnement confirmé">
-              Vous recevrez un e-mail à chaque nouvel article. Chaque e-mail contient un lien de désabonnement.
+              Vous recevrez les nouvelles publications par e-mail. Chaque e-mail contient un lien de désabonnement.
             </Alert>
           </div>
         ) : null}

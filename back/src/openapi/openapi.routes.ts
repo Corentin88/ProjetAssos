@@ -1173,6 +1173,19 @@ export const routeDocs: Record<string, RouteDoc> = {
     ok: json('Événement reçu.'),
     errors: { 403: 'Signature absente, invalide ou expirée.', 503: 'Secret de webhook non configuré.' },
   },
+  AdminNewsletterController_sendSettings: {
+    tag: 'Newsletter',
+    summary: 'Lire les paramètres d’envoi',
+    description: 'Mode (`INDIVIDUAL` : un courriel par publication ; `WEEKLY` : récapitulatif hebdomadaire), jour ISO (1 = lundi … 7 = dimanche), heure de Paris, prochain récapitulatif (null en envoi immédiat) et nombre d’articles en attente.',
+    ok: json('Paramètres d’envoi.'),
+  },
+  AdminNewsletterController_updateSendSettings: {
+    tag: 'Newsletter',
+    summary: 'Modifier les paramètres d’envoi',
+    description: 'Corps `{ mode, weekday, time: "HH:MM" }`, heure de Paris (changements d’heure gérés). Un changement n’envoie rien rétroactivement et ne crée aucun doublon : les articles en attente rejoignent le prochain récapitulatif, ou partent aussitôt dans un récapitulatif unique lors du passage à l’envoi immédiat. Journalisé.',
+    ok: json('Paramètres enregistrés.'),
+    errors: { 400: 'Mode, jour ou heure invalide.' },
+  },
   AdminNewsletterController_stats: {
     tag: 'Newsletter',
     summary: 'Compteurs des abonnements',
@@ -1198,13 +1211,13 @@ export const routeDocs: Record<string, RouteDoc> = {
   AdminNewsletterController_campaigns: {
     tag: 'Newsletter',
     summary: 'Historique des campagnes',
-    description: '« Envoyée » signifie acceptée par Resend, pas reçue par les destinataires.',
+    description: '« Envoyée » signifie acceptée par Resend, pas reçue par les destinataires. Un récapitulatif (`kind: DIGEST`) indique sa période et son nombre d’articles ; les annonces qu’il regroupe n’apparaissent pas séparément.',
     ok: json('Page de campagnes.', pagedSchema('campaigns', ['tous'])),
   },
   AdminNewsletterController_retry: {
     tag: 'Newsletter',
     summary: 'Relancer une campagne',
-    description: 'Seulement pour une campagne échouée ou à vérifier, dans le délai d’envoi. Un Broadcast existant est relu avant tout envoi.',
+    description: 'Seulement pour une campagne (annonce ou récapitulatif) échouée ou à vérifier, dans le délai d’envoi. Un Broadcast existant est relu avant tout envoi.',
     errors: { 409: 'Relance impossible sans risque de double envoi.' },
     params: { id: uuidOf('de la campagne') },
   },

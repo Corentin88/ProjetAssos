@@ -38,6 +38,8 @@ export type BrandedMail = {
   greeting?: string;
   /** Paragraphes de texte brut, échappés ici. */
   paragraphs: string[];
+  /** Blocs HTML déjà sûrs placés après les paragraphes (ex. fiches d'articles du récapitulatif). */
+  sectionsHtml?: string;
   action?: { label: string; url: string };
   /** Paragraphes placés après le bouton. */
   after?: string[];
@@ -76,11 +78,7 @@ export function brandedHtml(mail: BrandedMail) {
     : '';
   const meta = mail.meta ? `<p style="margin:0 0 18px;font-size:14px;color:#56665d">${escapeHtml(mail.meta)}</p>` : '';
   const image = mail.image ? imageHtml(mail.image) : '';
-  const action = mail.action
-    ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:6px 0 22px"><tr><td bgcolor="${green}" style="border-radius:8px">
-<a href="${escapeHtml(mail.action.url)}" style="display:inline-block;padding:14px 26px;color:#ffffff;font-size:17px;font-weight:bold;text-decoration:underline;border-radius:8px">${escapeHtml(mail.action.label)}</a>
-</td></tr></table>`
-    : '';
+  const action = mail.action ? buttonHtml(mail.action) : '';
   const fallback = mail.fallbackLink
     ? `<p style="margin:0 0 14px">${escapeHtml(mail.fallbackLink.intro)}<br><a href="${escapeHtml(mail.fallbackLink.url)}" style="color:${green};word-break:break-all;overflow-wrap:anywhere">${escapeHtml(mail.fallbackLink.url)}</a></p>`
     : '';
@@ -106,7 +104,7 @@ ${kicker}<h1 class="mail-title" style="font-size:25px;line-height:1.25;margin:0 
 ${meta || '<div style="height:10px"></div>'}
 ${image}
 ${mail.greeting ? paragraph(mail.greeting) : ''}
-${mail.paragraphs.map(paragraph).join('\n')}
+${mail.paragraphs.map(paragraph).join('\n')}${mail.sectionsHtml ? `\n${mail.sectionsHtml}` : ''}
 ${action}
 ${(mail.after ?? []).map(paragraph).join('\n')}
 ${fallback}
@@ -119,11 +117,33 @@ ${footer}
 </td></tr></table></body></html>`;
 }
 
+/** Bouton plein à fond vert : tableau à cellule colorée, seul rendu fiable dans Outlook classique. */
+export function buttonHtml(action: { label: string; url: string }, margin = '6px 0 22px') {
+  return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:${margin}"><tr><td bgcolor="${green}" style="border-radius:8px">
+<a href="${escapeHtml(action.url)}" style="display:inline-block;padding:14px 26px;color:#ffffff;font-size:17px;font-weight:bold;text-decoration:underline;border-radius:8px">${escapeHtml(action.label)}</a>
+</td></tr></table>`;
+}
+
 /** Image en largeur de colonne, hauteur proportionnelle ; le texte alternatif s'affiche si elle est bloquée. */
-function imageHtml(image: MailImage) {
+export function imageHtml(image: MailImage) {
   const width = Math.min(image.width || mailContentWidth, mailContentWidth);
   const height = image.width && image.height ? ` height="${Math.round((image.height * width) / image.width)}"` : '';
   const img = `<img src="${escapeHtml(image.url)}" width="${width}"${height} alt="${escapeHtml(image.alt)}" style="display:block;border:0;width:100%;max-width:${width}px;height:auto;border-radius:6px;color:#24332b;font-size:14px">`;
   const content = image.href ? `<a href="${escapeHtml(image.href)}">${img}</a>` : img;
   return `<div style="margin:0 0 20px">${content}</div>`;
+}
+
+export type MailCard = { title: string; url: string; meta?: string; image?: MailImage; summary?: string; actionLabel: string };
+
+/**
+ * Fiche d'un contenu dans un courriel qui en présente plusieurs (récapitulatif) : filet de séparation,
+ * titre cliquable, date, image facultative, résumé et bouton. Textes bruts, échappés ici.
+ */
+export function articleCardHtml(card: MailCard) {
+  const meta = card.meta ? `<p style="margin:0 0 12px;font-size:14px;color:#56665d">${escapeHtml(card.meta)}</p>` : '';
+  const summary = card.summary ? `<p style="margin:0 0 14px">${escapeHtml(card.summary)}</p>` : '';
+  return `<div style="margin:0;padding:22px 0 0;border-top:1px solid #d9d3c4">
+<h2 style="font-size:20px;line-height:1.3;margin:0 0 4px;color:${green}"><a href="${escapeHtml(card.url)}" style="color:${green};text-decoration:none">${escapeHtml(card.title)}</a></h2>
+${meta}${card.image ? imageHtml(card.image) : ''}${summary}${buttonHtml({ label: card.actionLabel, url: card.url }, '0 0 22px')}
+</div>`;
 }

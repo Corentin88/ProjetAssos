@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   ServiceUnavailableException,
@@ -33,6 +34,7 @@ import { PrismaService } from '../prisma/prisma.module.js';
 import { RequestLimit } from '../auth/request-limit.js';
 import { NewsletterConfig } from './newsletter.config.js';
 import { NEWSLETTER_PROVIDER, NewsletterProviderError, type NewsletterProvider } from './newsletter-provider.js';
+import { NewsletterSettingsDto, NewsletterSettingsService } from './newsletter-settings.service.js';
 import { NewsletterSubscriptionsService } from './newsletter-subscriptions.service.js';
 import { NewsletterWorker } from './newsletter.worker.js';
 import { verifySvixSignature } from './svix.js';
@@ -171,8 +173,20 @@ export class AdminNewsletterController {
     private readonly subscriptions: NewsletterSubscriptionsService,
     private readonly worker: NewsletterWorker,
     private readonly config: NewsletterConfig,
+    private readonly settings: NewsletterSettingsService,
     @Inject(NEWSLETTER_PROVIDER) private readonly provider: NewsletterProvider,
   ) {}
+
+  /** Paramètres d'envoi : mode (immédiat ou récapitulatif hebdomadaire), jour et heure de Paris. */
+  @Get('settings')
+  sendSettings() {
+    return this.settings.get();
+  }
+
+  @Put('settings')
+  updateSendSettings(@CurrentUser() principal: Principal, @Body() body: NewsletterSettingsDto) {
+    return this.settings.update(principal, body);
+  }
 
   @Get('stats')
   stats() {

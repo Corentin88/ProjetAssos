@@ -1,7 +1,8 @@
 // Aperçu local de tous les courriels, générés par les VRAIS modèles de l'application :
 //   node dist/src/mail-preview.js [--article=<slug>]
 // Envoie à une adresse fictive : premier mot de passe, réinitialisation, invitation, changement d'adresse,
-// réponse de contact, confirmation d'abonnement, annonce avec image et annonce sans image (liens fictifs).
+// réponse de contact, confirmation d'abonnement, annonce avec image et annonce sans image, récapitulatif
+// hebdomadaire d'un article puis de plusieurs articles, avec et sans images (liens fictifs).
 // Lecture seule de la base (aucun article publié, aucune campagne créée), aucun appel à Resend.
 // Refuse de s'exécuter si le relais SMTP n'est pas un Mailpit local : aucun courriel ne peut sortir.
 // N'instancie pas AppModule (ni worker, ni ordonnanceur, ni purges).
@@ -11,7 +12,8 @@ import { contactReplyHtml } from './community/contact.js';
 import { mailLogoUrl } from './mail/mail-layout.js';
 import { MailService } from './mail/mail.service.js';
 import { loadAnnouncement } from './newsletter/newsletter-announcement.js';
-import { announcementMail, confirmationMail, resendUnsubscribeUrl } from './newsletter/newsletter-mail.js';
+import { announcementMail, confirmationMail, digestMail, resendUnsubscribeUrl, sortDigestArticles } from './newsletter/newsletter-mail.js';
+import type { Announcement } from './newsletter/newsletter-mail.js';
 import { PrismaService } from './prisma/prisma.module.js';
 
 const recipient = 'apercu.newsletter@example.test';
@@ -40,11 +42,14 @@ try {
     select: { id: true },
   });
   let withImage, withoutImage;
+  // Articles du récapitulatif de plusieurs articles : les plus récents, avec ou sans image.
+  const recent: Announcement[] = [];
   for (const { id } of candidates) {
     const announcement = await loadAnnouncement(client, origins, id);
+    if (announcement && recent.length < 4) recent.push(announcement);
     if (announcement?.image) withImage ??= announcement;
     else if (announcement) withoutImage ??= announcement;
-    if (withImage && withoutImage) break;
+    if (withImage && withoutImage && recent.length >= 4) break;
   }
   const base = withImage ?? withoutImage;
   if (!base) throw new UsageError('Aucun article publié à présenter.');
@@ -74,7 +79,20 @@ try {
     const content = announcementMail(announcement);
     await mail.sendText(recipient, `[Aperçu ${label}] ${content.subject}`, preview(content.text), preview(content.html));
   }
-  console.log(`Aperçus envoyés à ${recipient} : comptes, contact, confirmation${withImage ? ', annonce avec image' : ''}, annonce sans image.`);
+  // Récapitulatifs hebdomadaires : période fictive de la semaine écoulée, même modèle que l'envoi réel.
+  const periodEnd = new Date();
+  const periodStart = new Date(periodEnd.getTime() - 7 * 86_400_000);
+  const several = recent.length > 1 ? recent : [base, { ...base, articleId: `${base.articleId}-bis`, title: `${base.title} (exemple)` }];
+  const digests = [
+    ['récapitulatif, un article', [base]],
+    ['récapitulatif, plusieurs articles avec images', several],
+    ['récapitulatif, plusieurs articles sans image', several.map((article) => ({ ...article, image: undefined }))],
+  ] as const;
+  for (const [label, articles] of digests) {
+    const content = digestMail({ digestId: 'apercu', periodStart, periodEnd, articles: sortDigestArticles([...articles]), logoUrl: logo });
+    await mail.sendText(recipient, `[Aperçu ${label}] ${content.subject}`, preview(content.text), preview(content.html));
+  }
+  console.log(`Aperçus envoyés à ${recipient} : comptes, contact, confirmation${withImage ? ', annonce avec image' : ''}, annonce sans image, trois récapitulatifs.`);
 } catch (error) {
   console.error(error instanceof UsageError ? error.message : `Aperçu impossible (${(error as Error)?.name ?? 'erreur'}).`);
   process.exitCode = 1;

@@ -955,12 +955,50 @@ enum NewsletterCampaignStatus {
   FAILED // refus définitif ou tentatives épuisées
   UNCERTAIN // résultat inconnu : à vérifier auprès de Resend avant toute relance
   SKIPPED // non envoyée : newsletter inactive, délai dépassé ou article retiré
+  GROUPED // annonce d'article rattachée à un récapitulatif (envoyée avec lui, jamais seule)
 
   @@map("newsletter_campaign_status")
 }
 
+/// ARTICLE : annonce d'un article (file d'attente) ; DIGEST : récapitulatif regroupant plusieurs annonces.
+enum NewsletterCampaignKind {
+  ARTICLE
+  DIGEST
+
+  @@map("newsletter_campaign_kind")
+}
+
+/// Mode d'envoi : un courriel par première publication, ou un récapitulatif hebdomadaire.
+enum NewsletterSendMode {
+  INDIVIDUAL
+  WEEKLY
+
+  @@map("newsletter_send_mode")
+}
+
+/// Paramètres d'envoi (ligne unique, id = 1), modifiables par les administrateurs.
+model NewsletterSettings {
+  id           Int                @id @default(1) @db.SmallInt
+  mode         NewsletterSendMode @default(WEEKLY)
+  /// Jour du récapitulatif, ISO 8601 : 1 = lundi … 7 = dimanche (6 = samedi par défaut).
+  weekday      Int                @default(6) @db.SmallInt
+  /// Heure du récapitulatif en minutes depuis minuit, heure de Paris (600 = 10 h 00).
+  sendMinute   Int                @default(600) @map("send_minute") @db.SmallInt
+  /// Dernière échéance déjà traitée : une échéance n'est jamais traitée deux fois.
+  lastDigestAt DateTime           @default(now()) @map("last_digest_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("newsletter_settings")
+}
+
 model NewsletterCampaign {
   id            String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind          NewsletterCampaignKind   @default(ARTICLE)
+  /// Récapitulatif auquel l'annonce est rattachée (statut GROUPED) ; une seule fois, définitivement.
+  digestId      String?                  @map("digest_id") @db.Uuid
+  /// Période couverte par un récapitulatif (affichée dans le courriel).
+  periodStart   DateTime?                @map("period_start") @db.Timestamptz(6)
+  periodEnd     DateTime?                @map("period_end") @db.Timestamptz(6)
   articleId     String?                  @unique @map("article_id") @db.Uuid
   articleTitle  String                   @map("article_title") @db.VarChar(255)
   status        NewsletterCampaignStatus @default(PENDING)
@@ -973,9 +1011,12 @@ model NewsletterCampaign {
   sentAt        DateTime?                @map("sent_at") @db.Timestamptz(6)
   updatedAt     DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  article Article? @relation(fields: [articleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  article  Article?             @relation(fields: [articleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  digest   NewsletterCampaign?  @relation("NewsletterDigest", fields: [digestId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  articles NewsletterCampaign[] @relation("NewsletterDigest")
 
   @@index([status, nextAttemptAt])
+  @@index([digestId])
   @@index([createdAt])
   @@map("newsletter_campaigns")
 }

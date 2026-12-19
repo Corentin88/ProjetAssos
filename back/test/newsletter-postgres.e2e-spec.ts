@@ -17,6 +17,8 @@ import { NEWSLETTER_PROVIDER } from '../src/newsletter/newsletter-provider.js';
 import { AdminNewsletterController } from '../src/newsletter/newsletter.controller.js';
 import { RequestLimit } from '../src/auth/request-limit.js';
 import { NewsletterWorker } from '../src/newsletter/newsletter.worker.js';
+import { NewsletterSettingsService } from '../src/newsletter/newsletter-settings.service.js';
+import { nextDigestSlot, parisInstant } from '../src/newsletter/newsletter-schedule.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { AccountsService } from '../src/users/accounts.service.js';
 import { FakeNewsletterProvider } from './support/fake-newsletter-provider.js';
@@ -133,7 +135,15 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
   });
 
   beforeEach(async () => {
+    // Annonces regroupées d'abord : elles référencent leur récapitulatif.
+    await prisma.newsletterCampaign.deleteMany({ where: { digestId: { not: null } } });
     await prisma.newsletterCampaign.deleteMany();
+    // Les tests historiques des campagnes portent sur l'envoi immédiat ; le récapitulatif a son bloc.
+    await prisma.newsletterSettings.upsert({
+      where: { id: 1 },
+      create: { mode: 'INDIVIDUAL' },
+      update: { mode: 'INDIVIDUAL', weekday: 6, sendMinute: 600, lastDigestAt: new Date() },
+    });
     await prisma.newsletterSubscription.deleteMany();
     await prisma.newsletterWebhookEvent.deleteMany();
     provider.reset();
@@ -584,6 +594,346 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
       await Promise.all([worker.processCampaigns(), worker.processCampaigns(), worker.processCampaigns()]);
       expect(provider.count('createBroadcast')).toBe(1);
       expect((await campaigns())[0].status).toBe('SENT');
+    });
+  });
+
+  describe('récapitulatif hebdomadaire', () => {
+    const settingsService = () => app.get(NewsletterSettingsService);
+    const principal = () => ({ userId: admin.id, sessionId: admin.sessionId, role: 'ADMIN' as const });
+    // Horloge pilotée : échéance de référence samedi 19 décembre 2026 à 10 h (Paris), soit 9 h UTC.
+    const slot = parisInstant('2026-12-19', 600);
+    const previousSlot = parisInstant('2026-12-12', 600);
+    const afterSlot = new Date(slot.getTime() + 60_000);
+    const digests = () => prisma.newsletterCampaign.findMany({ where: { kind: 'DIGEST' }, orderBy: { createdAt: 'asc' } });
+    const articleRows = () => prisma.newsletterCampaign.findMany({ where: { kind: 'ARTICLE' }, orderBy: { createdAt: 'asc' } });
+    const weekly = (lastDigestAt = previousSlot) =>
+      prisma.newsletterSettings.update({ where: { id: 1 }, data: { mode: 'WEEKLY', weekday: 6, sendMinute: 600, lastDigestAt } });
+    /** Publie un article ; son annonce est datée de `at` (première publication). */
+    async function published(title: string, at: Date) {
+      const article = await draft(title);
+      await act(article.id, 'publish').expect(200);
+      await prisma.newsletterCampaign.updateMany({ where: { articleId: article.id }, data: { createdAt: at } });
+      return article;
+    }
+    const hoursBefore = (hours: number, from = slot) => new Date(from.getTime() - hours * 3_600_000);
+
+    it('réglages par défaut, réservés aux administrateurs, validés et journalisés', async () => {
+      await prisma.newsletterSettings.deleteMany();
+      const read = await as(api().get(`${prefix}/admin/newsletter/settings`), admin).expect(200);
+      expect(read.body).toMatchObject({ mode: 'WEEKLY', weekday: 6, time: '10:00', timeZone: 'Europe/Paris', pendingArticles: 0 });
+      expect(new Date(read.body.nextDigestAt).getTime()).toBeGreaterThan(Date.now());
+      await as(api().get(`${prefix}/admin/newsletter/settings`), member).expect(403);
+      await from(api().get(`${prefix}/admin/newsletter/settings`)).expect(401);
+      await as(api().put(`${prefix}/admin/newsletter/settings`), member).send({ mode: 'WEEKLY', weekday: 5, time: '18:30' }).expect(403);
+      for (const body of [
+        { mode: 'DAILY', weekday: 6, time: '10:00' }, { mode: 'WEEKLY', weekday: 0, time: '10:00' },
+        { mode: 'WEEKLY', weekday: 8, time: '10:00' }, { mode: 'WEEKLY', weekday: 6, time: '24:00' },
+        { mode: 'WEEKLY', weekday: 6, time: '9:00' }, { mode: 'WEEKLY', weekday: 6.5, time: '10:00' },
+        { mode: 'WEEKLY', weekday: 6, time: '10:00', lastDigestAt: '2020-01-01' }, { mode: 'WEEKLY' },
+      ])
+        await as(api().put(`${prefix}/admin/newsletter/settings`), admin).send(body).expect(400);
+      const saved = await as(api().put(`${prefix}/admin/newsletter/settings`), admin).send({ mode: 'WEEKLY', weekday: 5, time: '18:30' }).expect(200);
+      expect(saved.body).toMatchObject({ mode: 'WEEKLY', weekday: 5, time: '18:30' });
+      expect(await prisma.newsletterSettings.findUnique({ where: { id: 1 } })).toMatchObject({ mode: 'WEEKLY', weekday: 5, sendMinute: 1110 });
+      const log = await prisma.activityLog.findFirst({ where: { target: 'NEWSLETTER', userId: admin.id }, orderBy: { createdAt: 'desc' } });
+      expect(log?.description).toBe('Newsletter : récapitulatif hebdomadaire le vendredi à 18:30 (heure de Paris).');
+      const individual = await as(api().put(`${prefix}/admin/newsletter/settings`), admin).send({ mode: 'INDIVIDUAL', weekday: 5, time: '18:30' }).expect(200);
+      expect(individual.body).toMatchObject({ mode: 'INDIVIDUAL', nextDigestAt: null });
+    });
+
+    it('aucun courriel sans nouvel article ; l’échéance est tout de même marquée traitée', async () => {
+      await activeSubscriber();
+      await weekly();
+      await worker.planDigest(afterSlot);
+      await worker.processCampaigns(true);
+      expect(await prisma.newsletterCampaign.count()).toBe(0);
+      expect(provider.count('createBroadcast')).toBe(0);
+      expect((await prisma.newsletterSettings.findUnique({ where: { id: 1 } }))!.lastDigestAt).toEqual(slot);
+    });
+
+    it('un article : attente jusqu’à l’échéance, puis un seul récapitulatif', async () => {
+      await activeSubscriber();
+      await weekly();
+      const article = await published('Fête du village', hoursBefore(30));
+      // Avant l'échéance : l'annonce attend, rien n'est créé chez Resend.
+      await worker.planDigest(new Date(slot.getTime() - 1000));
+      await worker.processCampaigns(true);
+      expect(await articleRows()).toMatchObject([{ status: 'PENDING', broadcastId: null }]);
+      expect(provider.count('createBroadcast')).toBe(0);
+
+      await worker.planDigest(afterSlot);
+      await worker.planDigest(afterSlot);
+      const [digest] = await digests();
+      expect(await digests()).toHaveLength(1);
+      expect(digest).toMatchObject({ status: 'PENDING', articleId: null, periodStart: previousSlot, periodEnd: slot });
+      expect(await articleRows()).toMatchObject([{ status: 'GROUPED', digestId: digest.id }]);
+      await worker.processCampaigns(true);
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'SENT', broadcastId: 'broadcast-1' });
+      const broadcast = provider.broadcasts.get('broadcast-1')!;
+      expect(broadcast.sends).toBe(1);
+      expect(broadcast.content.subject).toBe('Les actualités de la semaine — CAPSC d\'Arches');
+      expect(broadcast.content.name.startsWith(`${digest.id} · `)).toBe(true);
+      expect(broadcast.content.html).toContain('1 nouvel article a été publié');
+      expect(broadcast.content.html).toContain(`href="${frontOrigin}/#/actualites/${article.slug}"`);
+      expect(broadcast.content.html.match(/\{\{\{RESEND_UNSUBSCRIBE_URL\}\}\}/g)).toHaveLength(1);
+      expect(provider.count('createBroadcast')).toBe(1);
+
+      // Modification puis republication de l'article : aucune nouvelle annonce.
+      await prisma.articleVersion.create({ data: { articleId: article.id, kind: 'WORKING', title: 'Fête du village (modifiée)' } });
+      await act(article.id, 'publish').expect(200);
+      await act(article.id, 'unpublish').expect(200);
+      await act(article.id, 'publish').expect(200);
+      expect(await prisma.newsletterCampaign.count()).toBe(2);
+
+      // Historique : seul le récapitulatif apparaît, avec son nombre d'articles.
+      const listed = await as(api().get(`${prefix}/admin/newsletter/campaigns`), admin).expect(200);
+      expect(listed.body.total).toBe(1);
+      expect(listed.body.campaigns).toMatchObject([{ id: digest.id, kind: 'DIGEST', articleCount: 1, status: 'SENT' }]);
+    });
+
+    it('plusieurs articles : frontière exacte, publication programmée, retrait avant l’envoi', async () => {
+      await activeSubscriber();
+      await weekly();
+      const first = await published('Assemblée générale', hoursBefore(200));
+      const removed = await published('Article retiré', hoursBefore(50));
+      const scheduled = await draft('Concert de printemps');
+      await prisma.article.update({ where: { id: scheduled.id }, data: { status: 'SCHEDULED', scheduledAt: new Date(Date.now() - 1000) } });
+      await (app.get(ArticlesService) as unknown as { publishDue: () => Promise<void> }).publishDue();
+      await prisma.newsletterCampaign.updateMany({ where: { articleId: scheduled.id }, data: { createdAt: hoursBefore(2) } });
+      // Publié à l'instant exact de l'échéance : semaine suivante.
+      const boundary = await published('Publié à 10 h pile', slot);
+      // Archive Overblog republiée : jamais dans la file.
+      const archive = await prisma.article.create({ data: {
+        slug: `archive-${randomUUID()}`, status: 'PUBLISHED', publishedAt: new Date('2015-05-01'),
+        versions: { create: { kind: 'PUBLISHED', title: 'Archive 2015' } },
+      } });
+      await prisma.articleVersion.create({ data: { articleId: archive.id, kind: 'WORKING', title: 'Archive corrigée' } });
+      await act(archive.id, 'publish').expect(200);
+
+      await worker.planDigest(afterSlot);
+      const [digest] = await digests();
+      expect(await prisma.newsletterCampaign.count({ where: { digestId: digest.id } })).toBe(3);
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: boundary.id } })).toMatchObject({ status: 'PENDING', digestId: null });
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: archive.id } })).toBeNull();
+      // Période élargie à l'annonce la plus ancienne (publiée avant l'échéance précédente).
+      expect(digest.periodStart).toEqual(hoursBefore(200));
+
+      await act(removed.id, 'unpublish').expect(200);
+      await worker.processCampaigns(true);
+      const content = provider.broadcasts.get('broadcast-1')!.content;
+      expect(content.html).toContain('2 nouveaux articles ont été publiés');
+      expect(content.html).not.toContain('Article retiré');
+      expect(content.html).toContain('Assemblée générale');
+      expect(content.html).toContain('Concert de printemps');
+      expect(content.text).toContain(`/#/actualites/${first.slug}`);
+      // L'annonce restée à la frontière part au récapitulatif suivant.
+      const nextSlot = nextDigestSlot(afterSlot, { weekday: 6, sendMinute: 600 });
+      await worker.planDigest(new Date(nextSlot.getTime() + 1000));
+      expect(await digests()).toHaveLength(2);
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: boundary.id } })).toMatchObject({ status: 'GROUPED' });
+    });
+
+    it('tous les articles retirés : récapitulatif écarté sans courriel', async () => {
+      await activeSubscriber();
+      await weekly();
+      const article = await published('Annulé', hoursBefore(5));
+      await worker.planDigest(afterSlot);
+      await prisma.article.delete({ where: { id: article.id } });
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'SKIPPED', lastError: 'Articles retirés de la publication avant l’envoi.' });
+      expect(provider.count('createBroadcast')).toBe(0);
+    });
+
+    it('serveur arrêté : pas de série de récapitulatifs, échéance trop ancienne reportée sans perte', async () => {
+      await activeSubscriber();
+      // Trois semaines sans passage : un seul récapitulatif pour l'échéance la plus récente.
+      await weekly(parisInstant('2026-11-28', 600));
+      await published('Ancien', hoursBefore(400));
+      await published('Récent', hoursBefore(3));
+      await worker.planDigest(new Date(slot.getTime() + 3_600_000));
+      expect(await digests()).toHaveLength(1);
+      expect(await prisma.newsletterCampaign.count({ where: { status: 'GROUPED' } })).toBe(2);
+
+      // Échéance manquée depuis plus de 24 h : aucun envoi tardif, les annonces attendent la suivante.
+      await prisma.newsletterCampaign.deleteMany({ where: { digestId: { not: null } } });
+      await prisma.newsletterCampaign.deleteMany();
+      await weekly();
+      const late = await published('En attente', hoursBefore(3));
+      await worker.planDigest(new Date(slot.getTime() + 30 * 3_600_000));
+      expect(await digests()).toHaveLength(0);
+      expect((await prisma.newsletterSettings.findUnique({ where: { id: 1 } }))!.lastDigestAt).toEqual(slot);
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: late.id } })).toMatchObject({ status: 'PENDING' });
+      const nextSlot = nextDigestSlot(slot, { weekday: 6, sendMinute: 600 });
+      await worker.planDigest(new Date(nextSlot.getTime() + 1000));
+      expect(await digests()).toMatchObject([{ periodStart: hoursBefore(3), periodEnd: nextSlot }]);
+    });
+
+    it('passages concurrents : un seul récapitulatif et un seul envoi', async () => {
+      await activeSubscriber();
+      await weekly();
+      await published('Concurrence', hoursBefore(5));
+      await Promise.all([worker.planDigest(afterSlot), worker.planDigest(afterSlot), worker.planDigest(afterSlot)]);
+      expect(await digests()).toHaveLength(1);
+      await Promise.all([worker.processCampaigns(true), worker.processCampaigns(true), worker.processCampaigns(true)]);
+      expect(provider.count('createBroadcast')).toBe(1);
+      expect((await digests())[0].status).toBe('SENT');
+    });
+
+    it('reprise : Broadcast déjà créé pour le récapitulatif retrouvé, jamais recréé ni renvoyé', async () => {
+      await activeSubscriber();
+      await weekly();
+      await published('Reprise', hoursBefore(5));
+      await worker.planDigest(afterSlot);
+      const [digest] = await digests();
+      // Arrêt brutal entre la création du brouillon et son enregistrement.
+      const orphan = await provider.createBroadcast({ name: `${digest.id} · Récapitulatif`, subject: 's', html: 'h', text: 't' });
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'SENT', broadcastId: orphan });
+      expect(provider.count('createBroadcast')).toBe(1);
+      expect(provider.broadcasts.get(orphan)!.sends).toBe(1);
+    });
+
+    it('résultat inconnu puis refus : relecture, relance administrateur sûre', async () => {
+      await activeSubscriber();
+      await weekly();
+      await published('Incertain', hoursBefore(5));
+      await worker.planDigest(afterSlot);
+      provider.failNext('sendBroadcast', 'UNKNOWN', true);
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'UNCERTAIN', broadcastId: 'broadcast-1' });
+      await prisma.newsletterCampaign.updateMany({ where: { kind: 'DIGEST' }, data: { nextAttemptAt: new Date() } });
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'SENT' });
+      expect(provider.broadcasts.get('broadcast-1')!.sends).toBe(1);
+
+      await published('Refusé', hoursBefore(2, nextDigestSlot(slot, { weekday: 6, sendMinute: 600 })));
+      await worker.planDigest(new Date(nextDigestSlot(slot, { weekday: 6, sendMinute: 600 }).getTime() + 1000));
+      provider.failNext('createBroadcast', 'REJECTED');
+      await worker.processCampaigns(true);
+      const failed = (await digests())[1];
+      expect(failed).toMatchObject({ status: 'FAILED' });
+      const listed = await as(api().get(`${prefix}/admin/newsletter/campaigns`), admin).expect(200);
+      expect(listed.body.campaigns.find((item: { id: string }) => item.id === failed.id)).toMatchObject({ retryable: true, kind: 'DIGEST' });
+      await as(api().post(`${prefix}/admin/newsletter/campaigns/${failed.id}/retry`), admin).expect(204);
+      await worker.processCampaigns(true);
+      expect((await digests())[1]).toMatchObject({ status: 'SENT' });
+      // Les annonces regroupées ne se relancent pas isolément.
+      const grouped = await prisma.newsletterCampaign.findFirst({ where: { status: 'GROUPED' } });
+      await as(api().post(`${prefix}/admin/newsletter/campaigns/${grouped!.id}/retry`), admin).expect(409);
+    });
+
+    it('désinscription non retirée du segment : récapitulatif suspendu', async () => {
+      const email = await activeSubscriber();
+      await worker.syncSubscriptions();
+      const { id } = (await row(email))!;
+      await as(api().post(`${prefix}/admin/newsletter/subscriptions/${id}/unsubscribe`), admin).expect(204);
+      await weekly();
+      await published('Suspendu', hoursBefore(5));
+      await worker.planDigest(afterSlot);
+      await worker.processCampaigns(true);
+      expect((await digests())[0]).toMatchObject({ status: 'PENDING', lastError: expect.stringContaining('Envoi suspendu') });
+      expect(provider.count('createBroadcast')).toBe(0);
+      await worker.syncSubscriptions();
+      await prisma.newsletterCampaign.updateMany({ where: { kind: 'DIGEST' }, data: { nextAttemptAt: new Date() } });
+      await worker.processCampaigns(true);
+      expect(provider.segment.has(email)).toBe(false);
+      expect((await digests())[0]).toMatchObject({ status: 'SENT' });
+    });
+
+    it('newsletter inactive : aucune accumulation pour un envoi rétroactif', async () => {
+      await weekly();
+      await published('Inactive', hoursBefore(5));
+      const state = config as unknown as { enabled: boolean };
+      state.enabled = false;
+      try {
+        await worker.tick();
+      } finally {
+        state.enabled = true;
+      }
+      expect(await articleRows()).toMatchObject([{ status: 'SKIPPED' }]);
+      await worker.planDigest(afterSlot);
+      expect(await digests()).toHaveLength(0);
+    });
+
+    it('changement de jour ou d’heure : articles conservés pour le prochain récapitulatif, aucun envoi immédiat', async () => {
+      await weekly();
+      await published('En attente', hoursBefore(5));
+      const now = new Date(slot.getTime() - 3_600_000);
+      const view = await settingsService().update(principal(), { mode: 'WEEKLY', weekday: 3, time: '07:15' }, now);
+      expect(view).toMatchObject({ mode: 'WEEKLY', weekday: 3, time: '07:15', pendingArticles: 1, nextDigestAt: '2026-12-23T06:15:00.000Z' });
+      expect(await digests()).toHaveLength(0);
+      // Nouvelle échéance antérieure à l'instant du changement (même semaine) : jamais rattrapée.
+      await worker.planDigest(new Date(now.getTime() + 60_000));
+      expect(await digests()).toHaveLength(0);
+      await worker.planDigest(new Date('2026-12-23T06:16:00Z'));
+      expect(await digests()).toHaveLength(1);
+      expect(await articleRows()).toMatchObject([{ status: 'GROUPED' }]);
+    });
+
+    it('changement de réglage après une échéance non traitée : l’échéance passe d’abord', async () => {
+      await weekly();
+      await published('Avant changement', hoursBefore(5));
+      await settingsService().update(principal(), { mode: 'WEEKLY', weekday: 1, time: '09:00' }, afterSlot);
+      expect(await digests()).toMatchObject([{ periodEnd: slot }]);
+      expect(await articleRows()).toMatchObject([{ status: 'GROUPED' }]);
+    });
+
+    it('hebdomadaire → immédiat : un récapitulatif de transition unique, puis envoi immédiat', async () => {
+      await activeSubscriber();
+      await weekly();
+      await published('Premier', hoursBefore(40));
+      await published('Second', hoursBefore(4));
+      const now = new Date(slot.getTime() - 3_600_000);
+      const view = await settingsService().update(principal(), { mode: 'INDIVIDUAL', weekday: 6, time: '10:00' }, now);
+      expect(view).toMatchObject({ mode: 'INDIVIDUAL', nextDigestAt: null, pendingArticles: 0 });
+      expect(await digests()).toMatchObject([{ periodEnd: now, articleTitle: expect.stringContaining('2 articles') }]);
+      await worker.tick();
+      expect(provider.count('createBroadcast')).toBe(1);
+      expect((await digests())[0].status).toBe('SENT');
+      // Les publications suivantes repartent une à une.
+      await published('Troisième', new Date());
+      await worker.tick();
+      expect(provider.count('createBroadcast')).toBe(2);
+      expect(provider.broadcasts.get('broadcast-2')!.content.subject).toBe('Nouvel article : Troisième');
+    });
+
+    it('annonce réservée par le worker au moment du passage à l’hebdomadaire : ni regroupée, ni doublée', async () => {
+      await activeSubscriber();
+      const inFlight = await published('En cours de traitement', hoursBefore(5));
+      // Passage du worker encore en cours (mode immédiat) : bail actif, Broadcast pas encore enregistré.
+      await prisma.newsletterCampaign.updateMany({ where: { articleId: inFlight.id }, data: { lockedAt: new Date() } });
+      await settingsService().update(principal(), { mode: 'WEEKLY', weekday: 6, time: '10:00' }, hoursBefore(1));
+      await worker.planDigest(afterSlot);
+      // Le bail protège l'annonce : l'échéance passe sans la regrouper.
+      expect(await digests()).toHaveLength(0);
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: inFlight.id } })).toMatchObject({ status: 'PENDING', digestId: null });
+      // Le passage en cours se termine : Broadcast créé et enregistré, puis envoyé par le passage suivant.
+      const id = await provider.createBroadcast({ name: `${inFlight.id} · En cours`, subject: 's', html: 'h', text: 't' });
+      await prisma.newsletterCampaign.updateMany({ where: { articleId: inFlight.id }, data: { status: 'SENDING', broadcastId: id, attempts: 1, lockedAt: null } });
+      await worker.processCampaigns(true);
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: inFlight.id } })).toMatchObject({ status: 'SENT', broadcastId: id });
+      // Échéance suivante : l'annonce déjà engagée n'entre jamais dans un récapitulatif.
+      await worker.planDigest(new Date(nextDigestSlot(slot, { weekday: 6, sendMinute: 600 }).getTime() + 1000));
+      expect(await digests()).toHaveLength(0);
+      expect(provider.count('createBroadcast')).toBe(1);
+      expect(provider.broadcasts.get(id)!.sends).toBe(1);
+    });
+
+    it('immédiat → hebdomadaire : une annonce déjà engagée se termine, les autres attendent le récapitulatif', async () => {
+      await activeSubscriber();
+      const engaged = await published('Engagée', new Date());
+      const waiting = await published('En attente', new Date());
+      const id = await provider.createBroadcast({ name: `${engaged.id} · Engagée`, subject: 's', html: 'h', text: 't' });
+      await prisma.newsletterCampaign.updateMany({ where: { articleId: engaged.id }, data: { status: 'SENDING', broadcastId: id, attempts: 1 } });
+      await as(api().put(`${prefix}/admin/newsletter/settings`), admin).send({ mode: 'WEEKLY', weekday: 6, time: '10:00' }).expect(200);
+      await worker.tick();
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: engaged.id } })).toMatchObject({ status: 'SENT', broadcastId: id });
+      expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: waiting.id } })).toMatchObject({ status: 'PENDING', broadcastId: null });
+      expect(provider.count('createBroadcast')).toBe(1);
+      expect(provider.broadcasts.get(id)!.sends).toBe(1);
+      const settings = await as(api().get(`${prefix}/admin/newsletter/settings`), admin).expect(200);
+      expect(settings.body.pendingArticles).toBe(1);
     });
   });
 

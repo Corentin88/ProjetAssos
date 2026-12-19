@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { MailX, RefreshCw, RotateCcw, ShieldCheck, Users } from 'lucide-react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { CalendarClock, MailX, RefreshCw, RotateCcw, Save, ShieldCheck, Users } from 'lucide-react'
 import { authErrorMessage } from '../../lib/auth'
 import { useResource } from '../../lib/community'
 import { formatDateTime } from '../../lib/format'
@@ -9,11 +9,15 @@ import {
   checkNewsletterConfiguration,
   resyncSubscription,
   retryCampaign,
+  saveNewsletterSettings,
   SUBSCRIPTION_LABELS,
+  WEEKDAYS,
   type CampaignsPage,
   type CampaignStatus,
   type NewsletterCheck,
   type NewsletterConfiguration,
+  type NewsletterSendMode,
+  type NewsletterSettings,
   type NewsletterStats,
   type NewsletterSubscriber,
   type SubscribersPage,
@@ -22,7 +26,7 @@ import {
 import { useDebouncedSearch, useListParams, usePagedResource } from '../../hooks/useAdminList'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { Alert, Badge, type BadgeVariant, EmptyState } from '../../components/ui/feedback'
-import { Button, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
+import { Button, Field, FilterBar, FilterField, Input, Select } from '../../components/ui/form'
 import { ListPagination, PageSizeField, TabPanel, Tabs } from '../../components/ui/nav'
 import { ConfirmDialog } from '../../components/ui/overlay'
 import { useToast } from '../../hooks/useToast'
@@ -39,8 +43,9 @@ const ETATS_CONFIGURATION = {
 } as const
 
 /**
- * Newsletter (groupe « Échanges ») : abonnés, historique des campagnes par article et état de la
- * configuration Resend. Aucune campagne manuelle ni contournement de la confirmation par e-mail.
+ * Newsletter (groupe « Échanges ») : abonnés, historique des campagnes, paramètres d'envoi (immédiat
+ * ou récapitulatif hebdomadaire) et état de la configuration Resend. Aucune campagne manuelle, aucun
+ * bouton d'envoi ni contournement de la confirmation par e-mail.
  */
 export function NewsletterAdmin() {
   const [section, setSection] = useState('abonnes')
@@ -51,7 +56,7 @@ export function NewsletterAdmin() {
     <div>
       <AdminPageHead
         titre="Newsletter"
-        description="Un e-mail est envoyé par Resend à chaque première publication d’un article. Les abonnés confirment leur adresse avant de recevoir quoi que ce soit."
+        description="Les nouvelles publications sont envoyées par Resend aux abonnés, à chaque publication ou dans un récapitulatif hebdomadaire selon les paramètres d’envoi. Les abonnés confirment leur adresse avant de recevoir quoi que ce soit."
       />
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
         <dl className="mb-6 grid gap-3 sm:grid-cols-4">
@@ -243,14 +248,20 @@ function Campagnes() {
       <ListPagination info={error ? undefined : shown} count={shown?.campaigns.length ?? 0} noun="Campagnes"
         label="Pagination des campagnes" onPageChange={number => setParam('page', String(number))} />
       {error ? <Alert kind="erreur" title="Campagnes indisponibles">{error}</Alert> : !data ? <p role="status">Chargement…</p> : campagnes.length === 0 ? (
-        <div className="mt-6"><EmptyState icon={RefreshCw} title="Aucune campagne" description="Une campagne est créée à la première publication d’un nouvel article." /></div>
+        <div className="mt-6"><EmptyState icon={RefreshCw} title="Aucune campagne" description="Une campagne est créée à la première publication d’un nouvel article, ou à l’échéance du récapitulatif hebdomadaire." /></div>
       ) : (
         <ul className="mt-6 flex flex-col gap-3">
           {campagnes.map(campagne => (
             <li key={campagne.id} className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-admin-line bg-white p-4">
               <div className="min-w-0">
                 <p className="font-bold [overflow-wrap:anywhere]">{campagne.articleTitle}</p>
+                {campagne.kind === 'DIGEST' && campagne.periodStart && campagne.periodEnd ? (
+                  <p className="mt-1 text-[0.9375rem] text-mist">
+                    Publications du {formatDateTime(campagne.periodStart)} au {formatDateTime(campagne.periodEnd)}
+                  </p>
+                ) : null}
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-[0.9375rem] text-mist">
+                  {campagne.kind === 'DIGEST' ? <Badge variant="bleu-vert">Récapitulatif · {campagne.articleCount} article{campagne.articleCount > 1 ? 's' : ''}</Badge> : null}
                   <Badge variant={BADGES_CAMPAGNE[campagne.status]}>{CAMPAIGN_LABELS[campagne.status]}</Badge>
                   <span>Créée le {formatDateTime(campagne.createdAt)}</span>
                   {campagne.sentAt ? <span>— acceptée le {formatDateTime(campagne.sentAt)}</span> : null}
@@ -296,12 +307,13 @@ function Configuration({ abonnesActifs }: { abonnesActifs?: number }) {
     }
   }
 
-  if (error) return <div className="mt-6"><Alert kind="erreur" title="Configuration indisponible">{error}</Alert></div>
-  if (!data) return <p role="status" className="mt-6">Chargement…</p>
+  if (error) return <div className="mt-6 flex flex-col gap-4"><ParametresEnvoi /><Alert kind="erreur" title="Configuration indisponible">{error}</Alert></div>
+  if (!data) return <div className="mt-6 flex flex-col gap-4"><ParametresEnvoi /><p role="status">Chargement…</p></div>
   const etat = ETATS_CONFIGURATION[data.state]
   const oui = (value: boolean) => (value ? 'Oui' : 'Non')
   return (
     <div className="mt-6 flex flex-col gap-4">
+      <ParametresEnvoi />
       <Alert kind={etat.kind} title={etat.titre}>
         {data.state === 'DISABLED'
           ? 'Aucune inscription n’est proposée sur le site ; aucune campagne n’est envoyée et aucune ne le sera rétroactivement à l’activation.'
@@ -309,7 +321,7 @@ function Configuration({ abonnesActifs }: { abonnesActifs?: number }) {
             ? 'Tous les parcours fonctionnent sans aucun appel à Resend : les campagnes sont marquées envoyées sans qu’aucun courriel ne parte.'
             : data.state === 'INCOMPLETE'
               ? <ul className="list-disc pl-5">{data.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
-              : 'Les nouveaux articles seront annoncés aux abonnés confirmés. Une panne temporaire de Resend ne ferme pas les inscriptions : la synchronisation est retentée.'}
+              : 'Les nouvelles publications seront envoyées aux abonnés confirmés, selon les paramètres d’envoi. Une panne temporaire de Resend ne ferme pas les inscriptions : la synchronisation est retentée.'}
       </Alert>
       <dl className="grid gap-2 rounded-2xl border border-admin-line bg-white p-4 sm:grid-cols-2">
         <dt className="font-bold">Clé API</dt><dd>{data.apiKeyConfigured ? 'Renseignée (jamais affichée)' : 'Absente'}</dd>
@@ -318,7 +330,7 @@ function Configuration({ abonnesActifs }: { abonnesActifs?: number }) {
         <dt className="font-bold">Secret du webhook</dt><dd>{oui(data.webhookConfigured)}</dd>
         <dt className="font-bold">Compte Resend dédié</dt><dd>{oui(data.dedicatedAccount)}</dd>
         <dt className="font-bold">Expéditeur</dt><dd className="[overflow-wrap:anywhere]">{data.sender ?? 'Non renseigné'}</dd>
-        <dt className="font-bold">Délai maximal d’envoi</dt><dd>{data.campaignMaxAgeHours} heures après la publication</dd>
+        <dt className="font-bold">Délai maximal d’envoi</dt><dd>{data.campaignMaxAgeHours} heures après la publication ou l’échéance du récapitulatif</dd>
       </dl>
       <section aria-labelledby="nl-consommation" className="rounded-2xl border border-admin-line bg-white p-4">
         <h2 id="nl-consommation" className="text-lg font-bold text-forest">Consommation</h2>
@@ -352,5 +364,122 @@ function Configuration({ abonnesActifs }: { abonnesActifs?: number }) {
         </div>
       </section>
     </div>
+  )
+}
+
+const FORMAT_ECHEANCE = new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris',
+})
+const HEURE_VALIDE = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/**
+ * Paramètres d'envoi : mode, jour et heure (heure de Paris). Enregistrés et validés par l'API ; un
+ * changement ne déclenche aucun envoi rétroactif et ne fait perdre aucun article en attente.
+ */
+export function ParametresEnvoi() {
+  const { toast } = useToast()
+  const [version, setVersion] = useState(0)
+  const { data, error } = useResource<NewsletterSettings>('/admin/newsletter/settings', true, { version, keepDataOnError: true })
+  const [mode, setMode] = useState<NewsletterSendMode>('WEEKLY')
+  const [jour, setJour] = useState(6)
+  const [heure, setHeure] = useState('10:00')
+  const [erreurHeure, setErreurHeure] = useState<string>()
+  const [resultat, setResultat] = useState<{ ok: boolean; message: string }>()
+  const [enCours, setEnCours] = useState(false)
+
+  // Le formulaire reprend les valeurs enregistrées à chaque lecture.
+  useEffect(() => {
+    if (!data) return
+    setMode(data.mode)
+    setJour(data.weekday)
+    setHeure(data.time)
+  }, [data])
+
+  const enregistrer = async (event: FormEvent) => {
+    event.preventDefault()
+    setResultat(undefined)
+    if (mode === 'WEEKLY' && !HEURE_VALIDE.test(heure)) {
+      setErreurHeure('Indiquez une heure au format HH:MM, par exemple 10:00.')
+      return
+    }
+    setErreurHeure(undefined)
+    setEnCours(true)
+    try {
+      const enregistre = await saveNewsletterSettings({ mode, weekday: jour, time: heure })
+      const message = enregistre.mode === 'WEEKLY'
+        ? `Paramètres enregistrés : récapitulatif le ${WEEKDAYS[enregistre.weekday - 1].toLowerCase()} à ${enregistre.time} (heure de Paris).`
+        : 'Paramètres enregistrés : un e-mail sera envoyé à chaque nouvelle publication.'
+      setResultat({ ok: true, message })
+      toast(message)
+      setVersion(v => v + 1)
+    } catch (erreur) {
+      const message = `Les paramètres n’ont pas été enregistrés : ${authErrorMessage(erreur)}`
+      setResultat({ ok: false, message })
+      toast(message, 'erreur')
+    } finally {
+      setEnCours(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="nl-parametres" className="rounded-2xl border border-admin-line bg-white p-4">
+      <h2 id="nl-parametres" className="flex items-center gap-2 text-lg font-bold text-forest">
+        <CalendarClock aria-hidden="true" className="h-5 w-5" />
+        Paramètres d’envoi
+      </h2>
+      {error && !data ? <div className="mt-3"><Alert kind="erreur" title="Paramètres d’envoi indisponibles">{error}</Alert></div> : !data ? (
+        <p role="status" className="mt-3">Chargement…</p>
+      ) : (
+        <form className="mt-3 flex flex-col gap-4" onSubmit={event => void enregistrer(event)} noValidate>
+          <fieldset className="grid gap-2 sm:grid-cols-2">
+            <legend className="mb-1 font-bold">Mode d’envoi</legend>
+            {([
+              ['WEEKLY', 'Récapitulatif hebdomadaire', 'Un seul e-mail par semaine réunissant les nouvelles publications.'],
+              ['INDIVIDUAL', 'Un e-mail à chaque publication', 'Envoi dès la première publication de chaque article.'],
+            ] as const).map(([valeur, libelle, aide]) => (
+              <label key={valeur} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2">
+                <input type="radio" name="nl-mode" value={valeur} className="mt-1 h-4 w-4 accent-forest"
+                  checked={mode === valeur} onChange={() => setMode(valeur)} />
+                <span><span className="font-bold">{libelle}</span><br /><span className="text-[0.9375rem] text-mist">{aide}</span></span>
+              </label>
+            ))}
+          </fieldset>
+          {mode === 'WEEKLY' ? (
+            <div className="grid items-start gap-3 sm:grid-cols-2">
+              <Field label="Jour d’envoi" htmlFor="nl-jour" showOptional={false}>
+                <Select id="nl-jour" value={jour} onChange={event => setJour(Number(event.target.value))}>
+                  {WEEKDAYS.map((libelle, index) => <option key={libelle} value={index + 1}>{libelle}</option>)}
+                </Select>
+              </Field>
+              <Field label="Heure d’envoi" htmlFor="nl-heure" showOptional={false} error={erreurHeure}
+                hint="Heure de Paris (Europe/Paris), changements d’heure pris en compte.">
+                <Input id="nl-heure" type="time" step={60} required value={heure} invalid={Boolean(erreurHeure)}
+                  describedBy={erreurHeure ? 'nl-heure-hint nl-heure-err' : 'nl-heure-hint'}
+                  onChange={event => setHeure(event.target.value)} />
+              </Field>
+            </div>
+          ) : null}
+          <p className="text-[0.9375rem] text-mist">
+            Un changement n’envoie rien rétroactivement et ne fait perdre aucun article : les articles en attente rejoignent le
+            prochain récapitulatif ou, au passage à l’envoi à chaque publication, partent aussitôt réunis dans un dernier récapitulatif.
+          </p>
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <dt className="font-bold">Prochain récapitulatif</dt>
+            <dd>{data.nextDigestAt ? `${FORMAT_ECHEANCE.format(new Date(data.nextDigestAt))} (heure de Paris)` : 'Sans objet : envoi à chaque publication'}</dd>
+            <dt className="font-bold">Articles en attente d’envoi</dt>
+            <dd>{data.pendingArticles}</dd>
+          </dl>
+          <div>
+            <Button type="submit" disabled={enCours}>
+              <Save aria-hidden="true" className="h-5 w-5" />
+              Enregistrer les paramètres d’envoi
+            </Button>
+          </div>
+          <div role="status" aria-live="polite">
+            {resultat ? <p className={`font-bold ${resultat.ok ? 'text-forest' : 'text-brique'}`}>{resultat.message}</p> : null}
+          </div>
+        </form>
+      )}
+    </section>
   )
 }

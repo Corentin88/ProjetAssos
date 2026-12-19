@@ -2,15 +2,18 @@ import { useEffect, useState } from 'react'
 import { protectedRequest, request } from './auth'
 import type { PageInfo } from './pagination'
 
-/** Textes validés de la newsletter, partagés par les formulaires du site. */
+/**
+ * Textes validés de la newsletter, partagés par les formulaires du site. Ils ne promettent pas un
+ * e-mail par article : selon le réglage de l'administration, l'envoi est immédiat ou hebdomadaire.
+ */
 export const NEWSLETTER_INVITATION =
-  'Recevez un e-mail à chaque publication d’un nouvel article du CAPSC d’Arches. Vous pourrez vous désabonner à tout moment.'
+  'Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Désabonnement à tout moment.'
 /** Version courte du pied de page, où la colonne est étroite. */
-export const NEWSLETTER_INVITATION_COURTE = 'Recevez un e-mail à chaque nouvel article.'
+export const NEWSLETTER_INVITATION_COURTE = 'Recevez les nouvelles publications par e-mail.'
 export const NEWSLETTER_DESABONNEMENT = 'Désabonnement à tout moment.'
 export const NEWSLETTER_CASE = 'Je souhaite recevoir la newsletter du CAPSC d’Arches.'
 export const NEWSLETTER_CASE_AIDE =
-  'Recevez un e-mail à chaque publication d’un nouvel article. Vous pourrez vous désabonner à tout moment depuis votre compte ou depuis les e-mails reçus.'
+  'Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Vous pourrez vous désabonner à tout moment depuis votre compte ou depuis les e-mails reçus.'
 
 /** Réponse identique que l'adresse soit nouvelle ou déjà abonnée (aucune énumération possible). */
 export const NEWSLETTER_DEMANDE_ENREGISTREE =
@@ -91,6 +94,11 @@ export type NewsletterSubscriber = {
 export type CampaignStatus = 'PENDING' | 'SENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN' | 'SKIPPED'
 export type NewsletterCampaign = {
   id: string
+  /** ARTICLE : annonce d'un article ; DIGEST : récapitulatif hebdomadaire de plusieurs articles. */
+  kind: 'ARTICLE' | 'DIGEST'
+  articleCount: number
+  periodStart: string | null
+  periodEnd: string | null
   articleId: string | null
   articleTitle: string
   status: CampaignStatus
@@ -130,6 +138,24 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   PENDING: 'Confirmation en attente',
   ACTIVE: 'Abonné',
   UNSUBSCRIBED: 'Désabonné',
+}
+
+/** INDIVIDUAL : un e-mail à chaque première publication ; WEEKLY : un récapitulatif par semaine. */
+export type NewsletterSendMode = 'INDIVIDUAL' | 'WEEKLY'
+export type NewsletterSettingsInput = { mode: NewsletterSendMode; weekday: number; time: string }
+export type NewsletterSettings = NewsletterSettingsInput & {
+  timeZone: string
+  /** Prochain récapitulatif (null en envoi immédiat). */
+  nextDigestAt: string | null
+  lastDigestAt: string
+  /** Articles publiés dont l'annonce n'est pas encore partie. */
+  pendingArticles: number
+}
+/** Jours ISO 8601 : 1 = lundi … 7 = dimanche. */
+export const WEEKDAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'] as const
+
+export function saveNewsletterSettings(settings: NewsletterSettingsInput) {
+  return protectedRequest<NewsletterSettings>('/admin/newsletter/settings', 'PUT', settings)
 }
 
 export function adminUnsubscribe(id: string) {
