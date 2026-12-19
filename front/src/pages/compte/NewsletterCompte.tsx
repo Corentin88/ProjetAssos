@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Mail, MailCheck, MailX } from 'lucide-react'
 import { authErrorMessage } from '../../lib/auth'
 import { useResource } from '../../lib/community'
+import { NewsletterPrivacyLink } from '../../components/content/NewsletterSignup'
 import {
   NEWSLETTER_CASE_AIDE,
   NEWSLETTER_FERMEE,
@@ -47,7 +48,8 @@ export function NewsletterCompte() {
     <section aria-labelledby="titre-newsletter">
       <h2 id="titre-newsletter" className="text-xl text-forest">Newsletter</h2>
       <p className="mt-1 text-[0.9375rem] text-mist">
-        {NEWSLETTER_CASE_AIDE} Les notifications internes du site se règlent séparément.
+        {NEWSLETTER_CASE_AIDE} Les notifications internes du site se règlent séparément.{' '}
+        <NewsletterPrivacyLink />
       </p>
       {error ? <div className="mt-4"><Alert kind="erreur" title="Chargement impossible">{error}</Alert></div> : null}
       {!data && !error ? <Skeleton className="mt-4 h-28" /> : null}

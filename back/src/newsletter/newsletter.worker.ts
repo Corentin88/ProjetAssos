@@ -9,6 +9,7 @@ import { announcementMail, broadcastNamePrefix, digestMail, sortDigestArticles }
 import { campaignLeaseMinutes, latestDigestSlot, lockNewsletterSettings, processDueDigest } from './newsletter-schedule.js';
 import { mailLogoUrl } from '../mail/mail-layout.js';
 import { NewsletterConfig } from './newsletter.config.js';
+import type { AdminAuthorization } from './newsletter-subscriptions.service.js';
 import {
   NEWSLETTER_PROVIDER,
   NewsletterProviderError,
@@ -336,8 +337,9 @@ export class NewsletterWorker implements OnModuleInit, OnModuleDestroy {
    * Relance administrateur, seulement si elle est sûre : campagne échouée ou incertaine, article encore
    * présent, délai d'envoi non dépassé. Si un Broadcast existe, son état est relu avant tout envoi.
    */
-  async retry(actorId: string, id: string) {
+  async retry(actorId: string, id: string, authorize: AdminAuthorization) {
     await this.prisma.$transaction(async (tx) => {
+      await authorize(tx);
       const [campaign] = await tx.$queryRaw<{ status: string; kind: string; createdAt: Date; articleId: string | null; lockedAt: Date | null }[]>`
         SELECT status, kind::text AS kind, created_at AS "createdAt", article_id AS "articleId", locked_at AS "lockedAt"
         FROM newsletter_campaigns WHERE id = ${id}::uuid FOR UPDATE`;

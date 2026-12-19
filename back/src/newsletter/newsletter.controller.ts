@@ -28,14 +28,15 @@ import {
   Roles,
 } from '../auth/access.guard.js';
 import { normalizeEmail } from '../auth/auth.dto.js';
-import type { Principal } from '../auth/session.service.js';
+import { lockAdmin } from '../auth/admin-lock.js';
+import { SessionService, type Principal } from '../auth/session.service.js';
 import { PageQuery } from '../pagination.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { RequestLimit } from '../auth/request-limit.js';
 import { NewsletterConfig } from './newsletter.config.js';
 import { NEWSLETTER_PROVIDER, NewsletterProviderError, type NewsletterProvider } from './newsletter-provider.js';
 import { NewsletterSettingsDto, NewsletterSettingsService } from './newsletter-settings.service.js';
-import { NewsletterSubscriptionsService } from './newsletter-subscriptions.service.js';
+import { NewsletterSubscriptionsService, type AdminAuthorization } from './newsletter-subscriptions.service.js';
 import { NewsletterWorker } from './newsletter.worker.js';
 import { verifySvixSignature } from './svix.js';
 
@@ -175,7 +176,13 @@ export class AdminNewsletterController {
     private readonly config: NewsletterConfig,
     private readonly settings: NewsletterSettingsService,
     @Inject(NEWSLETTER_PROVIDER) private readonly provider: NewsletterProvider,
+    private readonly sessions: SessionService,
   ) {}
+
+  /** Rôle et session de l'administrateur revérifiés sous verrou, dans la transaction de l'écriture. */
+  private admin(principal: Principal): AdminAuthorization {
+    return tx => lockAdmin(tx, this.sessions, principal);
+  }
 
   /** Paramètres d'envoi : mode (immédiat ou récapitulatif hebdomadaire), jour et heure de Paris. */
   @Get('settings')
@@ -201,13 +208,13 @@ export class AdminNewsletterController {
   @Post('subscriptions/:id/unsubscribe')
   @HttpCode(204)
   async unsubscribe(@CurrentUser() principal: Principal, @Param('id', ParseUUIDPipe) id: string) {
-    await this.subscriptions.adminUnsubscribe(principal.userId, id);
+    await this.subscriptions.adminUnsubscribe(principal.userId, id, this.admin(principal));
   }
 
   @Post('subscriptions/:id/sync')
   @HttpCode(204)
   async resync(@CurrentUser() principal: Principal, @Param('id', ParseUUIDPipe) id: string) {
-    await this.subscriptions.adminResync(principal.userId, id);
+    await this.subscriptions.adminResync(principal.userId, id, this.admin(principal));
   }
 
   @Get('campaigns')
@@ -218,7 +225,7 @@ export class AdminNewsletterController {
   @Post('campaigns/:id/retry')
   @HttpCode(204)
   async retry(@CurrentUser() principal: Principal, @Param('id', ParseUUIDPipe) id: string) {
-    await this.worker.retry(principal.userId, id);
+    await this.worker.retry(principal.userId, id, this.admin(principal));
   }
 
   @Get('config')

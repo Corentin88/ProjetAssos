@@ -28,7 +28,8 @@ import { createTestSession } from './support/sessions.js';
 const isolatedUrl = process.env.PROJETASSOS_ACID_TEST_DATABASE_URL;
 const fixtureUrl = process.env.PROJETASSOS_ACID_FIXTURE_DATABASE_URL;
 const admin = '/api/v1/admin';
-const password = 'Mot de passe de recette 2026';
+// Mot de passe de recette généré à chaque exécution : aucune valeur figée dans le dépôt.
+const password = randomBytes(24).toString('base64url');
 const uuid = /^[0-9a-f-]{36}$/i;
 type Actor = { id: string; token: string };
 

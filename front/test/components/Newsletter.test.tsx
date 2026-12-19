@@ -28,6 +28,10 @@ const { NewsletterCompte } = await import('../../src/pages/compte/NewsletterComp
 const { ToastProvider } = await import('../../src/hooks/useToast')
 const { newsletterAvailability } = await import('../../src/lib/newsletter')
 
+// Les points de collecte contiennent un lien vers la politique de confidentialité : routeur requis.
+const renderRouted = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>)
+const privacyLink = () => screen.getByRole('link', { name: 'Vos données et la newsletter' })
+
 const message = 'Si votre adresse n’est pas déjà abonnée, vous allez recevoir un e-mail pour confirmer votre abonnement.'
 
 describe('Formulaire d’abonnement public', () => {
@@ -36,22 +40,26 @@ describe('Formulaire d’abonnement public', () => {
   })
 
   it('affiche le texte validé et ne demande que l’adresse', () => {
-    render(<NewsletterSignup />)
-    expect(screen.getByText('Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Désabonnement à tout moment.')).toBeTruthy()
+    renderRouted(<NewsletterSignup />)
+    expect(screen.getByText('Recevez les nouvelles publications du CAPSC d’Arches directement par e-mail. Désabonnement à tout moment.', { exact: false })).toBeTruthy()
+    // Information au moment de la collecte : lien vers la politique, inclus dans le texte d'aide du champ.
+    expect(privacyLink().getAttribute('href')).toBe('/confidentialite')
+    expect(privacyLink().closest('p')?.id).toBe(screen.getByLabelText('Votre adresse e-mail').getAttribute('aria-describedby'))
     expect(screen.getAllByRole('textbox')).toHaveLength(1)
     expect(screen.getByLabelText('Votre adresse e-mail').getAttribute('autocomplete')).toBe('email')
   })
 
   it('affiche la version compacte du pied de page, titrée au niveau 3', () => {
-    render(<NewsletterSignup variant="sombre" />)
+    renderRouted(<NewsletterSignup variant="sombre" />)
     expect(screen.getByRole('heading', { level: 3, name: 'Newsletter' })).toBeTruthy()
-    expect(screen.getByText('Recevez les nouvelles publications par e-mail. Désabonnement à tout moment.')).toBeTruthy()
+    expect(screen.getByText('Recevez les nouvelles publications par e-mail. Désabonnement à tout moment.', { exact: false })).toBeTruthy()
+    expect(privacyLink().getAttribute('href')).toBe('/confidentialite')
     expect(screen.getByLabelText('Votre adresse e-mail').getAttribute('aria-describedby')).toMatch(/-aide$/)
     expect(screen.getByRole('button', { name: 'M’abonner' })).toBeTruthy()
   })
 
   it('valide l’adresse côté client sans appeler l’API', async () => {
-    render(<NewsletterSignup />)
+    renderRouted(<NewsletterSignup />)
     await userEvent.type(screen.getByLabelText('Votre adresse e-mail'), 'pas-une-adresse')
     await userEvent.click(screen.getByRole('button', { name: 'M’abonner' }))
     expect((await screen.findByRole('alert')).textContent).toContain('format')
@@ -61,7 +69,7 @@ describe('Formulaire d’abonnement public', () => {
 
   it('envoie l’adresse et affiche le message neutre renvoyé par l’API', async () => {
     request.mockResolvedValue(undefined)
-    render(<NewsletterSignup variant="sombre" />)
+    renderRouted(<NewsletterSignup variant="sombre" />)
     await userEvent.type(screen.getByLabelText('Votre adresse e-mail'), '  lou@example.fr ')
     await userEvent.click(screen.getByRole('button', { name: 'M’abonner' }))
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe(message))
@@ -71,7 +79,7 @@ describe('Formulaire d’abonnement public', () => {
 
   it('signale l’indisponibilité du service sans détail technique', async () => {
     request.mockRejectedValue(new ApiError(503, 'Service indisponible'))
-    render(<NewsletterSignup />)
+    renderRouted(<NewsletterSignup />)
     await userEvent.type(screen.getByLabelText('Votre adresse e-mail'), 'lou@example.fr')
     await userEvent.click(screen.getByRole('button', { name: 'M’abonner' }))
     expect((await screen.findByRole('alert')).textContent).toBe('L’abonnement est momentanément indisponible. Réessayez plus tard.')
@@ -114,7 +122,7 @@ describe('Confirmation de l’abonnement', () => {
 })
 
 describe('Newsletter dans Mon compte', () => {
-  const renderPage = () => render(<ToastProvider><NewsletterCompte /></ToastProvider>)
+  const renderPage = () => renderRouted(<ToastProvider><NewsletterCompte /></ToastProvider>)
 
   beforeEach(() => {
     protectedRequest.mockReset()
@@ -126,6 +134,7 @@ describe('Newsletter dans Mon compte', () => {
     protectedRequest.mockResolvedValue({ status: 'PENDING', email: 'lou@example.fr' })
     renderPage()
     expect(screen.getByText('Non abonné')).toBeTruthy()
+    expect(privacyLink().getAttribute('href')).toBe('/confidentialite')
     await userEvent.click(screen.getByRole('button', { name: 'M’abonner' }))
     expect(protectedRequest).toHaveBeenCalledWith('/newsletter/me', 'POST')
   })

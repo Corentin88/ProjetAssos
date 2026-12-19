@@ -1,10 +1,24 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Mail, Send } from 'lucide-react'
 import { ApiError, authErrorMessage } from '../../lib/auth'
 import {
   NEWSLETTER_DEMANDE_ENREGISTREE, NEWSLETTER_DESABONNEMENT, NEWSLETTER_INVITATION, NEWSLETTER_INVITATION_COURTE, subscribeNewsletter,
 } from '../../lib/newsletter'
 import { validateEmail } from '../../hooks/common'
+
+/**
+ * Lien vers la politique de confidentialité, placé dans le texte d'aide de chaque point de collecte de la
+ * newsletter (information au moment de la collecte, RGPD art. 13). HashRouter utilise déjà le fragment de
+ * l'URL pour la route : le lien mène au début de la page, où la rubrique Newsletter est annoncée.
+ */
+export function NewsletterPrivacyLink({ className = '' }: { className?: string }) {
+  return (
+    <Link to="/confidentialite" className={`underline underline-offset-4 ${className}`}>
+      Vos données et la newsletter
+    </Link>
+  )
+}
 
 /**
  * Abonnement à la newsletter sans compte (double opt-in) : seule l'adresse e-mail est demandée.
@@ -57,7 +71,8 @@ export function NewsletterSignup({ variant = 'clair', title = 'Newsletter' }: { 
         {title}
       </Titre>
       <p id={`${id}-aide`} className={sombre ? 'mt-1 text-base text-white/85' : 'mt-2 max-w-2xl text-base text-bark'}>
-        {sombre ? <>{NEWSLETTER_INVITATION_COURTE} {NEWSLETTER_DESABONNEMENT}</> : NEWSLETTER_INVITATION}
+        {sombre ? <>{NEWSLETTER_INVITATION_COURTE} {NEWSLETTER_DESABONNEMENT}</> : NEWSLETTER_INVITATION}{' '}
+        <NewsletterPrivacyLink className={sombre ? 'text-white' : 'font-bold text-forest'} />
       </p>
       <form onSubmit={soumettre} noValidate aria-label={title} className={sombre
         ? 'mt-3 flex flex-wrap items-end gap-2'
