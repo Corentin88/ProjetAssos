@@ -5,6 +5,7 @@ import { announceBrowserSession, ApiError, authErrorMessage, completePassword, l
 import { NEWSLETTER_CASE, NEWSLETTER_CASE_AIDE, useNewsletterAvailable } from '../../lib/newsletter'
 import { articleStateAfterLogin, consommerRetourGoogle, destinationConnexion, memoriserRetourGoogle, type RetourConnexion } from '../../lib/auth-return'
 import { ChampMotDePasse } from '../../components/auth/ChampMotDePasse'
+import { NewsletterPrivacyLink } from '../../components/content/NewsletterSignup'
 import { Button, Checkbox, Field, Input, focusChampInvalide } from '../../components/ui/form'
 import { Alert } from '../../components/ui/feedback'
 import { passwordMinimumMessage, useCountdown, validateEmail, validatePassword } from '../../hooks/common'
@@ -238,7 +239,8 @@ export function Connexion() {
             <Checkbox id="co-newsletter-google" checked={newsletterGoogle} onChange={event => setNewsletterGoogle(event.target.checked)}
               aria-describedby="co-newsletter-google-aide" label={NEWSLETTER_CASE} />
             <p id="co-newsletter-google-aide" className="ml-9 mt-1 text-sm text-mist">
-              Pris en compte uniquement si la connexion Google crée votre compte. {NEWSLETTER_CASE_AIDE}
+              Pris en compte uniquement si la connexion Google crée votre compte. {NEWSLETTER_CASE_AIDE}{' '}
+              <NewsletterPrivacyLink />
             </p>
           </div>
         ) : null}
@@ -407,7 +409,7 @@ export function Inscription() {
           <div>
             <Checkbox id="in-newsletter" checked={newsletter} onChange={event => setNewsletter(event.target.checked)}
               aria-describedby="in-newsletter-aide" label={NEWSLETTER_CASE} />
-            <p id="in-newsletter-aide" className="ml-9 mt-1 text-sm text-mist">{NEWSLETTER_CASE_AIDE}</p>
+            <p id="in-newsletter-aide" className="ml-9 mt-1 text-sm text-mist">{NEWSLETTER_CASE_AIDE} <NewsletterPrivacyLink /></p>
           </div>
         ) : null}
 

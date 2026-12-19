@@ -22,8 +22,10 @@ export function MentionsLegales() {
           <section aria-labelledby="ml-hyberge">
             <h2 id="ml-hyberge" className="text-2xl text-forest">Hébergement</h2>
             <dl className="mt-3 grid gap-2">
-              <div><dt className="font-bold">Nom de l’hébergeur</dt><dd>À renseigner après le choix de l’hébergement.</dd></div>
-              <div><dt className="font-bold">Adresse et coordonnées de l’hébergeur</dt><dd>À renseigner avant l’ouverture publique.</dd></div>
+              <div><dt className="font-bold">Nom de l’hébergeur</dt><dd>OVH SAS (OVHcloud), société par actions simplifiée, RCS Lille Métropole 424 761 419.</dd></div>
+              <div><dt className="font-bold">Siège social de l’hébergeur</dt><dd>2 rue Kellermann, 59100 Roubaix, France.</dd></div>
+              <div><dt className="font-bold">Téléphone de l’hébergeur</dt><dd>À confirmer au déploiement.</dd></div>
+              <div><dt className="font-bold">Lieu d’hébergement</dt><dd>Serveur privé virtuel situé dans un centre de données OVHcloud à Gravelines (Nord, France).</dd></div>
             </dl>
           </section>
           <section aria-labelledby="ml-propriete">
@@ -79,8 +81,54 @@ export function Confidentialite() {
                 courrielle systématique.
               </li>
               <li className="rounded-xl bg-sand p-4">
+                <strong>Newsletter</strong> — adresse e-mail et historique de l’abonnement. Finalité : vous envoyer
+                les nouvelles publications du site. Détails dans la rubrique Newsletter ci-dessous.
+              </li>
+              <li className="rounded-xl bg-sand p-4">
                 <strong>Messages de contact</strong> — prénom, nom, e-mail, sujet, message.
                 Finalité : répondre aux demandes. Les réponses sont transmises par courriel.
+              </li>
+            </ul>
+          </section>
+          <section aria-labelledby="pc-newsletter">
+            <h2 id="pc-newsletter" className="text-2xl text-forest">Newsletter</h2>
+            <p className="mt-3">
+              L’abonnement est facultatif : il n’est nécessaire ni pour consulter le site, ni pour créer un compte.
+              Il repose sur votre consentement, que vous pouvez retirer à tout moment. Le retrait ne remet pas en
+              cause les envois déjà effectués.
+            </p>
+            <ul className="mt-3 list-disc space-y-2 pl-5">
+              <li>
+                <strong>Données</strong> — votre adresse e-mail, les dates de demande, de confirmation et, le cas
+                échéant, de désabonnement, ainsi que l’état de la transmission au prestataire d’envoi. Si
+                l’abonnement est rattaché à votre compte, ce lien est également enregistré.
+              </li>
+              <li>
+                <strong>Finalité</strong> — vous envoyer les nouvelles publications du site, selon le réglage choisi
+                par l’association : un e-mail à chaque publication ou un récapitulatif hebdomadaire. L’adresse ne
+                sert à aucun autre envoi que la newsletter et les e-mails de confirmation.
+              </li>
+              <li>
+                <strong>Confirmation</strong> — sans compte, ou depuis votre compte, l’abonnement ne devient actif
+                qu’après un clic sur le lien reçu par e-mail. Ce lien est valable 48 heures et ne sert qu’une fois.
+                Lors de la création d’un compte avec Google, la case cochée suffit : Google certifie l’adresse.
+                Les cases d’abonnement ne sont jamais cochées par défaut.
+              </li>
+              <li>
+                <strong>Compte</strong> — un abonnement est rattaché à votre compte seulement si son adresse est
+                celle du compte, après confirmation. Vous le gérez alors depuis votre espace personnel. Si vous
+                changez l’adresse de votre compte, l’abonnement reste attaché à l’ancienne adresse et se gère
+                depuis le lien des e-mails reçus.
+              </li>
+              <li>
+                <strong>Désabonnement</strong> — par le lien présent dans chaque newsletter, depuis votre espace
+                personnel, ou automatiquement à la suppression de votre compte. Il est pris en compte avant tout
+                nouvel envoi.
+              </li>
+              <li>
+                <strong>Destinataires</strong> — les administrateurs de l’association, qui voient la liste des
+                abonnés, et le prestataire d’envoi Resend (voir Services externes). Les données ne sont ni vendues
+                ni cédées.
               </li>
             </ul>
           </section>
@@ -90,8 +138,21 @@ export function Confidentialite() {
               <li>Journal d'activité administratif : conservation sans expiration automatique.</li>
               <li>Données de modération des commentaires : 6 mois, puis suppression automatique.</li>
               <li>Notifications : 1 an maximum.</li>
+              <li>Newsletter, abonnement actif : tant que vous restez abonné.</li>
+              <li>Newsletter, demande non confirmée : supprimée à l’expiration du lien de confirmation (48 heures).</li>
+              <li>
+                Newsletter, après un désabonnement : données supprimées du site 30 jours plus tard. Chez Resend,
+                l’adresse reste enregistrée comme désabonnée, ce qui bloque tout nouvel envoi ; elle peut être
+                supprimée sur demande.
+              </li>
+              <li>Historique des envois de la newsletter : titres et dates, sans donnée personnelle.</li>
               <li>Articles en corbeille : jusqu'à suppression définitive explicite par un administrateur.</li>
-              <li>Messages de contact : suppression manuelle dans l’administration. Durée à valider par l’association.</li>
+              <li>
+                Messages de contact : 12 mois après la dernière réponse envoyée, ou après la réception en l’absence
+                de réponse, puis suppression automatique. Un message dont la réponse est en cours d’envoi ou
+                d’issue incertaine est conservé jusqu’à la vérification par l’association. Suppression manuelle
+                possible à tout moment.
+              </li>
             </ul>
           </section>
           <section aria-labelledby="pc-droits">
@@ -105,6 +166,10 @@ export function Confidentialite() {
                 formulaire de contact
               </Link>
               .
+            </p>
+            <p className="mt-3">
+              Vous pouvez aussi vous opposer à un traitement, retirer votre consentement à la newsletter à tout
+              moment et introduire une réclamation auprès de la CNIL (cnil.fr).
             </p>
             <p className="mt-3">L’identité du responsable du traitement et ses coordonnées seront renseignées avant l’ouverture publique.</p>
           </section>
@@ -163,7 +228,15 @@ export function Confidentialite() {
             <h2 id="pc-services" className="text-2xl text-forest">Services externes</h2>
             <ul className="mt-3 list-disc space-y-2 pl-5">
               <li><strong>Google</strong> transmet l’identité et l’adresse vérifiée lors d’une connexion Google. Une liaison avec un compte existant se fait à votre demande. Si un membre choisit sa photo Google comme avatar, votre navigateur la charge depuis Google, sans adresse de page d’origine, quand cet avatar s’affiche.</li>
-              <li><strong>Courriel</strong> utilise le relais configuré par l’association pour les invitations, les liens de sécurité et les réponses au contact.</li>
+              <li>
+                <strong>Resend</strong> (Plus Five Five, Inc., San Francisco, États-Unis) envoie, en qualité de
+                sous-traitant, les e-mails du site : invitations, liens de sécurité, confirmations d’abonnement,
+                réponses au contact et newsletter. Il reçoit l’adresse du destinataire et le contenu de l’e-mail ;
+                pour la newsletter, il conserve aussi la liste des abonnés et leur statut. Selon Resend, ses données
+                sont stockées aux États-Unis ; les transferts reposent sur les clauses contractuelles types de la
+                Commission européenne et sur sa certification au Data Privacy Framework UE–États-Unis. Ses journaux
+                d’envoi sont conservés 30 jours. Le suivi des ouvertures et des clics n’est pas activé.
+              </li>
               <li><strong>Fonds de carte</strong> — lorsque la carte devient visible, votre navigateur charge les tuiles du fond affiché auprès d’OpenStreetMap, de la Géoplateforme IGN ou d’OpenMaps.fr (OpenHikingMap). Avec le Plan IGN, il charge aussi les tuiles des options topographiques actives. Le fournisseur reçoit votre adresse IP, l’origine du site et la zone consultée. Le choix du fond et des options disparaît à la fermeture de la carte. Les requêtes de tuiles excluent l’adresse de la page, les identifiants, les jetons, les cookies de session du site et le fichier GPX.</li>
               <li><strong>Services IGN utilisés par le serveur</strong> — le serveur de l’association transmet les adresses recherchées en administration et les coordonnées des points à enrichir dans un parcours GPX.</li>
               <li><strong>YouTube</strong> fournit le lecteur des vidéos d’articles. Aucun contenu YouTube n’est chargé tant que vous n’avez pas cliqué sur « Lire la vidéo ». Après ce clic, le lecteur (domaine youtube-nocookie.com) se connecte aux serveurs de Google et peut enregistrer des informations sur votre appareil, selon les règles de Google.</li>
