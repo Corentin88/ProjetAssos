@@ -60,6 +60,10 @@ Volumes persistants :
 
 Les conteneurs tournent en lecture seule, sans capacité Linux (sauf `NET_BIND_SERVICE` pour Caddy), avec `no-new-privileges`. Leurs journaux sont limités à trois fichiers de 10 Mio par service.
 
+Le traitement de la newsletter (file PostgreSQL, synchronisation des contacts, Broadcasts) s’exécute dans `back` : aucun service supplémentaire.
+
+**Jamais sur le serveur de production** : Mailpit, les comptes et données de test, Playwright et le projet Compose `projetassos-e2e`. Ils servent uniquement au développement et à la recette locale ou en CI. Ne jamais lancer `npm run env:*` du dossier `e2e/`, ni `docker compose --profile mail`, sur le serveur, et ne jamais transmettre `NEWSLETTER_SIMULATION` ou `RESEND_API_URL` à la production : `compose.production.yaml` ne les transmet pas.
+
 Caddy renvoie le document HTML de la SPA avec un statut HTTP 200, y compris lorsque React affiche une page 404 ou 409. En cas de conflit sur le callback Google, une navigation qui préfère le HTML reçoit une redirection HTTP 303 vers `/#/erreur/409`, et un client qui attend du JSON reçoit un statut 409. Les autres réponses de l’API conservent leur statut.
 
 ## Préparer l’hôte
@@ -128,7 +132,7 @@ Deux usages distincts, deux clés distinctes :
 | Usage | Service | Clé Resend | Variables |
 |---|---|---|---|
 | Courriels transactionnels : invitations, mots de passe, changement d’adresse, réponses au contact, confirmation d’abonnement | Resend SMTP | « Sending access » **limitée au domaine du CAPSC** | `SMTP_URL=smtps://resend:<clé>@smtp.resend.com:465`, `MAIL_FROM` |
-| Annonce de la première publication d’un article | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` |
+| Annonce de la première publication d’un article | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `NEWSLETTER_FROM_NAME`, `RESEND_WEBHOOK_SECRET` ; facultatives : `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` (24 par défaut, 1 à 168), `RESEND_DEDICATED_ACCOUNT` (`true` seulement pour un compte réservé au CAPSC) |
 
 Le compte Resend peut être partagé avec un autre projet (portfolio) :
 
@@ -138,20 +142,38 @@ Le compte Resend peut être partagé avec un autre projet (portfolio) :
 - **Contacts désinscrits** : retirés du segment et du Topic, jamais supprimés automatiquement. Nettoyage manuel dans le tableau de bord Resend, uniquement pour des contacts dont on est sûr qu’ils ne servent pas à l’autre projet.
 - **Consommation** : Administration → Newsletter → Configuration → « Vérifier auprès de Resend » (lecture ponctuelle de `GET /usage`, compteurs du compte entier).
 
-Checklist d’activation (domaine définitif disponible) :
+Checklist d’activation (domaine définitif disponible). Rien n’est configuré chez Resend tant que le domaine définitif n’est pas choisi ; les points marqués « réel » ne peuvent être validés qu’avec le service réel et restent des réserves jusque-là.
 
+- [ ] Choisir le domaine définitif et faire pointer son DNS vers le serveur ; choisir le sous-domaine d’envoi.
 - [ ] Ajouter le domaine d’envoi dans Resend, recopier chez OVH les enregistrements fournis (DKIM `resend._domainkey`, MX et TXT SPF `send`), ajouter `_dmarc`, puis vérifier le domaine dans Resend.
 - [ ] Laisser désactivés le suivi des ouvertures et des clics.
 - [ ] Créer la clé « Sending access » limitée au domaine CAPSC et la clé « Full access » `projetassos-newsletter` ; ne jamais réutiliser les clés de l’autre projet.
 - [ ] Créer le segment « CAPSC – newsletter » et le Topic CAPSC (`opt_out`, `private`).
 - [ ] Si un point de réception est disponible : webhook `https://<domaine>/api/v1/newsletter/webhooks/resend`, événements `contact.updated`, `contact.deleted`, `contact.topics.updated` ; copier le secret dans `RESEND_WEBHOOK_SECRET`.
 - [ ] Renseigner `MAIL_FROM` et `NEWSLETTER_FROM_EMAIL` sur le domaine vérifié, `SMTP_URL`, les variables `RESEND_*`, puis `NEWSLETTER_ENABLED=true` (jamais `NEWSLETTER_SIMULATION` en production) et redémarrer l’API.
-- [ ] Administration → Newsletter → Configuration : état « complète », vérification Resend réussie, quotas lus et suffisants.
+- [ ] **Archives** : avant d’activer la newsletter, vérifier qu’aucune campagne n’est en attente (`SELECT status, count(*) FROM newsletter_campaigns GROUP BY status;` ne doit renvoyer aucune ligne `PENDING`, `SENDING` ou `UNCERTAIN`). Les archives Overblog sont importées déjà publiées : seule une première publication dans l’application crée une campagne, et ni la migration newsletter ni l’opération de signature n’en créent.
+- [ ] Administration → Newsletter → Configuration : état « Configuration Resend complète », vérification Resend réussie, quotas lus et suffisants pour le nombre d’abonnés (contacts marketing, envois quotidiens et mensuels du compte entier).
 - [ ] Test réel de réinitialisation du mot de passe avec une adresse de recette autorisée.
 - [ ] Test réel avec une adresse de recette : abonnement, confirmation, publication d’un article de test, réception, désabonnement par le lien du courriel, mise à jour de l’administration par le webhook ; vérifier le champ `topic_id` du Broadcast dans Resend.
 - [ ] Vérifier le rendu des courriels dans Gmail et Outlook (ordinateur et mobile), images bloquées comprises.
+- [ ] Délivrabilité réelle : dans les en-têtes d’un courriel reçu, SPF, DKIM et DMARC à `pass` ; courriel hors du dossier indésirables chez Gmail et Outlook.
+- [ ] Après la recette, désabonner et retirer du segment les adresses de recette.
 
-Restauration : mettre `NEWSLETTER_ENABLED=false` **avant** de restaurer, comparer la liste des Broadcasts Resend à l’historique des campagnes et revoir les désabonnements faits chez Resend, puis réactiver. Les annonces créées pendant la désactivation ne partent jamais.
+### Restaurer sans renvoyer d’anciennes newsletters
+
+`restore-neutralize.sql` ne traite pas les tables de la newsletter : les jetons de confirmation, l’état des abonnés et l’historique des campagnes reviennent tels qu’au moment de la sauvegarde. Procédure :
+
+1. Mettre `NEWSLETTER_ENABLED=false` dans `.env.production` **avant** de restaurer.
+2. Restaurer, puis démarrer l’API newsletter désactivée : les campagnes sans Broadcast passent « non envoyées » ; celles qui ont déjà un Broadcast sont seulement reportées.
+3. Comparer la liste des Broadcasts Resend à l’historique des campagnes de l’administration.
+4. Comparer les contacts du segment « CAPSC – newsletter » aux abonnés actifs de la base, et désabonner depuis l’administration toute adresse désabonnée chez Resend depuis la sauvegarde.
+5. Réactiver la newsletter. À la reprise, l’état de chaque Broadcast existant est relu avant toute action : un Broadcast déjà envoyé est marqué « envoyé » sans nouvel envoi. Une annonce de plus de 24 heures (`NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS`) n’est jamais envoyée.
+
+La comparaison des étapes 3 et 4 est manuelle : aucune commande de réconciliation n’est fournie.
+
+### Signature des archives Overblog
+
+L’opération [overblog-signature-association.sql](../back/prisma/operations/overblog-signature-association.sql) signe « CAPSC d’Arches » les articles importés depuis Overblog. Elle n’est jamais appliquée par `migrate`. À exécuter une seule fois, après l’import des archives et une sauvegarde manuelle, avec le compte propriétaire du schéma : d’abord en simulation, puis avec `-v expected=<N> -v apply=1`. Elle ne crée aucune campagne de newsletter. Ne pas la relancer sur une base où elle a déjà été appliquée ; l’annulation passe par le script `overblog-signature-association-annulation.sql` tant que la table `sauvegardes.signature_overblog` existe.
 
 ## PostgreSQL et privilèges
 
@@ -416,7 +438,7 @@ Les déclinaisons d’images ne sont pas sauvegardées. Après une restauration,
 ### Avant de rouvrir le service
 
 1. **Réconcilier les suppressions** intervenues depuis la date de la sauvegarde : demandes d’effacement traitées (registre de l’association), entrées « Compte supprimé » et suppressions de contenus du journal d’administration si l’instance d’origine est encore lisible, demandes reçues par courriel. Rejouer chaque suppression depuis l’administration et la noter dans le registre. Sans ces sources, des données personnelles effacées peuvent réapparaître : l’indiquer dans le registre et prévenir le responsable des données.
-2. Laisser la newsletter désactivée jusqu’à la réconciliation avec Resend ([Courriels et newsletter](#courriels-et-newsletter-resend)).
+2. Laisser la newsletter désactivée jusqu’à la réconciliation avec Resend ([Restaurer sans renvoyer d’anciennes newsletters](#restaurer-sans-renvoyer-danciennes-newsletters)).
 3. Contrôler la santé de l’API, un article avec image, un original et un aperçu de document, et un téléchargement GPX avec un compte actif.
 4. Basculer ensuite le trafic.
 
@@ -482,15 +504,16 @@ La rotation d’une sauvegarde `--daily` supprime le dossier quotidien précéde
 - [ ] Choisir l’hébergeur et le serveur, installer Docker et les outils listés.
 - [ ] Choisir le nom de domaine, configurer le DNS et le pare-feu.
 - [ ] Créer `.env.production` (mode `0600`) et générer les secrets.
-- [ ] Configurer Resend (SMTP et newsletter) selon la [checklist dédiée](#courriels-et-newsletter-resend), et Google si utilisé.
+- [ ] Configurer Resend (SMTP et newsletter) selon la [checklist dédiée](#courriels-et-newsletter-resend), et Google si utilisé ; laisser la newsletter désactivée jusqu’à la recette réelle.
 - [ ] Effectuer le premier déploiement, contrôler les privilèges PostgreSQL et inviter le premier administrateur.
 - [ ] Vérifier HTTPS, les en-têtes de sécurité et la limitation par IP derrière l’infrastructure réelle.
 - [ ] Préparer le répertoire de sauvegarde chiffré et lancer une première sauvegarde manuelle.
 - [ ] Planifier la sauvegarde quotidienne de 03 h 00 (Europe/Paris).
 - [ ] Mettre en place la copie externe chiffrée et la conservation séparée des secrets.
 - [ ] Configurer les alertes par courriel et la surveillance externe, puis tester leur réception.
-- [ ] Réaliser une restauration complète de test sur le serveur.
-- [ ] Faire valider les mentions légales et la politique de mesure d’audience par l’association.
+- [ ] Réaliser une restauration complète de test sur le serveur, newsletter désactivée, en suivant la procédure [sans renvoi d’anciennes newsletters](#restaurer-sans-renvoyer-danciennes-newsletters).
+- [ ] Importer les archives Overblog, puis appliquer une seule fois l’opération de [signature des archives](#signature-des-archives-overblog).
+- [ ] Faire valider les mentions légales et la politique de confidentialité par l’association ; y ajouter la newsletter (données, consentement, conservation, désabonnement, Resend comme prestataire).
 
 ## Mesure d’audience
 
