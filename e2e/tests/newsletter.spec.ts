@@ -100,7 +100,8 @@ test.describe('Newsletter', () => {
     await form.getByRole('button', { name: 'Créer mon compte' }).click();
     await expect(page).toHaveURL(/#\/mon-compte$/);
 
-    await page.getByRole('link', { name: 'Newsletter' }).click();
+    // Nom exact : le texte d'aide contient aussi le lien « Vos données et la newsletter » (Confidentialité).
+    await page.getByRole('link', { name: 'Newsletter', exact: true }).click();
     await expect(page.getByText('Confirmation en attente')).toBeVisible();
     await audit(page, testInfo, 'Mon compte newsletter');
 
