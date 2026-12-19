@@ -8,6 +8,8 @@
 # un stockage non vides : pour recommencer, supprimer d'abord la destination de récupération concernée.
 # Les images doivent être construites au préalable (dc --profile operations build …).
 #
+# La newsletter doit être désactivée (NEWSLETTER_ENABLED vide ou false) : sinon la restauration est refusée.
+#
 # Codes de sortie : 0 succès, services démarrés et sains ; 1 échec avant toute écriture (destination
 # intacte) ; 2 refus (usage, sauvegarde invalide ou incompatible, destination non vide) ; 3 autre opération
 # de maintenance en cours ; 4 échec après le début de l'écriture : destination partiellement restaurée,
@@ -85,8 +87,25 @@ unsafe=$(grep -Evxc "\./|\./$segment(/$segment)*/?" <<<"$names" || true)
 [[ $unsafe == 0 ]] || refuse "L'archive contient $unsafe chemin(s) dangereux ou inattendu(s)."
 log "Archive valide : $(wc -l <<<"$names") entrées."
 
-# --- 2. Destination : identité, images, base et stockage vides. ------------------------------------------
+# --- 2. Destination : identité, newsletter désactivée, images, base et stockage vides. -------------------
 compose_setup
+
+# Newsletter : restauration refusée tant que l'envoi réel n'est pas désactivé (deploy/README.md, « Restaurer
+# sans renvoyer d'anciennes newsletters »). Sinon l'API, redémarrée sur l'état de la sauvegarde, pourrait
+# regrouper dans un nouveau récapitulatif des annonces déjà envoyées depuis, ou réinscrire au segment Resend
+# un abonné désabonné après la sauvegarde. Seules une valeur vide ou « false » sont acceptées : l'API n'active
+# l'envoi que pour « true », mais toute autre valeur est ambiguë. La valeur n'est jamais affichée.
+newsletter_disabled() { [[ -z ${1,,} || ${1,,} == false ]]; }
+newsletter_refusal='NEWSLETTER_ENABLED doit valoir false (ou être vide) pendant la restauration. La réactiver seulement après la réconciliation avec Resend (deploy/README.md).'
+# Première lecture, sans Docker : une variable exportée dans le shell prime sur le fichier, comme pour Compose.
+if [[ -v NEWSLETTER_ENABLED ]]; then
+  newsletter_flag=$NEWSLETTER_ENABLED
+else
+  newsletter_flag=$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?NEWSLETTER_ENABLED[[:space:]]*=[[:space:]]*//p' "$env_file" \
+    | tail -n 1 | sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/")
+fi
+newsletter_disabled "$newsletter_flag" || refuse "$newsletter_refusal"
+
 maintenance_lock
 log "Destination : projet Compose « $project », contexte Docker « $(docker context show 2>/dev/null || echo inconnu) »."
 for volume in postgres_data media_storage; do
@@ -141,6 +160,11 @@ case $storage_state in
   interrompue) refuse 'Une restauration précédente a été interrompue sur cette destination : la recréer entièrement.' ;;
   *) refuse "Le stockage des fichiers de la destination n'est pas vide : restauration refusée." ;;
 esac
+# Seconde lecture, définitive : la valeur réellement reçue par le conteneur de l'API (fichiers Compose
+# superposés compris). Le redémarrage final utilise cette même configuration : newsletter désactivée.
+# shellcheck disable=SC2016 # expansion évaluée dans le conteneur
+newsletter_flag=$(dc run --rm --no-deps -T --entrypoint sh back -c 'printf %s "${NEWSLETTER_ENABLED-}"')
+newsletter_disabled "$newsletter_flag" || refuse "$newsletter_refusal"
 if [[ $(psql_admin "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'") != 0 ]]; then
   refuse "La base $db_name de la destination n'est pas vide : restauration refusée."
@@ -229,3 +253,4 @@ dc exec -T back node -e "fetch('http://127.0.0.1:3000/api/v1/health', {signal: A
 writing=0
 log "Restauration terminée en $(( SECONDS - started )) s : services démarrés et sains."
 log "À faire avant d'ouvrir le trafic : réconciliation des suppressions (deploy/README.md) et contrôles fonctionnels."
+log "Newsletter désactivée : la réactiver seulement après la réconciliation des abonnés et des campagnes avec Resend (deploy/README.md)."
