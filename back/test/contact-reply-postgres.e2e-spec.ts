@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AppModule } from '../src/app.module.js';
 import { SessionService } from '../src/auth/session.service.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
+import { purgeContactMessages } from '../src/data-retention.service.js';
 import { configureHttp } from '../src/http.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 
@@ -261,5 +262,78 @@ describe.skipIf(!isolatedUrl)('Réponses de contact sur PostgreSQL isolé et SMT
     await api().post(`${root}/${contacts[0].id}/reply`).auth(memberToken, { type: 'bearer' })
       .send({ operationId: randomUUID(), message: text }).expect(403);
     expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  describe('conservation : 12 mois après le dernier échange', () => {
+    // Instant de purge fixe : limite exacte au 15 juin 2026 12:00 UTC (même mois, sans changement d'heure).
+    // Les messages des autres tests, créés à l'heure réelle, sont postérieurs à cette limite et conservés.
+    const now = new Date('2027-06-15T12:00:00Z');
+    const limit = new Date('2026-06-15T12:00:00Z');
+    const old = new Date('2025-01-10T09:00:00Z');
+    const second = 1000;
+    const message = (createdAt: Date, repliedAt?: Date) => prisma.contactMessage.create({ data: {
+      subject: 'Conservation de recette', message: 'Un message de contact fictif.', email, firstName: 'Alix', lastName: 'Recette',
+      createdAt, repliedAt, isRead: true,
+    } });
+    const reply = (contactMessageId: string, status: 'PENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN') => {
+      const id = randomUUID();
+      return prisma.contactReply.create({ data: {
+        id, contactMessageId, status, requestHash: '0'.repeat(64), smtpMessageId: `<${id}@example.test>`,
+      } });
+    };
+    const exists = (id: string) => prisma.contactMessage.count({ where: { id } }).then(count => count === 1);
+
+    it('sans réponse : conservé jusqu’à 12 mois après la réception, supprimé à la limite', async () => {
+      const atLimit = await message(limit);
+      const justAfter = await message(new Date(limit.getTime() + second));
+      await purgeContactMessages(prisma, now);
+      expect(await exists(atLimit.id)).toBe(false);
+      expect(await exists(justAfter.id)).toBe(true);
+    });
+
+    it('avec réponse : le délai court depuis la dernière réponse envoyée ; les réponses suivent', async () => {
+      const answeredAtLimit = await message(old, limit);
+      await reply(answeredAtLimit.id, 'SENT');
+      const answeredJustAfter = await message(old, new Date(limit.getTime() + second));
+      await purgeContactMessages(prisma, now);
+      expect(await exists(answeredAtLimit.id)).toBe(false);
+      expect(await prisma.contactReply.count({ where: { contactMessageId: answeredAtLimit.id } })).toBe(0);
+      expect(await exists(answeredJustAfter.id)).toBe(true);
+    });
+
+    it('réponse en cours ou incertaine : message conservé et signalé jusqu’à la décision', async () => {
+      const pending = await message(old);
+      await reply(pending.id, 'PENDING');
+      const uncertain = await message(old);
+      const doubtful = await reply(uncertain.id, 'UNCERTAIN');
+      const refused = await message(old);
+      await reply(refused.id, 'FAILED');
+      expect(await purgeContactMessages(prisma, now)).toBe(2);
+      expect(await exists(pending.id)).toBe(true);
+      expect(await exists(uncertain.id)).toBe(true);
+      expect(await exists(refused.id)).toBe(false);
+
+      // Réexamen : l'administrateur tranche l'envoi incertain, le message est supprimé au passage suivant.
+      await resolveReply(uncertain.id, doubtful.id, 'FAILED').expect(200);
+      expect(await purgeContactMessages(prisma, now)).toBe(1);
+      expect(await exists(uncertain.id)).toBe(false);
+      await prisma.contactMessage.delete({ where: { id: pending.id } });
+    });
+
+    it('envoi en cours pendant la purge : message protégé, puis conservé 12 mois après la réponse', async () => {
+      const contact = await message(old);
+      let accept!: (value: typeof accepted) => void;
+      sendMail.mockReturnValueOnce(new Promise(resolve => { accept = resolve; }));
+      const operationId = randomUUID();
+      const sending = post(contact.id, operationId).then(response => response);
+      await vi.waitFor(() => expect(sendMail).toHaveBeenCalledTimes(1));
+      expect(await getStatus(operationId)).toBe('PENDING');
+      expect(await purgeContactMessages(prisma, new Date())).toBe(1);
+      expect(await exists(contact.id)).toBe(true);
+      accept(accepted);
+      expect((await sending).body.status).toBe('SENT');
+      expect(await purgeContactMessages(prisma, new Date())).toBe(0);
+      expect(await exists(contact.id)).toBe(true);
+    });
   });
 });
