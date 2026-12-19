@@ -26,7 +26,7 @@ import { getMedia } from '../../lib/selectors'
 import { mediaUrl } from '../../lib/assets'
 import { defaultTrailVisibility, emptyLocation, emptyTrail } from '../../lib/mapBlocks'
 import { youtubeId } from '../../lib/contentLinks'
-import { Button, Field, Input, Textarea } from '../ui/form'
+import { Button, Field, Input } from '../ui/form'
 import { ConfirmDialog } from '../ui/overlay'
 import { MediaPicker } from './MediaPicker'
 import { TrailEditor } from './TrailEditor'
@@ -55,23 +55,44 @@ const LIBELLES: Record<BlockType, { nom: string; icone: typeof Text; hint: strin
   localisation: { nom: 'Carte / Localisation', icone: MapPin, hint: 'Un lieu repéré sur une carte' },
 }
 
-/** Éditeur d'article basé sur des blocs (§18) : ajout, modification,
- *  suppression et réorganisation des blocs */
+/**
+ * Textes propres au contenu édité. Les blocs, leurs champs et leurs règles sont identiques pour un
+ * article et pour la page « L'association » : seuls la désignation du contenu et l'effet de
+ * l'enregistrement diffèrent (une page Association enregistrée est publiée immédiatement).
+ */
+const CONTEXTES = {
+  article: {
+    titre: 'Contenu de l\'article (blocs)',
+    intro: 'Ajoutez, modifiez, réorganisez et supprimez des blocs. La prévisualisation est disponible avant toute publication.',
+    suppression: 'Le bloc sera retiré du contenu en cours d\'édition. La version actuellement publiée (si l\'article est publié) n\'est pas affectée tant que la nouvelle version n\'est pas validée.',
+    lecteurVideo: 'Adresse reconnue : le lecteur sera intégré à l\'article.',
+  },
+  association: {
+    titre: 'Contenu de la page (blocs)',
+    intro: 'Ajoutez, modifiez, réorganisez et supprimez des blocs. Utilisez l\'onglet « Aperçu » avant d\'enregistrer : l\'enregistrement publie la page immédiatement.',
+    suppression: 'Le bloc sera retiré du contenu en cours d\'édition. La page publique n\'est modifiée qu\'après « Enregistrer la page ».',
+    lecteurVideo: 'Adresse reconnue : le lecteur sera intégré à la page.',
+  },
+} as const
+
+/** Éditeur de contenu basé sur des blocs (§18), commun aux articles et à la page « L'association » :
+ *  ajout, modification, suppression et réorganisation des blocs */
 export function BlockEditor({
   blocks,
   onChange,
   errors,
-  article = false,
+  contexte = 'article',
   onTrailBusy,
   onTrailDurationError,
 }: {
   blocks: Block[]
   onChange: Dispatch<SetStateAction<Block[]>>
   errors?: Record<string, string>
-  article?: boolean
+  contexte?: keyof typeof CONTEXTES
   onTrailBusy?: (id: string, busy: boolean) => void
   onTrailDurationError?: (id: string, fieldId?: string) => void
 }) {
+  const textes = CONTEXTES[contexte]
   const [menuOuvert, setMenuOuvert] = useState(false)
   const [aSupprimer, setASupprimer] = useState<number | null>(null)
   const [pickerIndex, setPickerIndex] = useState<number | null>(null)
@@ -110,11 +131,8 @@ export function BlockEditor({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-xl text-forest">Contenu de l'article (blocs)</h2>
-      <p className="text-[0.9375rem] text-mist">
-        Ajoutez, modifiez, réorganisez et supprimez des blocs. La prévisualisation est disponible
-        avant toute publication.
-      </p>
+      <h2 className="text-xl text-forest">{textes.titre}</h2>
+      <p className="text-[0.9375rem] text-mist">{textes.intro}</p>
 
       {blocks.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line bg-white p-6 text-center text-mist">
@@ -181,9 +199,7 @@ export function BlockEditor({
         </Button>
         {menuOuvert ? (
           <div className="mt-2 grid w-full max-w-2xl grid-cols-1 gap-2 rounded-2xl border border-line bg-white p-3 @md:grid-cols-2 @2xl:grid-cols-3">
-            {(Object.keys(LIBELLES) as BlockType[]).filter(type =>
-              article || !['randonnee', 'localisation', 'carrousel', 'pdf', 'document'].includes(type)
-            ).map((type) => {
+            {(Object.keys(LIBELLES) as BlockType[]).map((type) => {
               const { nom, icone: Icone } = LIBELLES[type]
               return (
                 <button
@@ -213,17 +229,14 @@ export function BlockEditor({
         title="Supprimer ce bloc ?"
         confirmLabel="Supprimer le bloc"
       >
-        <p>
-          Le bloc sera retiré du contenu en cours d'édition. La version actuellement publiée (si
-          l'article est publié) n'est pas affectée tant que la nouvelle version n'est pas validée.
-        </p>
+        <p>{textes.suppression}</p>
       </ConfirmDialog>
 
       <MediaPicker
         open={pickerIndex !== null}
         onClose={() => setPickerIndex(null)}
-        titre={article ? 'Choisir une image ou un PDF pour le bloc' : "Choisir l’image du bloc"}
-        type={article ? 'VISUAL' : 'IMAGE'}
+        titre="Choisir une image ou un PDF pour le bloc"
+        type="VISUAL"
         selectionActive={pickerIndex !== null ? getMedia(blocks[pickerIndex]?.mediaId ?? '')?.sourcePdfId ?? blocks[pickerIndex]?.mediaId : null}
         onChoose={(media) => {
           if (pickerIndex !== null && media.type === 'IMAGE') {
@@ -239,7 +252,8 @@ export function BlockEditor({
   )
 
   function renderChamp(b: Block, index: number) {
-    if (article && ['titre', 'sous-titre', 'paragraphe', 'citation', 'liste'].includes(b.type)) {
+    // Blocs de texte : éditeur enrichi (gras, liens, alignement…), chargé à la demande.
+    if (['titre', 'sous-titre', 'paragraphe', 'citation', 'liste'].includes(b.type)) {
       return <Suspense fallback={<p className="text-sm text-mist">Chargement de l’éditeur…</p>}>
         <RichBlockEditor block={b} onChange={patch => majBloc(index, patch)} error={errors?.[`blk-${b.id}`]} />
       </Suspense>
@@ -260,29 +274,6 @@ export function BlockEditor({
       case 'localisation':
         return <LocationEditor id={b.id} location={b.location ?? emptyLocation}
           error={errors?.[`blk-${b.id}-latitude`]} onChange={location => majBloc(index, { location })} />
-      case 'titre':
-      case 'sous-titre':
-      case 'citation':
-        return (
-          <Field label="Texte du bloc" htmlFor={`blk-${b.id}`} required>
-            <Input
-              id={`blk-${b.id}`}
-              value={b.text ?? ''}
-              onChange={(e) => majBloc(index, { text: e.target.value })}
-            />
-          </Field>
-        )
-      case 'paragraphe':
-        return (
-          <Field label="Texte du paragraphe" htmlFor={`blk-${b.id}`} required>
-            <Textarea
-              id={`blk-${b.id}`}
-              value={b.text ?? ''}
-              onChange={(e) => majBloc(index, { text: e.target.value })}
-              rows={4}
-            />
-          </Field>
-        )
       case 'image': {
         const media = b.mediaId ? getMedia(b.mediaId) : undefined
         const errorId = `blk-alt-${b.id}`
@@ -307,7 +298,7 @@ export function BlockEditor({
             </div>
             <ImageAlternativeField id={errorId} alt={b.alt ?? ''} decorative={b.decorative} error={errors?.[errorId]}
               onAltChange={alt => majBloc(index, { alt })} onDecorativeChange={decorative => majBloc(index, { decorative })} />
-            {article && media?.fromPdf && <VisualPdfFields id={`blk-${b.id}`} value={b} onChange={patch => majBloc(index, patch)} />}
+            {media?.fromPdf && <VisualPdfFields id={`blk-${b.id}`} value={b} onChange={patch => majBloc(index, patch)} />}
             <Field label="Légende" htmlFor={`blk-caption-${b.id}`}>
               <Input id={`blk-caption-${b.id}`} value={b.text ?? ''} maxLength={1000}
                 onChange={event => majBloc(index, { text: event.target.value })} />
@@ -326,7 +317,7 @@ export function BlockEditor({
             error={errors?.[fieldId]}
             hint={
               valide
-                ? 'Adresse reconnue : le lecteur sera intégré à l\'article.'
+                ? textes.lecteurVideo
                 : 'Exemples acceptés : https://www.youtube.com/watch?v=… ou https://youtu.be/…'
             }
           >
@@ -341,25 +332,6 @@ export function BlockEditor({
           </Field>
         )
       }
-      case 'liste':
-        return (
-          <Field
-            label="Éléments de la liste"
-            htmlFor={`blk-${b.id}`}
-            required
-            hint="Un élément par ligne."
-            error={errors?.[`blk-${b.id}`]}
-          >
-            <Textarea
-              id={`blk-${b.id}`}
-              value={(b.items ?? []).join('\n')}
-              invalid={Boolean(errors?.[`blk-${b.id}`])}
-              describedBy={`blk-${b.id}-hint${errors?.[`blk-${b.id}`] ? ` blk-${b.id}-err` : ''}`}
-              onChange={(e) => majBloc(index, { items: e.target.value.split('\n') })}
-              rows={4}
-            />
-          </Field>
-        )
       case 'lien':
         return (
           <div className="grid gap-3 sm:grid-cols-2">

@@ -21,15 +21,16 @@ Ce document s’adresse aux développeurs qui installent, font évoluer ou maint
 
 ### Public concerné
 
-- **Visiteurs** : consultation libre du site public.
+- **Visiteurs** : consultation libre du site public et abonnement à la newsletter sans compte.
 - **Membres** : personnes inscrites (compte local ou Google) qui commentent, reçoivent des notifications et accèdent aux contenus réservés.
 - **Administrateurs** : bénévoles chargés de la rédaction, de la modération et de la gestion des comptes.
 
 ### Principales fonctionnalités
 
-- **Espace public** — accueil avec bannière, présentation de l’association, formulaire de contact, actualités avec recherche, filtres et pagination, lecture des commentaires. Les articles sont composés de blocs : texte, images, carrousels, cartes et randonnées (tracés GPX), PDF, documents bureautiques et vidéos.
-- **Espace compte** — profil et avatar, commentaires et réponses, notifications, gestion des sessions et de la sécurité du compte. Les profils des membres et les téléchargements GPX nécessitent une connexion.
-- **Administration** — éditeur d’articles par blocs, publication immédiate ou programmée, corbeille, catégories, médiathèque, comptes, modération des commentaires, messages de contact, décorations saisonnières et statistiques d’audience (avec consentement).
+- **Espace public** — accueil avec bannière, présentation de l’association, formulaire de contact, actualités avec recherche, filtres et pagination, lecture des commentaires. Les articles et la page « L’association » sont composés des mêmes blocs : texte, images, carrousels, cartes et randonnées (tracés GPX), PDF, documents bureautiques et vidéos.
+- **Newsletter** — abonnement public avec double confirmation par courriel, case facultative à l’inscription, gestion depuis le compte ; les nouvelles publications sont envoyées par Resend Broadcasts, dans un récapitulatif hebdomadaire (par défaut le samedi à 10 h, heure de Paris) ou à chaque première publication, au choix de l’administration.
+- **Espace compte** — profil et avatar, commentaires et réponses, notifications, newsletter, gestion des sessions et de la sécurité du compte. Les profils des membres et les téléchargements GPX nécessitent une connexion.
+- **Administration** — éditeur d’articles par blocs, publication immédiate ou programmée, corbeille, signature institutionnelle « CAPSC d’Arches », catégories, médiathèque, éditeur de la page « L’association », textes des pages publiques, comptes, modération des commentaires, messages de contact, newsletter, décorations saisonnières et statistiques d’audience (avec consentement).
 - **Application installable (PWA)** — page de secours hors connexion pour les pages publiques et mises à jour proposées à l’utilisateur.
 
 ### Vue d’ensemble
@@ -54,6 +55,8 @@ Versions relevées dans les `package.json`, les fichiers de verrouillage, les Do
 | | Prisma ORM et client | 7.10.1 (adaptateur `@prisma/adapter-pg`) |
 | | Sharp (images, WebP) | 0.35.5 |
 | | Argon2 (mots de passe) | 0.45.2 |
+| | Nodemailer (courriel SMTP) | 10.6.1 |
+| Newsletter | API Resend (Broadcasts, contacts, webhooks), appelée sans SDK | service externe |
 | Base de données | PostgreSQL | 18 (`postgres:18` en développement, `postgres:18.7-trixie` en production) |
 | Conteneurs | Docker Compose | v2, fichiers `compose*.yaml` |
 | Reverse proxy | Caddy | 2.11.9 (`caddy:2.11.9-alpine`) |
@@ -74,7 +77,7 @@ Versions relevées dans les `package.json`, les fichiers de verrouillage, les Do
 | Composant | Dossier | Rôle |
 |---|---|---|
 | Frontend | `front/` | SPA React servie par Vite en développement et par Caddy en production. Elle n’accède qu’à l’API. |
-| Backend | `back/` | API REST NestJS (`/api/v1`), authentification, règles métier, publication programmée, traitement des images, accès aux médias. Seul composant qui écrit dans la base et le stockage. |
+| Backend | `back/` | API REST NestJS (`/api/v1`), authentification, règles métier, publication programmée, traitement des images, accès aux médias, envoi des courriels et file de la newsletter vers Resend. Seul composant qui écrit dans la base et le stockage. |
 | Base de données | — | PostgreSQL 18. Le schéma est géré exclusivement par les migrations Prisma (`back/prisma/migrations/`). |
 | Stockage des fichiers | volume Docker | Monté sur `/app/storage` dans le backend : images, avatars, PDF, documents, tracés GPX et déclinaisons WebP. Les fichiers sont toujours servis par l’API après contrôle des droits. |
 | Worker PDF | `back/pdf-worker/` | Poppler, convertit les pages PDF en images. |
@@ -94,6 +97,8 @@ flowchart LR
   back -- "socket Unix" --> pdf["pdf-worker<br/>sans réseau"]
   back -- "socket Unix" --> doc["document-worker<br/>sans réseau"]
   migrate["migrate<br/>(ponctuel)"] -- "réseau database" --> db
+  back -. "HTTPS sortant" .-> resend["Resend<br/>(SMTP, Broadcasts)"]
+  resend -. "webhooks signés" .-> caddy
 ```
 
 Seul Caddy publie des ports (80 et 443). Le service `migrate` est lancé à la demande et n’est jamais démarré avec la pile.
@@ -108,10 +113,13 @@ Seul Caddy publie des ports (80 et 443). Le service `migrate` est lancé à la d
 | Backend | `nest start --watch` sur `http://localhost:3000` | Image de production, non publiée | Image de production, non publiée |
 | PostgreSQL | `127.0.0.1:5433`, un seul compte | Base `projetassos_e2e`, comptes séparés | Comptes séparés (administration, migration, application) |
 | Migrations | Commande manuelle | Service `migrate` | Service `migrate` |
-| Courriel | SMTP configuré dans `.env` (facultatif) | Mailpit local, aucun envoi réel | SMTP réel, TLS exigé |
+| Courriel | SMTP configuré dans `.env` (facultatif) ; Mailpit facultatif (profil `mail`) | Mailpit isolé, aucun envoi réel | Resend SMTP, TLS exigé |
+| Newsletter | Simulée par défaut (`NEWSLETTER_SIMULATION=true`) | Simulée | Resend Broadcasts, désactivée jusqu’à la recette réelle |
 | Variables | `.env` | `e2e/.state/e2e.env`, générée aléatoirement | `.env.production` |
 
-En développement, les ports sont publiés sur `127.0.0.1` uniquement. L’environnement E2E réutilise les images et les protections de production, sur un réseau interne sans accès à Internet.
+En développement, les ports sont publiés sur `127.0.0.1` uniquement. L’environnement E2E réutilise les images et les protections de production, sur un réseau interne sans accès à Internet. Mailpit, les comptes de test, Playwright et le projet `projetassos-e2e` ne sont jamais démarrés sur le serveur de production.
+
+**Capturer les courriels en développement.** Pour ne rien envoyer par le relais réel, démarrer Mailpit avec `docker compose --profile mail up -d mailpit`, régler `SMTP_URL=smtp://mailpit:1025` dans `.env`, puis recréer le backend avec `docker compose up -d back`. Les courriels sont consultables sur <http://127.0.0.1:8025>. Remettre l’ancienne valeur de `SMTP_URL` pour revenir au relais configuré. Ne jamais tester un envoi vers des adresses fictives avec un relais réel : l’API refuse les domaines réservés aux tests (`.test`, `example.com`…) sur un relais qui n’est pas local.
 
 ## Installation locale
 
@@ -145,7 +153,9 @@ Renseigner ensuite `.env`. Ce fichier n’est jamais versionné.
 | `DATABASE_URL` | URL vue depuis l’hôte, sur `127.0.0.1:5433`, cohérente avec les trois variables précédentes. Encoder les caractères spéciaux. Compose la traduit automatiquement pour le conteneur. |
 | `AUTH_JWT_SECRET` | Valeur aléatoire privée d’au moins 32 octets (par exemple `openssl rand -hex 32`). |
 | `FRONT_ORIGIN`, `API_ORIGIN`, `VITE_API_URL` | Origines locales ; les valeurs par défaut conviennent (`http://localhost:5173`, `http://localhost:3000`, `http://localhost:3000/api/v1`). |
-| `SMTP_URL`, `MAIL_FROM` | Facultatifs, nécessaires aux invitations, liens de sécurité et réponses au contact. `smtps://` ou `smtp://` avec STARTTLS. |
+| `SMTP_URL`, `MAIL_FROM` | Facultatifs, nécessaires aux invitations, liens de sécurité, réponses au contact et confirmations de la newsletter. `smtps://` ou `smtp://` avec STARTTLS ; `smtp://mailpit:1025` pour Mailpit. |
+| `NEWSLETTER_SIMULATION`, `NEWSLETTER_ENABLED` | Newsletter simulée par défaut en développement, sans aucun appel à Resend. `NEWSLETTER_ENABLED=true` active l’envoi réel et prévaut sur la simulation : à éviter en développement. |
+| `RESEND_*`, `NEWSLETTER_FROM_*`, `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` | Configuration Resend de la newsletter, inutile en simulation. Voir [deploy/README.md](deploy/README.md). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Facultatifs. URI de redirection à déclarer : `http://localhost:3000/api/v1/auth/google/callback`. |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_FIRST_NAME`, `BOOTSTRAP_ADMIN_LAST_NAME` | Invitation du premier administrateur. |
 | `OPENAPI_DOCS` | `false` par défaut. `true` active la documentation Swagger locale. |
@@ -217,8 +227,9 @@ docker compose up -d --build --wait  # après une modification des dépendances 
 │   ├── test/              Tests de logique (*.test.mjs) et de composants (components/)
 │   └── Caddyfile          Configuration Caddy de production
 ├── back/                  API NestJS
-│   ├── src/               Modules auth, users, profiles, content, community, admin, decorations, openapi
+│   ├── src/               Modules auth, users, profiles, content, community, admin, decorations, newsletter, mail, openapi
 │   ├── prisma/            Schéma, migrations et privilèges du compte applicatif
+│   ├── prisma/operations/ Opérations de données manuelles, jamais appliquées par les migrations
 │   ├── test/              Tests HTTP simulés et suites PostgreSQL (*.e2e-spec.ts)
 │   ├── pdf-worker/        Worker Poppler
 │   └── document-worker/   Worker LibreOffice
@@ -324,7 +335,9 @@ npm --prefix back run prisma:generate
 | Scripts de sauvegarde et restauration | `deploy/tests/backup-restore.test.sh` | `bash deploy/tests/backup-restore.test.sh` (Linux) |
 | Navigateur (Playwright) | `e2e/tests/` | voir ci-dessous |
 
-`npm --prefix back run test:e2e` exécute les suites HTTP simulées. Les treize suites PostgreSQL du même dossier sont ignorées sans variable de base dédiée.
+`npm --prefix back run test:e2e` exécute les suites HTTP simulées. Les seize suites PostgreSQL du même dossier sont ignorées sans variable de base dédiée.
+
+Les tests n’envoient jamais de courriel réel : sous Vitest, le service de courriel n’accepte qu’un relais local et le fournisseur Resend refuse tout appel à `resend.com`. Les mots de passe, clés et secrets des tests sont générés à l’exécution (`randomBytes`), jamais écrits dans le dépôt.
 
 ### Suites PostgreSQL réel
 
@@ -360,8 +373,9 @@ npm test                          # seed déterministe puis toute la recette
 | `npm run env:stop` | Arrêt, volumes conservés |
 | `npm run env:reset` | Suppression des volumes E2E, reconstruction d’une base vierge et seed |
 | `npm run env:clean` | Suppression des conteneurs, volumes et images du seul projet E2E |
+| `npm run env:mail-preview` | Dépose un exemplaire de chaque courriel dans le Mailpit de recette, pour contrôle visuel (dont les récapitulatifs d’un et de plusieurs articles, avec et sans images) |
 
-Le site de recette est servi sur `https://localhost:18443` avec un certificat local de Caddy, et Mailpit sur `http://127.0.0.1:18025`. Les tests s’exécutent séquentiellement, avec un seul worker, pour respecter les quotas de requêtes de l’API.
+Le site de recette est servi sur `https://localhost:18443` avec un certificat local de Caddy, et Mailpit sur `http://127.0.0.1:18025`. La newsletter y est simulée. Les tests s’exécutent séquentiellement, avec un seul worker, pour respecter les quotas de requêtes de l’API.
 
 ## Intégration continue
 
@@ -373,7 +387,7 @@ Les cinq contrôles requis sur une PR :
 |---|---|
 | **Frontend** | Typage, build, tests de logique, typage et exécution des tests de composants avec couverture, audit npm |
 | **Backend** | Validation du schéma Prisma, typage, Oxlint, build, tests unitaires, tests HTTP simulés, refus des tests ignorés, audit npm |
-| **PostgreSQL réel** | Treize bases jetables migrées avec les comptes de production, contrôle des privilèges, suites PostgreSQL |
+| **PostgreSQL réel** | Seize bases jetables migrées avec les comptes de production, contrôle des privilèges, suites PostgreSQL |
 | **Couverture backend** | Fusion des couvertures unitaires, simulées et PostgreSQL, bilan dans le résumé GitHub |
 | **Docker production** | Synthèse des jobs « Docker production · smoke » et « Docker production · Playwright 1/3, 2/3, 3/3 » |
 
@@ -387,7 +401,7 @@ Les rapports de tests, la couverture et les diagnostics d’échec sont disponib
 
 Résumé des mécanismes implémentés.
 
-- **Authentification** — compte local (mot de passe de 12 à 128 caractères, haché avec Argon2) ou Google. Les invitations, réinitialisations de mot de passe et changements d’adresse passent par des liens à usage unique envoyés par courriel.
+- **Authentification** — compte local (mot de passe de 12 à 128 caractères, haché avec Argon2) ou Google. Les invitations, réinitialisations de mot de passe, changements d’adresse et confirmations d’abonnement à la newsletter passent par des liens à usage unique envoyés par courriel.
 - **Jetons** — un jeton d’accès JWT valable **15 minutes**, conservé en mémoire par le frontend, et un jeton de renouvellement opaque à usage unique dans un cookie. Toute réutilisation d’un jeton déjà consommé révoque la session.
 - **Sessions** — enregistrées en base, consultables et révocables depuis le compte. Durées maximales :
 
@@ -396,15 +410,17 @@ Résumé des mécanismes implémentés.
   | Membre | 24 h, 2 h d’inactivité | 30 jours, 7 jours d’inactivité |
   | Administrateur | 8 h, 1 h d’inactivité | 24 h, 1 h d’inactivité |
 
-- **Cookies et CSRF** — cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS, limité au chemin `/api/v1/auth`. Les écritures de l’authentification et de l’administration refusent toute origine autre que celles du site. Les autres écritures exigent le jeton d’accès dans l’en-tête `Authorization`.
+- **Cookies et CSRF** — cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS, limité au chemin `/api/v1/auth`. Les écritures des contrôleurs utilisés par le navigateur (authentification, administration, compte, commentaires, contact, newsletter…) refusent toute origine autre que celles du site. Les écritures authentifiées exigent en outre le jeton d’accès dans l’en-tête `Authorization`.
 - **Google OAuth** — facultatif, activé seulement si les identifiants sont fournis. L’état du parcours est conservé dans un cookie temporaire de 10 minutes.
 - **Rôles** — `USER` et `ADMIN`. Les routes d’administration combinent authentification, contrôle d’origine et contrôle du rôle.
-- **Limitation des requêtes** — quotas en mémoire par adresse IP : 180 requêtes par 10 secondes pour l’API, quota séparé pour la lecture des médias, quotas renforcés pour l’authentification et l’inscription. Derrière Caddy, l’API ne fait confiance qu’à l’IP du proxy.
+- **Limitation des requêtes** — quotas en mémoire par adresse IP : 180 requêtes par 10 secondes pour l’API, quota séparé pour la lecture des médias, quotas renforcés pour l’authentification, l’inscription et la newsletter (5 demandes par minute et par IP, 60 au total). Derrière Caddy, l’API ne fait confiance qu’à l’IP du proxy.
 - **Workers isolés** — aucun réseau, aucun accès aux médias, à la base ou aux secrets. Système de fichiers en lecture seule et ressources limitées.
 - **Médias** — fichiers servis uniquement par l’API, après contrôle des droits (GPX et profils réservés aux comptes connectés). Formats et contenus validés à l’import, refus des liens symboliques, tailles d’envoi bornées par Caddy et par l’API. Les documents ne font l’objet d’aucune analyse antivirus.
 - **En-têtes HTTP** — Caddy applique CSP, HSTS, `X-Frame-Options` et `X-Content-Type-Options`.
+- **Newsletter** — double confirmation, réponse publique identique quel que soit l’état de l’adresse, webhooks Resend vérifiés par signature (format Svix, 5 minutes de tolérance, identifiants déjà reçus ignorés), aucune annonce ni aucun récapitulatif envoyé deux fois ou de façon rétroactive.
+- **Courriels** — gabarit HTML commun sans script, pixel de suivi ni pièce jointe ; adresses des domaines réservés aux tests jamais confiées à un relais réel.
 - **Base de données** — en production, l’API utilise un compte sans droit de modifier la structure. Les migrations utilisent un compte distinct.
-- **Secrets** — uniquement dans `.env` (développement) ou `.env.production` (mode `0600`), exclus de Git. La CI génère des identifiants temporaires masqués dans les journaux.
+- **Secrets** — uniquement dans `.env` (développement) ou `.env.production` (mode `0600`), exclus de Git. La CI génère des identifiants temporaires masqués dans les journaux ; les tests génèrent les leurs à l’exécution. La détection de secrets n’est ni désactivée ni contournée par des exclusions de fichiers de test.
 
 ## Performances
 

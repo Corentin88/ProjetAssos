@@ -26,6 +26,7 @@ import { openStoredFile, readStoredFile, writeStoredFileDurably } from '../store
 import { storedFilePath, trailsStorageDirectory } from '../storage-paths.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog, lockMediaFolder } from './content.shared.js';
+import type { BlockOwner } from './content.shared.js';
 import { ContentInputError } from './content-input.error.js';
 import { describeGpx, sampleGpx } from './gpx-details.js';
 import type { GpxPoint } from './gpx-details.js';
@@ -242,10 +243,17 @@ export const gpxLibrary = {
 const gpxBlocks = {
   type: 'PARAGRAPH',
   data: { path: ['kind'], equals: 'randonnee' },
-} satisfies Prisma.ArticleBlockWhereInput;
+} satisfies Prisma.ArticleBlockWhereInput & Prisma.AssociationBlockWhereInput;
 
 export function gpxBlockUsage(tx: Prisma.TransactionClient, id: string) {
   return tx.articleBlock.count({
+    where: { AND: [gpxBlocks, { data: { path: ['trail', 'gpxMediaId'], equals: id } }] },
+  });
+}
+
+/** Blocs Randonnée de la page Association utilisant ce GPX (référence JSON, comme pour les articles). */
+export function gpxAssociationUsage(tx: Prisma.TransactionClient, id: string) {
+  return tx.associationBlock.count({
     where: { AND: [gpxBlocks, { data: { path: ['trail', 'gpxMediaId'], equals: id } }] },
   });
 }
@@ -450,8 +458,8 @@ export class TrailsService {
     };
   }
 
-  async download(articleId: string, blockId?: string) {
-    const { path, elevations, name } = await this.publishedTrail(articleId, blockId, 'download');
+  async download(owner: BlockOwner, blockId?: string) {
+    const { path, elevations, name } = await this.publishedTrail(owner, blockId, 'download');
     const enriched = await this.enrichedDownload(path, elevations);
     const file = enriched ? { stream: Readable.from([enriched]), size: enriched.length } : await this.openDownload(path);
     return { ...file, filename: gpxDownloadName(name) };
@@ -491,8 +499,8 @@ export class TrailsService {
       `<trk>${segments}</trk></gpx>`);
   }
 
-  async map(articleId: string, blockId?: string) {
-    const { path, trail, elevations } = await this.publishedTrail(articleId, blockId, 'map');
+  async map(owner: BlockOwner, blockId?: string) {
+    const { path, trail, elevations } = await this.publishedTrail(owner, blockId, 'map');
     const { samples } = await this.cachedPreview(path, elevations);
     const settings = trail?.mapSettings ?? defaultMapSettings;
     const visibility = trail && trailVisibility(trail.visibility);
@@ -507,24 +515,28 @@ export class TrailsService {
     }))) };
   }
 
-  private async publishedTrail(articleId: string, blockId: string | undefined, access: 'map' | 'download') {
-    const version = {
+  /**
+   * GPX d'un bloc publié : bloc Randonnée d'un article publié ou de la page Association (publique dès
+   * son enregistrement), ou parcours historique d'un article (sans bloc). L'accès demandé doit être
+   * autorisé par les réglages de visibilité du bloc.
+   */
+  private async publishedTrail(owner: BlockOwner, blockId: string | undefined, access: 'map' | 'download') {
+    const version = (articleId: string) => ({
       articleId,
       kind: 'PUBLISHED',
       article: { status: 'PUBLISHED' },
-    } satisfies Prisma.ArticleVersionWhereInput;
+    }) satisfies Prisma.ArticleVersionWhereInput;
     if (blockId) {
-      const block = await this.prisma.articleBlock.findFirst({
-        where: {
-          id: blockId,
-          AND: [
-            gpxBlocks,
-            { data: { path: ['trail', 'visibility', access], equals: true } },
-          ],
-          version,
-        },
-        select: { type: true, data: true },
-      });
+      const where = {
+        id: blockId,
+        AND: [
+          gpxBlocks,
+          { data: { path: ['trail', 'visibility', access], equals: true } },
+        ],
+      };
+      const block = owner.kind === 'article'
+        ? await this.prisma.articleBlock.findFirst({ where: { ...where, version: version(owner.id) }, select: { type: true, data: true } })
+        : await this.prisma.associationBlock.findFirst({ where, select: { type: true, data: true } });
       const mapBlock = block && storedMapBlock(block.type, block.data);
       if (mapBlock?.kind !== 'randonnee' || !mapBlock.trail.gpxMediaId) throw new NotFoundException();
       const media = await this.prisma.media.findFirst({
@@ -539,9 +551,11 @@ export class TrailsService {
         elevations: access === 'download' || mapBlock.trail.mapPreview?.enrichedAvailable ? media.gpxElevations : null,
       };
     }
+    // Parcours historique rattaché à la version d'article : la page Association n'en a pas.
+    if (owner.kind !== 'article') throw new NotFoundException();
     const trail = await this.prisma.trail.findFirst({
       where: {
-        version,
+        version: version(owner.id),
         gpxMedia: gpxLibrary,
       },
       include: { gpxMedia: { select: { path: true, gpxElevations: true, name: true } } },

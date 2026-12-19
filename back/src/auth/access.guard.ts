@@ -125,6 +125,26 @@ export class RegistrationRateGuard implements CanActivate, OnModuleDestroy {
   }
 }
 
+/**
+ * Newsletter (abonnement public, confirmation, demande depuis Mon compte) : 5 requêtes par minute et
+ * par adresse IP, et 60 par minute au total, contre l'envoi massif d'e-mails de confirmation.
+ */
+@Injectable()
+export class NewsletterRateGuard implements CanActivate, OnModuleDestroy {
+  private readonly byAddress = new RequestLimit(5);
+  private readonly total = new RequestLimit(60, 1);
+
+  onModuleDestroy() {
+    this.byAddress.clear();
+    this.total.clear();
+  }
+
+  canActivate(context: ExecutionContext) {
+    return checkRequestQuota(context, address =>
+      this.byAddress.retryAfter(address) || this.total.retryAfter('newsletter'));
+  }
+}
+
 function checkRequestQuota(context: ExecutionContext, retryAfter: (ip: string) => number) {
   const http = context.switchToHttp();
   const request = http.getRequest<Request>();

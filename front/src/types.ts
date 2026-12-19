@@ -14,6 +14,11 @@ export type UserStatus = 'actif' | 'suspendu'
 /** Méthodes d'authentification (§5 : mot de passe, compte Google, ou les deux) */
 export type AuthMethod = 'motdepasse' | 'google'
 export type PublicNameFormat = 'FULL' | 'INITIAL' | 'ADMIN'
+/**
+ * Signature d'une version d'article : formats de nom du rédacteur, ou nom de l'association.
+ * Distincte de PublicNameFormat : un profil ou un commentaire ne peut jamais porter l'identité de l'association.
+ */
+export type ArticleSignature = PublicNameFormat | 'ASSOCIATION'
 
 export type ApiAvatar =
   | { kind: 'DEFAULT' }
@@ -135,8 +140,8 @@ export interface Article {
   statut: ArticleStatus
   auteurId: string
   auteurLabel?: string
-  authorNameFormat?: PublicNameFormat
-  authorNameOptions?: Record<PublicNameFormat, string>
+  authorNameFormat?: ArticleSignature
+  authorNameOptions?: Record<ArticleSignature, string>
   createdAt: string
   /** Date de publication effective (§17) */
   publishedAt: string | null

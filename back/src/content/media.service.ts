@@ -29,6 +29,7 @@ import type {
 import { MediaInUseError } from './content-input.error.js';
 import { lockAdmin } from '../auth/admin-lock.js';
 import { contentLog, lockMediaFolder } from './content.shared.js';
+import type { BlockOwner } from './content.shared.js';
 import { imageLimits, imageRejections, openImageInput, processImage, verifyAnimation } from '../image-input.js';
 import { pdfDisposition, validatePdfUpload } from './pdf-document.js';
 import type { PdfUpload } from './pdf-document.js';
@@ -36,7 +37,7 @@ import { pdfPageCount, renderPdfPage } from './pdf-render.js';
 import { animatedImagePaths, forgetAnimatedImage } from './animated-image.js';
 import { imageSizes, imageVariant, prefersOriginal, rememberImageSize, removeImageVariants, variantTarget } from './image-variants.js';
 import type { ImageSize, VariantWidth } from './image-variants.js';
-import { gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
+import { gpxAssociationUsage, gpxBlockUsage, gpxLibrary, gpxPath } from './trails.js';
 import { documentListItem, documentMediaLibrary, resolveDocumentPath } from './documents.service.js';
 import { assertFolderNameFree, assertMediaNameFree, folderDeletionConflict, folderDeletionConflicts, folderNameConflict,
   folderNameIndex, mediaNameConflict, mediaNameIndex, moveConflict, moveConflicts, violatesIndex } from './media-names.js';
@@ -59,6 +60,7 @@ const publiclyUsed = {
     { categoryVisuals: { some: { articles: { some: { version: published } } } } },
     { categoryDefaultCovers: { some: { articles: { some: { version: published } } } } },
     { associationBlocks: { some: {} } },
+    { associationBlockImages: { some: {} } },
     { homeBannerImages: { some: {} } },
     { defaultArticleCoverBanners: { some: {} } },
   ],
@@ -73,6 +75,7 @@ const adminUsed = {
     { categoryVisuals: { some: {} } },
     { categoryDefaultCovers: { some: {} } },
     { associationBlocks: { some: {} } },
+    { associationBlockImages: { some: {} } },
     { homeBannerImages: { some: {} } },
     { defaultArticleCoverBanners: { some: {} } },
   ],
@@ -196,14 +199,15 @@ export class MediaService {
       omit: { gpxElevations: true },
       include: {
         document: { select: { extension: true, previewStatus: true, blockedAt: true,
-          blocks: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } } } },
+          blocks: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } },
+          _count: { select: { associationBlocks: true } } } },
         categories: { select: { id: true } },
         tags: { select: { id: true } },
         _count: {
-          select: { profiles: true, associationBlocks: true, homeBannerImages: true, defaultArticleCoverBanners: true, trails: true },
+          select: { profiles: true, associationBlocks: true, associationBlockImages: true, homeBannerImages: true, defaultArticleCoverBanners: true, trails: true },
         },
         ...articleUsage,
-        preview: { select: { ...articleUsage, _count: { select: { profiles: true, associationBlocks: true } }, categoryVisuals: { select: { name: true } } } },
+        preview: { select: { ...articleUsage, _count: { select: { profiles: true, associationBlocks: true, associationBlockImages: true } }, categoryVisuals: { select: { name: true } } } },
         categoryVisuals: { select: { name: true }, orderBy: { name: 'asc' } },
         categoryDefaultCovers: { select: { name: true }, orderBy: { name: 'asc' } },
       },
@@ -220,6 +224,10 @@ export class MediaService {
       item.type === 'GPX'
         ? item._count.trails + (await gpxBlockUsage(this.prisma, id))
         : 0;
+    // Page Association : bloc Image ou PDF, image de carrousel (ou son aperçu), bloc documentaire ou GPX.
+    const association = [item._count, item.preview?._count].some(count => count && (count.associationBlocks || count.associationBlockImages))
+      || Boolean(item.document?._count.associationBlocks)
+      || (item.type === 'GPX' && (await gpxAssociationUsage(this.prisma, id)) > 0);
     return {
       ...this.presentLibraryItem(item, (await animatedImagePaths([item])).has(item.path), size),
       categorieIds: item.categories.map(category => category.id),
@@ -233,7 +241,7 @@ export class MediaService {
           ).values(),
         ],
         avatars: item._count.profiles + (item.preview?._count.profiles ?? 0),
-        association: Boolean(item._count.associationBlocks || item.preview?._count.associationBlocks),
+        association,
         homeBanner: Boolean(item._count.homeBannerImages),
         defaultArticleCover: Boolean(item._count.defaultArticleCoverBanners),
         trails,
@@ -483,16 +491,16 @@ export class MediaService {
     }
   }
 
-  async articlePdf(articleId: string, blockId: string, download: boolean, admin = false, slide?: number) {
-    return this.openPdf(await this.articlePdfSource(articleId, blockId, download, admin, slide), download);
+  async blockPdf(owner: BlockOwner, blockId: string, download: boolean, admin = false, slide?: number) {
+    return this.openPdf(await this.blockPdfSource(owner, blockId, download, admin, slide), download);
   }
 
   /**
    * Nombre de pages ou page rendue (WebP sans perte). L'autorisation est vérifiée à chaque appel ;
    * seul le rendu, coûteux (conversion par le worker), est réutilisé depuis la mémoire.
    */
-  async articlePdfRaster(articleId: string, blockId: string, admin: boolean, page?: number, slide?: number, hd = false) {
-    const media = await this.articlePdfSource(articleId, blockId, false, admin, slide);
+  async blockPdfRaster(owner: BlockOwner, blockId: string, admin: boolean, page?: number, slide?: number, hd = false) {
+    const media = await this.blockPdfSource(owner, blockId, false, admin, slide);
     return page === undefined ? { pages: await this.pdfPageCount(media.path) } : this.pdfPage(media.path, page, hd ? 'hd' : 'page');
   }
 
@@ -540,26 +548,29 @@ export class MediaService {
       }
   }
 
-  private async articlePdfSource(articleId: string, blockId: string, download: boolean, admin: boolean, slide?: number) {
-    // L’autorisation porte sur le bloc et sa version, même si le fichier est réutilisé ailleurs.
-    const version = { articleId, ...(admin ? {} : published) };
+  private async blockPdfSource(owner: BlockOwner, blockId: string, download: boolean, admin: boolean, slide?: number) {
+    // L’autorisation porte sur le bloc et son contenu, même si le fichier est réutilisé ailleurs. Un article
+    // n'est servi publiquement que dans sa version publiée ; la page Association est publique dès son enregistrement.
+    const version = owner.kind === 'article' ? { articleId: owner.id, ...(admin ? {} : published) } : undefined;
     const sourceFields = { path: true, originalName: true } as const;
     if (slide !== undefined) {
       if (slide < 0 || slide >= 24) throw new NotFoundException();
-      const image = await this.prisma.articleBlockImage.findFirst({
-        where: { position: slide, block: { id: blockId, type: 'CAROUSEL', version }, media: { previewOf: pdfLibrary } },
-        select: { viewPdf: true, downloadPdf: true, media: { select: { previewOf: { select: sourceFields } } } },
-      });
+      const where = { position: slide, media: { previewOf: pdfLibrary } };
+      const select = { viewPdf: true, downloadPdf: true, media: { select: { previewOf: { select: sourceFields } } } } as const;
+      const image = version
+        ? await this.prisma.articleBlockImage.findFirst({ where: { ...where, block: { id: blockId, type: 'CAROUSEL', version } }, select })
+        : await this.prisma.associationBlockImage.findFirst({ where: { ...where, block: { id: blockId, type: 'CAROUSEL' } }, select });
       if (!image?.media.previewOf || !(download ? image.downloadPdf : image.viewPdf)) throw new NotFoundException();
       return image.media.previewOf;
     }
-    const block = await this.prisma.articleBlock.findFirst({
-      where: {
-        id: blockId, version,
-        OR: [{ type: 'PDF', media: pdfLibrary }, { type: 'IMAGE', media: { previewOf: pdfLibrary } }],
-      },
-      select: { type: true, data: true, media: { select: { ...sourceFields, previewOf: { select: sourceFields } } } },
-    });
+    const where = {
+      id: blockId,
+      OR: [{ type: 'PDF' as const, media: pdfLibrary }, { type: 'IMAGE' as const, media: { previewOf: pdfLibrary } }],
+    };
+    const select = { type: true, data: true, media: { select: { ...sourceFields, previewOf: { select: sourceFields } } } } as const;
+    const block = version
+      ? await this.prisma.articleBlock.findFirst({ where: { ...where, version }, select })
+      : await this.prisma.associationBlock.findFirst({ where, select });
     const data = block?.data as { pdf?: { display?: boolean; download?: boolean }; viewPdf?: boolean; downloadPdf?: boolean } | null | undefined;
     if (block?.type === 'IMAGE') {
       if (!block.media?.previewOf || (download ? data?.downloadPdf : data?.viewPdf) !== true) throw new NotFoundException();
@@ -699,11 +710,11 @@ export class MediaService {
       const usage = await tx.media.findUniqueOrThrow({
         where: { id },
         select: {
-          document: { select: { previewPath: true, _count: { select: { blocks: true } } } },
+          document: { select: { previewPath: true, _count: { select: { blocks: true, associationBlocks: true } } } },
           preview: {
             select: {
               path: true,
-              _count: { select: { profiles: true, articleCovers: true, articleBlocks: true, articleBlockImages: true, categoryVisuals: true, associationBlocks: true } },
+              _count: { select: { profiles: true, articleCovers: true, articleBlocks: true, articleBlockImages: true, categoryVisuals: true, associationBlocks: true, associationBlockImages: true } },
             },
           },
           _count: {
@@ -715,6 +726,7 @@ export class MediaService {
               categoryVisuals: true,
               categoryDefaultCovers: true,
               associationBlocks: true,
+              associationBlockImages: true,
               homeBannerImages: true,
               defaultArticleCoverBanners: true,
               trails: true,
@@ -733,9 +745,9 @@ export class MediaService {
         throw new ConflictException(
           'Ce média est utilisé et ne peut pas être supprimé.',
         );
-      if (item.type === 'GPX' && (await gpxBlockUsage(tx, id)))
+      if (item.type === 'GPX' && (await gpxBlockUsage(tx, id) || await gpxAssociationUsage(tx, id)))
         throw new ConflictException(
-          'Ce GPX est utilisé par un article et ne peut pas être supprimé.',
+          'Ce GPX est utilisé par un article ou la page Association et ne peut pas être supprimé.',
         );
       await tx.media.delete({ where: { id } });
       await contentLog(

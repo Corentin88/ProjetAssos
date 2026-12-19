@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
-import type { Article, Block, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
+import type { Article, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
 import type { CategoryArrangement } from './categoryOrganization'
 import { ApiError, authErrorMessage, protectedRequest } from './auth'
 import { invalidatePublicContent } from './publicContent'
@@ -9,6 +9,7 @@ import { clearProtectedImages } from './protectedImages'
 import type { ContentSnapshot } from './contentStore'
 import { imageTransferTimeoutMs } from './imageFiles'
 import { useResource } from './community'
+import { blocksPayload } from './blocksPayload'
 
 // Le contenu public est chargé par ressources découpées (publicContent.ts) ; ce module ne garde
 // que les métadonnées d’administration.
@@ -98,14 +99,7 @@ function articlePayload(input: ArticleInput) {
     ...input,
     // Le parcours historique est inclus dans les blocs transmis par l’éditeur.
     trail: null,
-    blocks: input.blocks.map(({ type, text, url, mediaId, alt, decorative, items, slides, pdf, document, trail, visibility, mapSettings, location, viewPdf, downloadPdf, format }: Block) => ({
-      type, text: format?.richText ? undefined : text, url, mediaId, alt: decorative ? '' : alt, decorative,
-      items: format?.richItems ? undefined : items?.filter(item => item.trim() !== ''),
-      format,
-      slides: slides?.map(slide => slide.decorative ? { ...slide, alt: '' } : slide), pdf, trail, visibility, mapSettings, location, viewPdf, downloadPdf,
-      document: document && { title: document.title, description: document.description,
-        items: document.items.map(({ mediaId, title, description }) => ({ mediaId, title, description })) },
-    })),
+    blocks: blocksPayload(input.blocks),
   }
 }
 

@@ -38,7 +38,7 @@ function TrailMeasures({ measures }: { measures: TrailMeasure[] }) {
 }
 
 export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisibility,
-  mapSettings = defaultTrailMapSettings, mediaId, gpxAvailable, elevationSource, articleId, blockId }: {
+  mapSettings = defaultTrailMapSettings, mediaId, gpxAvailable, elevationSource, contentPath, blockId }: {
   trail: Trail | TrailBlockFields
   mapPreview?: Trail['mapPreview'] | null
   visibility?: TrailVisibility
@@ -46,7 +46,8 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
   mediaId?: string
   gpxAvailable?: boolean
   elevationSource?: ElevationSource
-  articleId?: string
+  /** Contenu publié propriétaire du parcours (`/articles/<id>` ou `/association`) ; absent dans l'éditeur. */
+  contentPath?: string
   blockId?: string
 }) {
   const user = useCurrentUser()
@@ -58,7 +59,7 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
     setDownloading(true)
     setError('')
     try {
-      const path = blockId ? `/articles/${articleId}/blocks/${blockId}/gpx` : `/articles/${articleId}/gpx`
+      const path = `${contentPath}${blockId ? `/blocks/${blockId}` : ''}/gpx`
       const file = await protectedRequest<Blob>(path, 'GET', undefined, true)
       const url = URL.createObjectURL(file)
       const link = document.createElement('a')
@@ -76,9 +77,9 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
   const preview = mapPreview ?? ('mapPreview' in trail ? trail.mapPreview : null)
   const gpxId = mediaId ?? ('gpxMediaId' in trail ? trail.gpxMediaId : undefined)
   const hasTrace = Boolean(preview?.segments.some(segment => segment.length >= 2))
-  const canDownload = gpxAvailable ?? (hasTrace && Boolean(articleId || gpxId))
-  const mapPath = articleId
-    ? `/articles/${articleId}${blockId ? `/blocks/${blockId}` : ''}/gpx/map`
+  const canDownload = gpxAvailable ?? (hasTrace && Boolean(contentPath || gpxId))
+  const mapPath = contentPath
+    ? `${contentPath}${blockId ? `/blocks/${blockId}` : ''}/gpx/map`
     : gpxId ? `/admin/content/gpx/${gpxId}/preview` : undefined
   const mesure = (enabled: boolean, value: number | null, unit: string, sign = '') =>
     enabled && value != null ? `${value === 0 ? '' : sign}${formatNombre(value)} ${unit}` : null
@@ -111,10 +112,10 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
       <p className="text-sm text-mist">{elevationSource === 'mixed' ? 'Altitudes GPX complétées par l’IGN RGE ALTI.' : 'Altitudes estimées à partir du modèle IGN RGE ALTI.'}</p>}
   </>
   const downloadSection = <>
-    {visibility.download && canDownload && blockId && !articleId && (
+    {visibility.download && canDownload && blockId && !contentPath && (
       <Button className="mt-4" disabled><Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX</Button>
     )}
-    {visibility.download && canDownload && articleId && <div className="mt-4">
+    {visibility.download && canDownload && contentPath && <div className="mt-4">
       {user?.statut === 'actif' ? (
         <Button onClick={() => void download()} disabled={downloading}>
           <Download aria-hidden="true" className="h-5 w-5" /> Télécharger le parcours GPX
@@ -129,17 +130,17 @@ export function TrailDetails({ trail, mapPreview, visibility = defaultTrailVisib
   </>
 
   return (
-    <section id={articleId && !blockId ? 'parcours-gpx' : undefined} tabIndex={articleId && !blockId ? -1 : undefined}
+    <section id={contentPath && !blockId ? 'parcours-gpx' : undefined} tabIndex={contentPath && !blockId ? -1 : undefined}
       aria-labelledby={headingId} className="carte scroll-mt-24 @container mt-6 grid min-w-0 gap-4 p-4 sm:p-6">
       <h2 id={headingId} className="flex min-w-0 items-start gap-2 text-xl text-forest [overflow-wrap:anywhere]">
         <Mountain aria-hidden="true" className="h-6 w-6 shrink-0" />
         {title}
       </h2>
       {details}
-      {showMap && <TrailMap preview={preview} path={mapPath} secure={!articleId}
+      {showMap && <TrailMap preview={preview} path={mapPath} secure={!contentPath}
         settings={mapSettings} showDistance={visibility.distance} showTimes={visibility.departure || visibility.arrival}
         showAltitude={showMapAltitudes} title={title} panel={<>{details}{downloadSection}</>} />}
-      {visibility.map && !articleId && !hasTrace && !gpxId && <p>Associez un fichier GPX dans l’éditeur pour afficher le tracé.</p>}
+      {visibility.map && !contentPath && !hasTrace && !gpxId && <p>Associez un fichier GPX dans l’éditeur pour afficher le tracé.</p>}
       {downloadSection}
     </section>
   )

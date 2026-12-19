@@ -27,6 +27,8 @@ export const tags = [
   { name: 'Association', description: 'Fiche de l’association.' },
   { name: 'Contact', description: 'Formulaire de contact et messagerie de l’administration.' },
   { name: 'Bandeau d’accueil', description: 'Bandeau d’information de la page d’accueil.' },
+  { name: 'Textes des pages', description: 'Textes de présentation administrables des pages publiques.' },
+  { name: 'Newsletter', description: 'Abonnement par e-mail (double opt-in), webhooks Resend et suivi des campagnes.' },
   { name: 'Décorations', description: 'Décorations événementielles programmées.' },
   { name: 'Tableau de bord et journal', description: 'Synthèse de l’administration et journal d’activité.' },
   { name: 'Statistiques', description: 'Mesure d’audience anonyme et rapports de fréquentation.' },
@@ -76,6 +78,10 @@ const tokens = (description: string): RouteDoc['ok'] => ({ ...json(description, 
 
 type ParamDoc = NonNullable<RouteDoc['params']>[string];
 const uuidOf = (what: string): ParamDoc => ({ description: `Identifiant ${what}.` });
+const editablePage: ParamDoc = {
+  description: 'Page publique concernée.',
+  schema: { type: 'string', enum: ['HOME', 'NEWS', 'ASSOCIATION', 'CONTACT'] },
+};
 const pdfMode: ParamDoc = {
   description:
     '`view` (consultation) ou `download` (téléchargement) renvoient le PDF ; `info` renvoie le nombre de pages ; ' +
@@ -445,7 +451,8 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Données communes du site public',
     description:
       'Catégories, étiquettes, années de publication, catégories contenant un article publié, couverture ' +
-      'par défaut et médias correspondants. ' + publicRevalidation,
+      'par défaut, textes de présentation des pages publiques (`pageTexts`, valeurs par défaut comprises) ' +
+      'et médias correspondants. ' + publicRevalidation,
     ok: { ...json('Données communes du site public.'), headers: publicCacheHeaders },
     errors: { 304: 'Données inchangées depuis la dernière lecture (If-None-Match).' },
   },
@@ -526,6 +533,44 @@ export const routeDocs: Record<string, RouteDoc> = {
     },
     ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
     errors: { 404: 'Article, bloc, PDF ou mode introuvable.' },
+  },
+  PublicContentController_associationPdf: {
+    tag: 'PDF',
+    summary: 'PDF d’un bloc de la page Association',
+    params: {
+      blockId: uuidOf('du bloc'),
+      mode: pdfMode,
+      slide: { description: 'Position du PDF dans un carrousel.', required: false },
+      page: { description: 'Numéro de page (modes `page` et `hd`).', required: false },
+    },
+    ok: { description: 'PDF, page WebP sans perte ou nombre de pages selon le mode.', content: pdfContent },
+    errors: { 404: 'Bloc, PDF ou mode introuvable.' },
+  },
+  PublicContentController_associationDocument: {
+    tag: 'Documents',
+    summary: 'Document d’un bloc de la page Association',
+    params: {
+      blockId: uuidOf('du bloc'),
+      mediaId: uuidOf('du document'),
+      mode: documentMode,
+      page: { description: 'Numéro de page (modes `page`, `hd` et `text`).', required: false },
+    },
+    ok: { description: 'Contenu selon le mode.', content: documentContent },
+    errors: { 404: 'Document introuvable, aperçu indisponible ou mode inconnu.' },
+  },
+  PublicContentController_associationGpxMap: {
+    tag: 'Parcours GPX',
+    summary: 'Carte du parcours d’un bloc de la page Association',
+    params: { blockId: uuidOf('du bloc') },
+    ok: json('Tracé simplifié et métadonnées du parcours.'),
+    errors: { 404: 'Parcours introuvable ou carte masquée.' },
+  },
+  PublicContentController_associationGpx: {
+    tag: 'Parcours GPX',
+    summary: 'Télécharger le GPX d’un bloc de la page Association',
+    params: { blockId: uuidOf('du bloc') },
+    ok: binary('application/gpx+xml', 'Fichier GPX, avec son nom dans Content-Disposition.'),
+    errors: { 404: 'Parcours introuvable ou téléchargement masqué.' },
   },
   PublicContentController_gpx: {
     tag: 'Parcours GPX',
@@ -975,9 +1020,16 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Lire la fiche de l’association',
     ok: json('Coordonnées et présentation de l’association.'),
   },
+  AssociationController_adminGet: {
+    tag: 'Association',
+    summary: 'Lire la fiche de l’association pour l’éditeur',
+    description: 'Comme la lecture publique, avec les références internes des blocs (PDF, GPX, documents bloqués).',
+    ok: json('Coordonnées et présentation de l’association.'),
+  },
   AssociationController_update: {
     tag: 'Association',
     summary: 'Modifier la fiche de l’association',
+    description: 'Les blocs sont ceux des articles. La page étant publiée dès l’enregistrement, chaque bloc doit être complet.',
     ok: json('Fiche enregistrée.'),
   },
 
@@ -1051,6 +1103,135 @@ export const routeDocs: Record<string, RouteDoc> = {
     summary: 'Modifier le bandeau d’accueil',
     description: 'Le lien éventuel vise une seule destination : un article publié ou un chemin interne.',
     ok: json('Bandeau enregistré.', { type: 'object', properties: { banner: { type: 'object', nullable: true } } }),
+  },
+
+  // ─── Textes des pages publiques ─────────────────────────────────────────────
+  PageTextsController_read: {
+    tag: 'Textes des pages',
+    summary: 'Lire les textes de présentation d’une page publique',
+    description: 'Textes affichés, valeurs par défaut, longueurs maximales et révision à renvoyer lors de l’enregistrement.',
+    ok: json('Textes de la page.'),
+    params: { page: editablePage },
+  },
+  PageTextsController_write: {
+    tag: 'Textes des pages',
+    summary: 'Modifier les textes de présentation d’une page publique',
+    description: 'Tous les textes de la page sont envoyés. Les titres sont obligatoires ; les espaces de début et de fin sont retirés.',
+    ok: json('Textes enregistrés.'),
+    errors: { 409: 'Les textes ont changé depuis leur lecture (`expectedRevision` périmée).' },
+    params: { page: editablePage },
+  },
+  PageTextsController_restore: {
+    tag: 'Textes des pages',
+    summary: 'Rétablir les textes d’origine d’une page publique',
+    ok: json('Textes d’origine de la page.'),
+    errors: { 409: 'Les textes ont changé depuis leur lecture (`expectedRevision` périmée).' },
+    params: { page: editablePage },
+  },
+
+  // ─── Newsletter ─────────────────────────────────────────────────────────────
+  NewsletterController_availability: {
+    tag: 'Newsletter',
+    summary: 'Inscriptions à la newsletter ouvertes ou non',
+    description: 'Faux tant que la newsletter n’est pas volontairement activée et configurée : le site masque alors les formulaires. Une panne temporaire de Resend ne ferme pas les inscriptions.',
+    ok: json('Disponibilité.', { type: 'object', properties: { available: { type: 'boolean' } } }),
+  },
+  NewsletterController_subscribe: {
+    tag: 'Newsletter',
+    summary: 'Demander l’abonnement à la newsletter',
+    description: 'Envoie un e-mail de confirmation (double opt-in, lien valable 48 heures). La réponse est identique que l’adresse soit nouvelle, en attente ou déjà abonnée.',
+    ok: json('Demande prise en compte.', { type: 'object', properties: { message: { type: 'string' } } }),
+    errors: { 503: 'Inscriptions fermées ou envoi d’e-mails indisponible.' },
+  },
+  NewsletterController_confirm: {
+    tag: 'Newsletter',
+    summary: 'Confirmer un abonnement',
+    description: 'Jeton à usage unique reçu par e-mail. Rattache l’abonnement au compte demandeur si son adresse est identique.',
+    ok: json('Abonnement confirmé.', { type: 'object', properties: { confirmed: { type: 'boolean' } } }),
+  },
+  NewsletterController_me: {
+    tag: 'Newsletter',
+    summary: 'État de l’abonnement du compte connecté',
+    ok: json('État (NONE, PENDING, ACTIVE ou UNSUBSCRIBED), adresse du compte et ouverture des inscriptions.'),
+  },
+  NewsletterController_subscribeMe: {
+    tag: 'Newsletter',
+    summary: 'Abonner le compte connecté',
+    description: 'Envoie un e-mail de confirmation à l’adresse du compte ; l’abonnement n’est actif qu’après confirmation.',
+    ok: json('Nouvel état de l’abonnement.'),
+    errors: { 503: 'Inscriptions fermées ou envoi d’e-mails indisponible.' },
+  },
+  NewsletterController_unsubscribeMe: {
+    tag: 'Newsletter',
+    summary: 'Désabonner le compte connecté',
+    ok: json('Nouvel état de l’abonnement.'),
+  },
+  NewsletterWebhookController_resend: {
+    tag: 'Newsletter',
+    summary: 'Webhook Resend (événements de contact)',
+    description: 'Appel de serveur à serveur signé (en-têtes svix-id, svix-timestamp, svix-signature). Seuls les désabonnements globaux, les retraits du Topic CAPSC (contact.topics.updated) et les suppressions de contacts sont pris en compte.',
+    ok: json('Événement reçu.'),
+    errors: { 403: 'Signature absente, invalide ou expirée.', 503: 'Secret de webhook non configuré.' },
+  },
+  AdminNewsletterController_sendSettings: {
+    tag: 'Newsletter',
+    summary: 'Lire les paramètres d’envoi',
+    description: 'Mode (`INDIVIDUAL` : un courriel par publication ; `WEEKLY` : récapitulatif hebdomadaire), jour ISO (1 = lundi … 7 = dimanche), heure de Paris, prochain récapitulatif (null en envoi immédiat) et nombre d’articles en attente.',
+    ok: json('Paramètres d’envoi.'),
+  },
+  AdminNewsletterController_updateSendSettings: {
+    tag: 'Newsletter',
+    summary: 'Modifier les paramètres d’envoi',
+    description: 'Corps `{ mode, weekday, time: "HH:MM" }`, heure de Paris (changements d’heure gérés). Un changement n’envoie rien rétroactivement et ne crée aucun doublon : les articles en attente rejoignent le prochain récapitulatif, ou partent aussitôt dans un récapitulatif unique lors du passage à l’envoi immédiat. Journalisé.',
+    ok: json('Paramètres enregistrés.'),
+    errors: { 400: 'Mode, jour ou heure invalide.' },
+  },
+  AdminNewsletterController_stats: {
+    tag: 'Newsletter',
+    summary: 'Compteurs des abonnements',
+    ok: json('Abonnés actifs, confirmations en attente, désabonnés, synchronisations en échec (dont désinscriptions, qui suspendent les campagnes).'),
+  },
+  AdminNewsletterController_list: {
+    tag: 'Newsletter',
+    summary: 'Liste des abonnements',
+    ok: json('Page d’abonnements.', pagedSchema('subscriptions', ['tous', 'actifs'])),
+  },
+  AdminNewsletterController_unsubscribe: {
+    tag: 'Newsletter',
+    summary: 'Désabonner une adresse',
+    params: { id: uuidOf('de l’abonnement') },
+  },
+  AdminNewsletterController_resync: {
+    tag: 'Newsletter',
+    summary: 'Relancer la synchronisation d’un abonnement avec Resend',
+    description: 'Seulement pour une synchronisation en échec, après correction de la cause (clé, segment). Journalisé sans l’adresse.',
+    errors: { 409: 'La synchronisation n’est pas en échec.' },
+    params: { id: uuidOf('de l’abonnement') },
+  },
+  AdminNewsletterController_campaigns: {
+    tag: 'Newsletter',
+    summary: 'Historique des campagnes',
+    description: '« Envoyée » signifie acceptée par Resend, pas reçue par les destinataires. Un récapitulatif (`kind: DIGEST`) indique sa période et son nombre d’articles ; les annonces qu’il regroupe n’apparaissent pas séparément.',
+    ok: json('Page de campagnes.', pagedSchema('campaigns', ['tous'])),
+  },
+  AdminNewsletterController_retry: {
+    tag: 'Newsletter',
+    summary: 'Relancer une campagne',
+    description: 'Seulement pour une campagne (annonce ou récapitulatif) échouée ou à vérifier, dans le délai d’envoi. Un Broadcast existant est relu avant tout envoi.',
+    errors: { 409: 'Relance impossible sans risque de double envoi.' },
+    params: { id: uuidOf('de la campagne') },
+  },
+  AdminNewsletterController_configuration: {
+    tag: 'Newsletter',
+    summary: 'État de la configuration Resend',
+    description: 'Aucune valeur secrète : seulement leur présence.',
+    ok: json('Configuration.'),
+  },
+  AdminNewsletterController_check: {
+    tag: 'Newsletter',
+    summary: 'Vérifier la configuration auprès de Resend',
+    description: 'Sur demande uniquement, au plus toutes les 10 secondes : lecture du segment puis de la consommation du compte Resend (GET /usage, partagée par tous les projets du compte). Une consommation indisponible ne fait pas échouer la vérification.',
+    ok: json('Résultat, date de vérification et consommation (null si indisponible).'),
   },
 
   // ─── Décorations ────────────────────────────────────────────────────────────

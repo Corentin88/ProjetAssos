@@ -14,7 +14,7 @@ export const targetLabels = {
   HOME_BANNER: 'Bannière de la page d’accueil',
   ACCOUNT: 'Compte', ARTICLE: 'Article', CATEGORY: 'Catégorie', TAG: 'Tag', COMMENT: 'Commentaire',
   MEDIA: 'Média', ASSOCIATION: 'Page Association', CONTACT_MESSAGE: 'Message de contact', ACTIVITY_LOG: 'Entrée du journal',
-  DECORATION: 'Décoration',
+  DECORATION: 'Décoration', PAGE_TEXTS: 'Textes d’une page publique', NEWSLETTER: 'Newsletter',
 } as const
 
 export interface JournalEntry {

@@ -165,6 +165,8 @@ enum ActivityTarget {
   ACTIVITY_LOG
   HOME_BANNER
   DECORATION
+  PAGE_TEXTS
+  NEWSLETTER
 
   @@map("activity_target")
 }
@@ -192,6 +194,8 @@ model User {
   notifications Notification[]
   activityLogs  ActivityLog[]
   uploadedDocuments DocumentMedia[]
+  newsletterSubscription NewsletterSubscription? @relation("NewsletterSubscriber")
+  newsletterRequests     NewsletterSubscription[] @relation("NewsletterRequester")
 
   @@index([role, status])
   @@map("users")
@@ -203,6 +207,17 @@ enum PublicNameFormat {
   ADMIN
 
   @@map("public_name_format")
+}
+
+/// Signature éditoriale d'une version d'article. Distincte de PublicNameFormat (profils) : seule une
+/// version d'article peut être signée au nom de l'association, jamais un profil ni un commentaire.
+enum ArticleSignature {
+  FULL
+  INITIAL
+  ADMIN
+  ASSOCIATION
+
+  @@map("article_signature")
 }
 
 model Profile {
@@ -294,6 +309,7 @@ model Article {
   comments      Comment[]
   notifications Notification[]
   homeBannerLinks HomeBanner[]
+  newsletterCampaign NewsletterCampaign?
 
   @@index([userId], map: "idx_articles_user_id")
   @@index([status, publishedAt])
@@ -306,7 +322,7 @@ model ArticleVersion {
   articleId    String             @map("article_id") @db.Uuid
   kind         ArticleVersionKind
   title        String             @db.VarChar(255)
-  authorNameFormat PublicNameFormat? @map("author_name_format")
+  authorNameFormat ArticleSignature? @map("author_name_format")
   editorialDate DateTime?         @map("editorial_date") @db.Timestamptz(6)
   coverMediaId String?            @map("cover_media_id") @db.Uuid
   createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -531,10 +547,47 @@ model AssociationBlock {
 
   association Association @relation(fields: [associationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   media       Media?      @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  slides      AssociationBlockImage[]
+  documents   AssociationBlockDocument[]
 
   @@unique([associationId, position])
   @@index([mediaId])
   @@map("association_blocks")
+}
+
+/// Images d'un carrousel de la page Association : même structure que article_block_images.
+model AssociationBlockImage {
+  blockId     String  @map("block_id") @db.Uuid
+  position    Int
+  mediaId     String  @map("media_id") @db.Uuid
+  alt         String  @db.VarChar(1000)
+  caption     String? @db.VarChar(1000)
+  viewPdf     Boolean @default(false) @map("view_pdf")
+  downloadPdf Boolean @default(false) @map("download_pdf")
+
+  block AssociationBlock @relation(fields: [blockId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  media Media            @relation(fields: [mediaId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([blockId, position])
+  @@index([mediaId])
+  @@map("association_block_images")
+}
+
+/// Documents d'un bloc documentaire de la page Association : même structure que article_block_documents.
+model AssociationBlockDocument {
+  blockId     String  @map("block_id") @db.Uuid
+  mediaId     String  @map("media_id") @db.Uuid
+  position    Int
+  title       String? @db.VarChar(255)
+  description String? @db.VarChar(1000)
+
+  block    AssociationBlock @relation(fields: [blockId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  document DocumentMedia    @relation(fields: [mediaId], references: [mediaId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([blockId, position])
+  @@unique([blockId, mediaId])
+  @@index([mediaId])
+  @@map("association_block_documents")
 }
 
 model MediaFolder {
@@ -610,6 +663,7 @@ model Media {
   categoryVisuals   Category[] @relation("CategoryVisual")
   categoryDefaultCovers Category[] @relation("CategoryDefaultCover")
   associationBlocks AssociationBlock[]
+  associationBlockImages AssociationBlockImage[]
   homeBannerImages HomeBannerImage[]
   defaultArticleCoverBanners HomeBanner[]
   trails            Trail[]
@@ -637,6 +691,7 @@ model DocumentMedia {
   media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   uploadedBy User? @relation(fields: [uploadedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
   blocks ArticleBlockDocument[]
+  associationBlocks AssociationBlockDocument[]
 
   @@index([previewStatus, claimedAt])
   @@index([uploadedById])
@@ -779,6 +834,7 @@ enum DecorationTheme {
   NOEL
   SAINT_NICOLAS
   NOUVEL_AN
+  GALETTE_DES_ROIS
   SAINT_VALENTIN
   CHANDELEUR
   PAQUES
@@ -820,4 +876,156 @@ model DecorationSchedule {
 
   @@index([enabled, startDate])
   @@map("decoration_schedules")
+}
+
+// Pages publiques dont les textes de présentation sont administrables. La liste des textes,
+// leurs valeurs par défaut et leurs longueurs maximales sont figées dans le code (content/page-texts.ts).
+enum EditablePage {
+  HOME
+  NEWS
+  ASSOCIATION
+  CONTACT
+
+  @@map("editable_page")
+}
+
+/// Textes personnalisés d'une page publique. Une page sans ligne affiche les textes par défaut ;
+/// la restauration des textes par défaut supprime la ligne.
+model PageText {
+  page      EditablePage @id
+  texts     Json
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("page_texts")
+}
+
+/// État d'un abonnement à la newsletter (une ligne par adresse normalisée, avec ou sans compte).
+enum NewsletterStatus {
+  PENDING // jamais confirmé : ne reçoit rien
+  ACTIVE // confirmé (double opt-in) : synchronisé dans le segment Resend
+  UNSUBSCRIBED // désabonné depuis le site, un e-mail ou l'administration
+
+  @@map("newsletter_status")
+}
+
+/// Synchronisation de l'état souhaité vers Resend.
+enum NewsletterSyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+
+  @@map("newsletter_sync_status")
+}
+
+model NewsletterSubscription {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email            String               @unique @db.VarChar(254)
+  status           NewsletterStatus     @default(PENDING)
+  /// Compte rattaché, uniquement après preuve de contrôle de l'adresse.
+  userId           String?              @unique @map("user_id") @db.Uuid
+  /// Compte à l'origine de la demande en attente ; rattaché à la confirmation.
+  requestUserId    String?              @map("request_user_id") @db.Uuid
+  confirmTokenHash String?              @unique @map("confirm_token_hash") @db.Char(64)
+  confirmExpiresAt DateTime?            @map("confirm_expires_at") @db.Timestamptz(6)
+  requestedAt      DateTime             @default(now()) @map("requested_at") @db.Timestamptz(6)
+  confirmedAt      DateTime?            @map("confirmed_at") @db.Timestamptz(6)
+  unsubscribedAt   DateTime?            @map("unsubscribed_at") @db.Timestamptz(6)
+  syncStatus       NewsletterSyncStatus @default(SYNCED) @map("sync_status")
+  syncVersion      Int                  @default(0) @map("sync_version")
+  syncAttempts     Int                  @default(0) @map("sync_attempts")
+  syncNextAt       DateTime             @default(now()) @map("sync_next_at") @db.Timestamptz(6)
+  syncError        String?              @map("sync_error") @db.VarChar(200)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User? @relation("NewsletterSubscriber", fields: [userId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  requestUser User? @relation("NewsletterRequester", fields: [requestUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status, createdAt])
+  @@index([syncStatus, syncNextAt])
+  @@index([requestUserId])
+  @@map("newsletter_subscriptions")
+}
+
+/// Cycle de vie d'une campagne : une seule par article, créée à sa première publication.
+enum NewsletterCampaignStatus {
+  PENDING // en attente de traitement
+  SENDING // Broadcast créé, envoi en cours
+  SENT // envoi accepté par Resend (pas une preuve de réception)
+  FAILED // refus définitif ou tentatives épuisées
+  UNCERTAIN // résultat inconnu : à vérifier auprès de Resend avant toute relance
+  SKIPPED // non envoyée : newsletter inactive, délai dépassé ou article retiré
+  GROUPED // annonce d'article rattachée à un récapitulatif (envoyée avec lui, jamais seule)
+
+  @@map("newsletter_campaign_status")
+}
+
+/// ARTICLE : annonce d'un article (file d'attente) ; DIGEST : récapitulatif regroupant plusieurs annonces.
+enum NewsletterCampaignKind {
+  ARTICLE
+  DIGEST
+
+  @@map("newsletter_campaign_kind")
+}
+
+/// Mode d'envoi : un courriel par première publication, ou un récapitulatif hebdomadaire.
+enum NewsletterSendMode {
+  INDIVIDUAL
+  WEEKLY
+
+  @@map("newsletter_send_mode")
+}
+
+/// Paramètres d'envoi (ligne unique, id = 1), modifiables par les administrateurs.
+model NewsletterSettings {
+  id           Int                @id @default(1) @db.SmallInt
+  mode         NewsletterSendMode @default(WEEKLY)
+  /// Jour du récapitulatif, ISO 8601 : 1 = lundi … 7 = dimanche (6 = samedi par défaut).
+  weekday      Int                @default(6) @db.SmallInt
+  /// Heure du récapitulatif en minutes depuis minuit, heure de Paris (600 = 10 h 00).
+  sendMinute   Int                @default(600) @map("send_minute") @db.SmallInt
+  /// Dernière échéance déjà traitée : une échéance n'est jamais traitée deux fois.
+  lastDigestAt DateTime           @default(now()) @map("last_digest_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("newsletter_settings")
+}
+
+model NewsletterCampaign {
+  id            String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind          NewsletterCampaignKind   @default(ARTICLE)
+  /// Récapitulatif auquel l'annonce est rattachée (statut GROUPED) ; une seule fois, définitivement.
+  digestId      String?                  @map("digest_id") @db.Uuid
+  /// Période couverte par un récapitulatif (affichée dans le courriel).
+  periodStart   DateTime?                @map("period_start") @db.Timestamptz(6)
+  periodEnd     DateTime?                @map("period_end") @db.Timestamptz(6)
+  articleId     String?                  @unique @map("article_id") @db.Uuid
+  articleTitle  String                   @map("article_title") @db.VarChar(255)
+  status        NewsletterCampaignStatus @default(PENDING)
+  broadcastId   String?                  @unique @map("broadcast_id") @db.VarChar(100)
+  attempts      Int                      @default(0)
+  nextAttemptAt DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedAt      DateTime?                @map("locked_at") @db.Timestamptz(6)
+  lastError     String?                  @map("last_error") @db.VarChar(300)
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt        DateTime?                @map("sent_at") @db.Timestamptz(6)
+  updatedAt     DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  article  Article?             @relation(fields: [articleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  digest   NewsletterCampaign?  @relation("NewsletterDigest", fields: [digestId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  articles NewsletterCampaign[] @relation("NewsletterDigest")
+
+  @@index([status, nextAttemptAt])
+  @@index([digestId])
+  @@index([createdAt])
+  @@map("newsletter_campaigns")
+}
+
+/// Identifiants Svix déjà traités : protection contre le rejeu et les doublons de webhooks.
+model NewsletterWebhookEvent {
+  id         String   @id @db.VarChar(100)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  @@index([receivedAt])
+  @@map("newsletter_webhook_events")
 }

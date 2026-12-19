@@ -16,7 +16,7 @@ const VARIANTS = {
   HOME_BANNER: 'gris',
   ACCOUNT: 'vert', ARTICLE: 'bleu-vert', CATEGORY: 'gris', TAG: 'gris', COMMENT: 'ocre',
   MEDIA: 'gris', ASSOCIATION: 'gris', CONTACT_MESSAGE: 'gris', ACTIVITY_LOG: 'rouge',
-  DECORATION: 'gris',
+  DECORATION: 'gris', PAGE_TEXTS: 'gris', NEWSLETTER: 'gris',
 } as const
 const DEBUT = 'journal-debut'
 

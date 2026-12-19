@@ -15,7 +15,8 @@ import { testRuntimeConfig } from './support/runtime-config.js';
 
 const database = process.env.PROJETASSOS_SESSION_POLICY_TEST_DATABASE_URL;
 const base = '/api/v1';
-const password = 'Mot de passe fictif de recette';
+// Mot de passe de recette généré à chaque exécution : aucune valeur figée dans le dépôt.
+const password = randomBytes(24).toString('base64url');
 const front = 'https://association.example.test';
 const hour = 3_600_000;
 const day = 24 * hour;

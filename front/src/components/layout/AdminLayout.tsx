@@ -10,6 +10,7 @@ import {
   ListTree,
   LogOut,
   MessageSquare,
+  Mail,
   MessagesSquare,
   Menu,
   ScrollText,
@@ -56,6 +57,7 @@ const GROUPES: { titre: string; liens: LienAdmin[] }[] = [
     liens: [
       { to: '/admin/commentaires', label: 'Commentaires', icon: MessagesSquare },
       { to: '/admin/messages', label: 'Messages de contact', icon: MessageSquare },
+      { to: '/admin/newsletter', label: 'Newsletter', icon: Mail },
     ],
   },
   {

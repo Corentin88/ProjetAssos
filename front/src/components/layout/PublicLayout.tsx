@@ -75,7 +75,8 @@ export function PageHead({
     <div className="border-b border-line bg-white">
       <div className="mx-auto max-w-7xl px-4 py-10 md:py-12">
         <h1 className="text-forest">{titre}</h1>
-        {sousTitre ? <p className="mt-3 max-w-3xl text-lg text-mist">{sousTitre}</p> : null}
+        {/* Les introductions administrables conservent leurs sauts de ligne. */}
+        {sousTitre ? <p className="mt-3 max-w-3xl whitespace-pre-line text-lg text-mist">{sousTitre}</p> : null}
         {children}
       </div>
     </div>

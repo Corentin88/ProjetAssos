@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decorationTheme, decorationThemes, decorationView, parsePreview } from '../src/decorations/themes.ts'
+import { decorationPlacements, decorationTheme, decorationThemes, decorationView, parsePreview } from '../src/decorations/themes.ts'
 import {
-  findConflict, formRule, initialForm, parisToday, schedulePayload, validateForm,
+  findConflict, formRule, initialForm, parisToday, schedulePayload, suggestedPeriod, validateForm,
 } from '../src/decorations/schedule.ts'
 import { publishedArticlePath } from '../src/lib/article-navigation.ts'
 
@@ -12,15 +12,40 @@ const schedule = (values) => ({
   enabled: true, state: 'upcoming', ...values,
 })
 
-test('catalogue : 14 thèmes uniques, emplacements par défaut inclus dans les emplacements proposés', () => {
-  assert.equal(decorationThemes.length, 14)
-  assert.equal(new Set(decorationThemes.map(theme => theme.id)).size, 14)
-  for (const theme of decorationThemes) {
-    assert.ok(theme.defaults.length > 0, theme.id)
-    assert.ok(theme.defaults.every(placement => theme.placements.includes(placement)), theme.id)
-  }
+test('catalogue : 15 thèmes uniques, Galette des rois sur les six emplacements', () => {
+  assert.equal(decorationThemes.length, 15)
+  assert.equal(new Set(decorationThemes.map(theme => theme.id)).size, 15)
+  assert.deepEqual(decorationTheme('GALETTE_DES_ROIS').placements, decorationPlacements)
+  assert.equal(decorationTheme('GALETTE_DES_ROIS').animated, true)
   assert.equal(decorationTheme('COMMEMORATION').animated, false)
   assert.equal(decorationTheme('INCONNU'), undefined)
+})
+
+test('nouvelle programmation : tous les emplacements du thème cochés, chacun décochable', () => {
+  for (const theme of decorationThemes) {
+    for (const immediate of [false, true]) {
+      const form = initialForm(theme.id, '2026-12-06', immediate)
+      assert.deepEqual(form.placements, [...theme.placements], theme.id)
+      assert.equal(form.animations, theme.animated, theme.id)
+    }
+  }
+  const [first, ...others] = decorationTheme('SAINT_NICOLAS').placements
+  const form = { ...initialForm('SAINT_NICOLAS', '2026-12-06'), placements: others }
+  assert.deepEqual(validateForm(form, '2026-12-06'), {})
+  assert.equal(schedulePayload(form).placements.includes(first), false)
+  assert.equal(schedulePayload({ ...form, animations: false }).animations, false)
+})
+
+test('période suggérée de la Galette des rois : prochaine occurrence, jamais avant aujourd’hui', () => {
+  assert.deepEqual(suggestedPeriod('GALETTE_DES_ROIS', '2026-12-18'), { startDate: '2027-01-02', endDate: '2027-01-15' })
+  assert.deepEqual(suggestedPeriod('GALETTE_DES_ROIS', '2027-01-01'), { startDate: '2027-01-02', endDate: '2027-01-15' })
+  assert.deepEqual(suggestedPeriod('GALETTE_DES_ROIS', '2027-01-06'), { startDate: '2027-01-06', endDate: '2027-01-15' })
+  assert.deepEqual(suggestedPeriod('GALETTE_DES_ROIS', '2027-01-15'), { startDate: '2027-01-15', endDate: '2027-01-15' })
+  assert.deepEqual(suggestedPeriod('GALETTE_DES_ROIS', '2027-01-16'), { startDate: '2028-01-02', endDate: '2028-01-15' })
+  // Préremplissage valide, modifiable, et sans effet en activation immédiate.
+  const form = initialForm('GALETTE_DES_ROIS', '2026-12-18')
+  assert.deepEqual(validateForm(form, '2026-12-18'), {})
+  assert.deepEqual(formRule(initialForm('GALETTE_DES_ROIS', '2026-12-18', true), '2026-12-18'), { startDate: '2026-12-18', endDate: null })
 })
 
 test('préférences visiteur : masquage complet, animations coupées et mouvement réduit', () => {
@@ -45,12 +70,12 @@ test('aperçu : seules les valeurs du catalogue et un texte simple sont accepté
   assert.equal(parsePreview({ theme: 'NOEL', message: 'é'.repeat(200), placements: [] }).message.length, 120)
 })
 
-test('les 14 thèmes proposent les deux mêmes modes sans dates imposées', () => {
+test('les 15 thèmes proposent les deux mêmes modes, dates du jour sauf période suggérée', () => {
   const today = '2026-12-06'
-  for (const { id } of decorationThemes) {
+  for (const { id, suggestedPeriod: suggestion } of decorationThemes) {
     const scheduled = initialForm(id, today)
     assert.equal(scheduled.mode, 'SCHEDULED')
-    assert.deepEqual([scheduled.startDate, scheduled.endDate], [today, today])
+    if (!suggestion) assert.deepEqual([scheduled.startDate, scheduled.endDate], [today, today])
     const immediate = initialForm(id, today, true)
     assert.deepEqual(formRule(immediate, today), { startDate: today, endDate: null })
     assert.equal('endDate' in schedulePayload(immediate), false)

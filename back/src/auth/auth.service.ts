@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
+import { NewsletterSubscriptionsService } from '../newsletter/newsletter-subscriptions.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import type { ChangePasswordDto, LoginDto, RegisterDto } from './auth.dto.js';
 import { lockUser, SessionService } from './session.service.js';
@@ -42,11 +43,12 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
+    private readonly newsletter: NewsletterSubscriptionsService,
   ) {}
 
   async register(dto: RegisterDto) {
     const passwordHash = await hashPassword(dto.password);
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           email: dto.email,
@@ -58,8 +60,11 @@ export class AuthService {
         },
         select: { id: true },
       });
-      return this.sessions.create(tx, user.id);
+      return { user, session: await this.sessions.create(tx, user.id) };
     });
+    // Après le COMMIT et sans effet sur l'inscription : l'abonnement attend la confirmation par e-mail.
+    if (dto.newsletter === true) await this.newsletter.requestAfterSignup(dto.email, created.user.id);
+    return created.session;
   }
 
   async login(dto: LoginDto) {

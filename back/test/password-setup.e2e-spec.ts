@@ -9,6 +9,7 @@ import type { App } from 'supertest/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountToken, Prisma, User } from '../generated/prisma/client.js';
 import { AccountLinksService } from '../src/auth/account-links.service.js';
+import { NewsletterSubscriptionsService } from '../src/newsletter/newsletter-subscriptions.service.js';
 import { AuthController } from '../src/auth/auth.controller.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { GoogleService } from '../src/auth/google.service.js';
@@ -28,7 +29,8 @@ const frontOrigin = 'http://localhost:5173';
 const apiOrigin = 'http://localhost:3000';
 const email = 'membre@example.test';
 const googleId = 'identifiant-google-fictif';
-const password = 'abcdefghijkl';
+// Mot de passe de recette généré à chaque exécution : aucune valeur figée dans le dépôt.
+const password = randomBytes(24).toString('base64url');
 
 type FixtureUser = Pick<
   User,
@@ -285,6 +287,7 @@ describe('Premier mot de passe sur un compte Google (e2e)', () => {
         },
         { provide: PrismaService, useValue: database.prisma },
         { provide: AccountLinksService, useValue: mail },
+        { provide: NewsletterSubscriptionsService, useValue: { requestAfterSignup: vi.fn() } },
         { provide: SessionService, useValue: memorySessions() },
         {
           provide: JwtService,
@@ -463,7 +466,7 @@ describe('Premier mot de passe sur un compte Google (e2e)', () => {
     await vi.waitFor(() => expect(mail.send).toHaveBeenCalledOnce());
     const [recipient, purpose, token] = mail.send.mock.calls[0];
     expect([recipient, purpose]).toEqual([email, 'PASSWORD_RESET']);
-    const newPassword = 'mot de passe de remplacement';
+    const newPassword = randomBytes(24).toString('base64url');
     await api()
       .post(`${auth}/password/setup`)
       .send(payload(token, newPassword))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { articleValidationErrors } from '../src/lib/articleValidation.ts'
+import { articleValidationErrors, blockValidationErrors } from '../src/lib/articleValidation.ts'
 
 const now = new Date('2026-12-10T10:00:00Z')
 const input = (changes = {}) => ({
@@ -76,4 +76,16 @@ test('une localisation exige des coordonnées valides, et un marqueur placé pou
   const sansMarqueur = input({ blocks: [{ id: 'g', type: 'localisation', location: {} }] })
   assert.deepEqual(articleValidationErrors('draft', sansMarqueur, now), {})
   assert.ok(articleValidationErrors('publish', sansMarqueur, now)['blk-g-latitude'])
+})
+
+test('page Association : blocs vérifiés comme une publication, sans règle propre aux articles', () => {
+  const blocks = [
+    { id: 'c', type: 'carrousel', slides: [{ mediaId: 'm', alt: 'Seule image' }] },
+    { id: 'd', type: 'document', document: { items: [] } },
+    { id: 'p', type: 'paragraphe', text: '' },
+  ]
+  assert.deepEqual(Object.keys(blockValidationErrors(blocks, { publication: true })).sort(), ['blk-c-slides', 'blk-d-documents'])
+  // Mêmes règles que l'éditeur d'article à la publication.
+  assert.deepEqual(blockValidationErrors(blocks, { publication: true }),
+    articleValidationErrors('publish', input({ blocks }), now))
 })

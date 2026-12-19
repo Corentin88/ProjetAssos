@@ -67,6 +67,11 @@ export class GoogleStartDto {
   @ValidateIf((_dto, value) => value !== undefined)
   @IsBoolean()
   rememberMe?: boolean;
+
+  /** Case facultative « newsletter », prise en compte seulement à la création d'un compte. */
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  newsletter?: boolean;
 }
 
 export class LoginDto extends EmailDto {
@@ -103,6 +108,11 @@ export class RegisterDto extends NamesDto {
   @IsString()
   @NewPasswordLength()
   password: string;
+
+  /** Case facultative, décochée par défaut : abonnement à la newsletter après confirmation par e-mail. */
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsBoolean()
+  newsletter?: boolean;
 }
 
 export class TokenDto {

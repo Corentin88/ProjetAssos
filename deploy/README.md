@@ -8,6 +8,7 @@ Ce guide s’adresse à la personne qui déploie et maintient ProjetAssos sur un
 - [Architecture de production](#architecture-de-production)
 - [Préparer l’hôte](#préparer-lhôte)
 - [Configuration](#configuration)
+- [Courriels et newsletter (Resend)](#courriels-et-newsletter-resend)
 - [PostgreSQL et privilèges](#postgresql-et-privilèges)
 - [Workers PDF et documents](#workers-pdf-et-documents)
 - [Premier déploiement](#premier-déploiement)
@@ -32,6 +33,7 @@ Aucun hébergeur, serveur ni nom de domaine n’a encore été retenu. Ce guide 
 | Workers PDF et documents isolés | Implémentés et testés en CI |
 | Scripts `deploy/backup.sh` et `deploy/restore.sh` | Implémentés. Garde-fous testés en CI. Restauration complète validée sur un environnement fictif isolé avec les images actuelles |
 | Serveur, DNS, pare-feu, SMTP de production | À choisir et configurer |
+| Resend (SMTP et newsletter) | Implémenté et testé avec une API simulée ; à configurer au déploiement, voir [Courriels et newsletter](#courriels-et-newsletter-resend) |
 | Planification des sauvegardes, copie externe, alertes, surveillance | À configurer, voir [Configuration future des sauvegardes](#configuration-future-des-sauvegardes) |
 
 ## Architecture de production
@@ -57,6 +59,10 @@ Volumes persistants :
 | `pdf_socket`, `document_worker_socket` | Sockets des workers | Non |
 
 Les conteneurs tournent en lecture seule, sans capacité Linux (sauf `NET_BIND_SERVICE` pour Caddy), avec `no-new-privileges`. Leurs journaux sont limités à trois fichiers de 10 Mio par service.
+
+Le traitement de la newsletter (file PostgreSQL, récapitulatif hebdomadaire, synchronisation des contacts, Broadcasts) s’exécute dans `back` : aucun service ni tâche planifiée supplémentaire.
+
+**Jamais sur le serveur de production** : Mailpit, les comptes et données de test, Playwright et le projet Compose `projetassos-e2e`. Ils servent uniquement au développement et à la recette locale ou en CI. Ne jamais lancer `npm run env:*` du dossier `e2e/`, ni `docker compose --profile mail`, sur le serveur, et ne jamais transmettre `NEWSLETTER_SIMULATION` ou `RESEND_API_URL` à la production : `compose.production.yaml` ne les transmet pas.
 
 Caddy renvoie le document HTML de la SPA avec un statut HTTP 200, y compris lorsque React affiche une page 404 ou 409. En cas de conflit sur le callback Google, une navigation qui préfère le HTML reçoit une redirection HTTP 303 vers `/#/erreur/409`, et un client qui attend du JSON reçoit un statut 409. Les autres réponses de l’API conservent leur statut.
 
@@ -91,7 +97,8 @@ Ce fichier n’est jamais versionné. Les secrets ne doivent apparaître ni dans
 | `MIGRATOR_DB_PASSWORD` | Oui | Compte de migration. Hexadécimal, 32 caractères au moins. |
 | `APP_DB_PASSWORD` | Oui | Compte de l’API. Hexadécimal, 32 caractères au moins, différent du précédent. |
 | `AUTH_JWT_SECRET` | Oui | Signature des jetons d’accès. |
-| `SMTP_URL`, `MAIL_FROM` | Pour les courriels | Invitations, liens de sécurité, réponses au contact. Requis pour inviter le premier administrateur. |
+| `SMTP_URL`, `MAIL_FROM` | Pour les courriels | Invitations, liens de sécurité, réponses au contact, confirmations d’abonnement. Requis pour inviter le premier administrateur. |
+| `NEWSLETTER_ENABLED`, `RESEND_*`, `NEWSLETTER_*` | Non | Envoi des nouvelles publications, voir [Courriels et newsletter](#courriels-et-newsletter-resend). Sans elles, aucune inscription n’est proposée. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Non | Connexion Google. |
 | `PDF_MAX_MIB` | Non | Taille maximale des PDF, de 1 à 50 Mio (20 par défaut). |
 | `EDGE_SUBNET`, `EDGE_IP_RANGE`, `EDGE_IP` | Non | Réseau entre Caddy et l’API (défaut `172.30.72.0/24`). |
@@ -117,6 +124,67 @@ L’API ne fait confiance qu’à l’adresse de Caddy (`EDGE_IP`) pour détermi
 Le réseau interne `database` reçoit un sous-réseau du pool par défaut de Docker. Sur un hôte qui compte déjà de nombreux réseaux, ce pool peut chevaucher `EDGE_SUBNET` et Compose refuse alors de créer `edge`. Choisir dans ce cas un sous-réseau libre (`docker network inspect` liste les sous-réseaux utilisés).
 
 Si un CDN ou un autre proxy précède Caddy, adapter la chaîne de confiance et vérifier la limitation par IP depuis deux clients avant l’ouverture.
+
+## Courriels et newsletter (Resend)
+
+Deux usages distincts, deux clés distinctes :
+
+| Usage | Service | Clé Resend | Variables |
+|---|---|---|---|
+| Courriels transactionnels : invitations, mots de passe, changement d’adresse, réponses au contact, confirmation d’abonnement | Resend SMTP | « Sending access » **limitée au domaine du CAPSC** | `SMTP_URL=smtps://resend:<clé>@smtp.resend.com:465`, `MAIL_FROM` |
+| Envoi des nouvelles publications (récapitulatif hebdomadaire ou annonce de chaque première publication) | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `NEWSLETTER_FROM_NAME`, `RESEND_WEBHOOK_SECRET` ; facultatives : `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` (24 par défaut, 1 à 168), `RESEND_DEDICATED_ACCOUNT` (`true` seulement pour un compte réservé au CAPSC) |
+
+Le compte Resend peut être partagé avec un autre projet (portfolio) :
+
+- **Permissions** : la clé « Sending access » ne peut qu’envoyer, depuis le seul domaine choisi. Les API Contacts, Segments, Topics, Broadcasts et la consommation exigent « Full access » ; Resend ne permet pas de limiter cette clé à un domaine ni à un segment. Elle peut donc lire et modifier **tout le compte**, y compris le domaine, les contacts, les clés et les webhooks de l’autre projet. Ne jamais la réutiliser ailleurs, la conserver uniquement dans `.env.production`, la révoquer à tout doute.
+- **Séparation fonctionnelle** : domaine d’envoi propre au CAPSC (sous-domaine conseillé, ex. `news.<domaine>`), segment réservé « CAPSC – newsletter », Topic CAPSC (abonnement par défaut `opt_out`, visibilité `private`) : la page de préférences permet de quitter la seule newsletter du CAPSC. L’application cible toujours le segment, ne supprime aucun contact, ne lève jamais un désabonnement global (sauf `RESEND_DEDICATED_ACCOUNT=true`) et ne touche ni aux domaines, ni aux clés, ni aux webhooks.
+- **Limites d’un compte partagé** : un contact appartient à tout le compte ; un désabonnement global, d’un projet ou de l’autre, bloque toutes les diffusions (l’abonné apparaît « Synchronisation en échec »). Les quotas (contacts marketing, courriels transactionnels quotidiens et mensuels) sont communs.
+- **Webhook obligatoire** : ProjetAssos exige `RESEND_WEBHOOK_SECRET` (`whsec_…`) ; sans lui, l’état reste « Configuration Resend incomplète » et les inscriptions restent fermées. C’est le webhook qui répercute dans l’administration un désabonnement fait chez Resend (lien du courriel, page de préférences) : sans lui, l’abonné resterait « actif » sur le site et serait réinscrit au segment à la prochaine synchronisation. L’offre gratuite n’a qu’**un** point de réception : s’il est déjà utilisé par l’autre projet, prévoir un compte Resend réservé au CAPSC ou une offre payante (5 points de réception en Pro). Ne jamais activer la newsletter sans webhook.
+- **Contacts désinscrits** : retirés du segment et du Topic, jamais supprimés automatiquement. Nettoyage manuel dans le tableau de bord Resend, uniquement pour des contacts dont on est sûr qu’ils ne servent pas à l’autre projet.
+- **Consommation** : Administration → Newsletter → Configuration → « Vérifier auprès de Resend » (lecture ponctuelle de `GET /usage`, compteurs du compte entier).
+- **Offre gratuite** (resend.com/pricing et documentation, relevés le 19/12/2026, à revérifier à l’activation) : 100 courriels transactionnels par jour et 3 000 par mois, 1 000 contacts marketing, 3 segments, 3 domaines, 1 point de réception de webhooks, journaux conservés 30 jours. Les Broadcasts ne consomment pas le quota transactionnel. La documentation ne dit pas si ces limites s’appliquent par équipe : ne pas compter sur plusieurs équipes pour séparer les projets sans confirmation de Resend.
+- **Données et contrat** : prestataire Plus Five Five, Inc. (Resend), San Francisco, États-Unis. L’accord de traitement (DPA) s’applique à tout compte ; la copie signée est dans Settings → Documents. Les transferts hors UE reposent sur les clauses contractuelles types de la Commission et sur la certification EU-U.S. Data Privacy Framework déclarée par Resend. La région d’envoi (ex. Irlande `eu-west-1`) ne choisit que le point d’expédition : contacts, journaux et métadonnées sont stockés aux États-Unis. Télécharger la copie signée du DPA et vérifier l’inscription sur dataprivacyframework.gov au moment de l’activation.
+
+Paramètres d’envoi (Administration → Newsletter → Configuration → « Paramètres d’envoi », enregistrés en base, aucune variable d’environnement) :
+
+- **Récapitulatif hebdomadaire** (par défaut, samedi 10 h 00, heure de Paris, changements d’heure gérés) : un seul Broadcast par échéance réunit les articles dont la première publication précède l’échéance (un article publié à l’instant exact de l’échéance part la semaine suivante). Aucun courriel sans nouvel article. Un article retiré ou supprimé avant l’envoi est écarté.
+- **Un e-mail à chaque publication** : comportement de la V1.1 initiale.
+- **Serveur arrêté à l’échéance** : au redémarrage, un seul récapitulatif est créé pour l’échéance la plus récente si elle date de moins de `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` ; sinon l’échéance est sautée et ses articles, conservés, partent à l’échéance suivante. Jamais de série d’anciens récapitulatifs.
+- **Changement de paramètres** : aucun envoi rétroactif ni doublon. Les articles en attente rejoignent le prochain récapitulatif ; au passage à l’envoi à chaque publication, ils partent aussitôt dans un récapitulatif unique. Une annonce déjà engagée chez Resend (Broadcast créé) termine son traitement.
+- **Garanties** : verrou de ligne PostgreSQL sur les paramètres (un seul récapitulatif par échéance, même avec deux instances), réconciliation par le préfixe du nom du Broadcast (identifiant du récapitulatif) et relecture de son état avant tout envoi. Comme pour les annonces, un envoi « au plus une fois » n’est pas garanti par Resend : un résultat inconnu est marqué « À vérifier », jamais renvoyé à l’aveugle.
+
+Checklist d’activation (domaine définitif disponible). Rien n’est configuré chez Resend tant que le domaine définitif n’est pas choisi ; les points marqués « réel » ne peuvent être validés qu’avec le service réel et restent des réserves jusque-là.
+
+- [ ] Choisir le domaine définitif et faire pointer son DNS vers le serveur ; choisir le sous-domaine d’envoi.
+- [ ] Ajouter le domaine d’envoi dans Resend, recopier chez OVH les enregistrements fournis (DKIM `resend._domainkey`, MX et TXT SPF `send`), ajouter `_dmarc`, puis vérifier le domaine dans Resend.
+- [ ] Laisser désactivés le suivi des ouvertures et des clics.
+- [ ] Créer la clé « Sending access » limitée au domaine CAPSC et la clé « Full access » `projetassos-newsletter` ; ne jamais réutiliser les clés de l’autre projet.
+- [ ] Créer le segment « CAPSC – newsletter » et le Topic CAPSC (`opt_out`, `private`).
+- [ ] Webhook (obligatoire, voir « Webhook obligatoire ») : `https://<domaine>/api/v1/newsletter/webhooks/resend`, événements `contact.updated`, `contact.deleted`, `contact.topics.updated` ; copier le secret de signature dans `RESEND_WEBHOOK_SECRET`.
+- [ ] Renseigner `MAIL_FROM` et `NEWSLETTER_FROM_EMAIL` sur le domaine vérifié, `SMTP_URL`, les variables `RESEND_*`, puis `NEWSLETTER_ENABLED=true` (jamais `NEWSLETTER_SIMULATION` en production) et redémarrer l’API.
+- [ ] **Archives** : avant d’activer la newsletter, vérifier qu’aucune campagne n’est en attente (`SELECT status, count(*) FROM newsletter_campaigns GROUP BY status;` ne doit renvoyer aucune ligne `PENDING`, `SENDING` ou `UNCERTAIN`). Les archives Overblog sont importées déjà publiées : seule une première publication dans l’application crée une campagne, et ni la migration newsletter ni l’opération de signature n’en créent.
+- [ ] Administration → Newsletter → Configuration : état « Configuration Resend complète », vérification Resend réussie, quotas lus et suffisants pour le nombre d’abonnés (contacts marketing, envois quotidiens et mensuels du compte entier).
+- [ ] Test réel de réinitialisation du mot de passe avec une adresse de recette autorisée.
+- [ ] Test réel avec une adresse de recette : abonnement, confirmation, publication d’un article de test, réception (en envoi à chaque publication, puis d’un récapitulatif hebdomadaire réglé sur une échéance proche), désabonnement par le lien du courriel, mise à jour de l’administration par le webhook ; vérifier le champ `topic_id` du Broadcast dans Resend.
+- [ ] Vérifier le rendu des courriels dans Gmail et Outlook (ordinateur et mobile), images bloquées comprises.
+- [ ] Délivrabilité réelle : dans les en-têtes d’un courriel reçu, SPF, DKIM et DMARC à `pass` ; courriel hors du dossier indésirables chez Gmail et Outlook.
+- [ ] Après la recette, désabonner et retirer du segment les adresses de recette.
+
+### Restaurer sans renvoyer d’anciennes newsletters
+
+`restore-neutralize.sql` ne traite pas les tables de la newsletter : les jetons de confirmation, l’état des abonnés et l’historique des campagnes reviennent tels qu’au moment de la sauvegarde. Procédure :
+
+1. Mettre `NEWSLETTER_ENABLED=false` dans `.env.production` **avant** de restaurer. `restore.sh` le vérifie deux fois avant toute écriture (fichier et variable du shell, puis valeur réellement reçue par le conteneur `back`) et refuse la restauration (code 2) pour toute autre valeur qu’une valeur vide ou `false`. Il ne réactive jamais la newsletter.
+2. Restaurer : l’API redémarre newsletter désactivée. Aucun appel à Resend : ni synchronisation des abonnés, ni création ou envoi de Broadcast. les campagnes sans Broadcast (annonces en attente du récapitulatif et récapitulatifs non engagés compris) passent « non envoyées » ; celles qui ont déjà un Broadcast sont seulement reportées. Aucun récapitulatif n’est créé tant que la newsletter est désactivée.
+3. Comparer la liste des Broadcasts Resend à l’historique des campagnes de l’administration.
+4. Comparer les contacts du segment « CAPSC – newsletter » aux abonnés actifs de la base, et désabonner depuis l’administration toute adresse désabonnée chez Resend depuis la sauvegarde (désabonnement global ou Topic). **Obligatoire avant l’étape 5** : à la réactivation, un abonné « actif » en attente de synchronisation est remis dans le segment et dans le Topic. Ne supprimer aucun contact ni aucun Broadcast chez Resend.
+5. Contrôler l’onglet Campagnes : aucune campagne « En attente » ou « À vérifier » sans décision (une campagne « À vérifier » se tranche avec « Vérifier auprès de Resend »). Puis réactiver la newsletter (`NEWSLETTER_ENABLED=true`, redémarrage de l’API). À la reprise, l’état de chaque Broadcast existant est relu avant toute action : un Broadcast déjà envoyé est marqué « envoyé » sans nouvel envoi. Une annonce ou un récapitulatif de plus de 24 heures (`NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS`) n’est jamais envoyé ; une échéance hebdomadaire plus ancienne que ce délai n’est jamais rattrapée. Les annonces rattachées à un récapitulatif (« regroupées ») ne sont jamais renvoyées isolément.
+
+La comparaison des étapes 3 et 4 est manuelle : aucune commande de réconciliation n’est fournie.
+
+### Signature des archives Overblog
+
+L’opération [overblog-signature-association.sql](../back/prisma/operations/overblog-signature-association.sql) signe « CAPSC d’Arches » les articles importés depuis Overblog. Elle n’est jamais appliquée par `migrate`. À exécuter une seule fois, après l’import des archives et une sauvegarde manuelle, avec le compte propriétaire du schéma : d’abord en simulation, puis avec `-v expected=<N> -v apply=1`. Elle ne crée aucune campagne de newsletter. Ne pas la relancer sur une base où elle a déjà été appliquée ; l’annulation passe par le script `overblog-signature-association-annulation.sql` tant que la table `sauvegardes.signature_overblog` existe.
 
 ## PostgreSQL et privilèges
 
@@ -235,6 +303,7 @@ Si une migration échoue, garder l’API arrêtée pendant le diagnostic. En cas
 | Santé de l’API depuis l’extérieur | `curl -fsS https://<domaine>/api/v1/health` |
 | Journaux d’un service | `dc logs --tail 200 -f back` (ou `front`, `db`, `pdf-worker`, `document-worker`) |
 | Journaux d’une migration | sortie de la commande `migrate` |
+| Messages de contact échus mais conservés | avertissement « message(s) de contact échu(s) conservé(s) » dans les journaux de `back`, répété à chaque purge horaire : trancher la réponse incertaine dans Administration → Messages, le message est alors supprimé à la purge suivante |
 
 Chaque service possède un contrôle de santé : requête sur `/api/v1/health` pour l’API, `/healthz` sur une adresse interne pour Caddy, requête SQL pour PostgreSQL et sonde dédiée pour chaque worker.
 
@@ -381,8 +450,9 @@ Les déclinaisons d’images ne sont pas sauvegardées. Après une restauration,
 ### Avant de rouvrir le service
 
 1. **Réconcilier les suppressions** intervenues depuis la date de la sauvegarde : demandes d’effacement traitées (registre de l’association), entrées « Compte supprimé » et suppressions de contenus du journal d’administration si l’instance d’origine est encore lisible, demandes reçues par courriel. Rejouer chaque suppression depuis l’administration et la noter dans le registre. Sans ces sources, des données personnelles effacées peuvent réapparaître : l’indiquer dans le registre et prévenir le responsable des données.
-2. Contrôler la santé de l’API, un article avec image, un original et un aperçu de document, et un téléchargement GPX avec un compte actif.
-3. Basculer ensuite le trafic.
+2. Laisser la newsletter désactivée jusqu’à la réconciliation avec Resend ([Restaurer sans renvoyer d’anciennes newsletters](#restaurer-sans-renvoyer-danciennes-newsletters)).
+3. Contrôler la santé de l’API, un article avec image, un original et un aperçu de document, et un téléchargement GPX avec un compte actif.
+4. Basculer ensuite le trafic.
 
 L’API refuse de démarrer si un répertoire de stockage restauré est un lien symbolique, et ouvre les médias sans suivre de lien symbolique final.
 
@@ -446,15 +516,16 @@ La rotation d’une sauvegarde `--daily` supprime le dossier quotidien précéde
 - [ ] Choisir l’hébergeur et le serveur, installer Docker et les outils listés.
 - [ ] Choisir le nom de domaine, configurer le DNS et le pare-feu.
 - [ ] Créer `.env.production` (mode `0600`) et générer les secrets.
-- [ ] Configurer un relais SMTP avec TLS, et Google si utilisé.
+- [ ] Configurer Resend (SMTP et newsletter) selon la [checklist dédiée](#courriels-et-newsletter-resend), et Google si utilisé ; laisser la newsletter désactivée jusqu’à la recette réelle.
 - [ ] Effectuer le premier déploiement, contrôler les privilèges PostgreSQL et inviter le premier administrateur.
 - [ ] Vérifier HTTPS, les en-têtes de sécurité et la limitation par IP derrière l’infrastructure réelle.
 - [ ] Préparer le répertoire de sauvegarde chiffré et lancer une première sauvegarde manuelle.
 - [ ] Planifier la sauvegarde quotidienne de 03 h 00 (Europe/Paris).
 - [ ] Mettre en place la copie externe chiffrée et la conservation séparée des secrets.
 - [ ] Configurer les alertes par courriel et la surveillance externe, puis tester leur réception.
-- [ ] Réaliser une restauration complète de test sur le serveur.
-- [ ] Faire valider les mentions légales et la politique de mesure d’audience par l’association.
+- [ ] Réaliser une restauration complète de test sur le serveur, newsletter désactivée, en suivant la procédure [sans renvoi d’anciennes newsletters](#restaurer-sans-renvoyer-danciennes-newsletters).
+- [ ] Importer les archives Overblog, puis appliquer une seule fois l’opération de [signature des archives](#signature-des-archives-overblog).
+- [ ] Faire valider les mentions légales et la politique de confidentialité par l’association ; y ajouter la newsletter (données, consentement, conservation, désabonnement, Resend comme prestataire).
 
 ## Mesure d’audience
 

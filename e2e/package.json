@@ -11,6 +11,7 @@
     "env:seed": "node scripts/env.mjs seed",
     "env:status": "node scripts/env.mjs status",
     "env:logs": "node scripts/env.mjs logs",
+    "env:mail-preview": "node scripts/env.mjs mail-preview",
     "env:stop": "node scripts/env.mjs stop",
     "env:reset": "node scripts/env.mjs reset",
     "env:clean": "node scripts/env.mjs clean",

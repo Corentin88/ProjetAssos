@@ -31,6 +31,8 @@ export const advisoryLocks = {
   tagNames: 8476107n,
   /** Programmations de décorations : deux périodes actives ne doivent jamais se chevaucher. */
   decorationSchedules: 8476108n,
+  /** Textes des pages publiques : la révision lue par l'éditeur est comparée sans enregistrement concurrent. */
+  pageTexts: 8476109n,
 } as const;
 
 export type AdvisoryLock = keyof typeof advisoryLocks;

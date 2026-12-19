@@ -112,6 +112,29 @@ broken=$(make_backup projetassos-daily-20261211T020000Z-Cache001)
 archive_from "$broken" "$work/forge" --transform 's,^\./content-images/a\.png$,./content-images/.cache,'
 expect "nom caché dans l'archive" 2 'dangereux' restore --project projetassos-test "$broken"
 
+# --- Newsletter : restauration refusée si l'envoi réel n'est pas désactivé (contrôle avant Docker). ---------
+# Un fichier accepté passe au verrou de maintenance, ici volontairement inutilisable : aucun appel à Docker.
+env_restore() { # env_restore <contenu du fichier de variables> [VAR=valeur…]
+  printf '%s\n' "$1" >"$work/newsletter.env"
+  shift
+  env -u NEWSLETTER_ENABLED PROD_ENV_FILE="$work/newsletter.env" PROJETASSOS_LOCK_DIR="$work/verrou-absent" "$@" \
+    bash "$deploy/restore.sh" --project projetassos-test "$valid"
+}
+expect 'newsletter activée' 2 'NEWSLETTER_ENABLED doit valoir false' env_restore 'NEWSLETTER_ENABLED=true'
+expect 'newsletter activée (majuscules, guillemets, commentaire)' 2 'NEWSLETTER_ENABLED doit valoir false' \
+  env_restore 'NEWSLETTER_ENABLED="TRUE" # envoi réel'
+expect 'newsletter activée par export' 2 'NEWSLETTER_ENABLED doit valoir false' env_restore 'export NEWSLETTER_ENABLED=true'
+expect 'dernière définition retenue' 2 'NEWSLETTER_ENABLED doit valoir false' \
+  env_restore $'NEWSLETTER_ENABLED=false\nNEWSLETTER_ENABLED=true'
+expect 'valeur ambiguë refusée' 2 'NEWSLETTER_ENABLED doit valoir false' env_restore 'NEWSLETTER_ENABLED=1'
+expect 'variable du shell prioritaire sur le fichier' 2 'NEWSLETTER_ENABLED doit valoir false' \
+  env_restore 'NEWSLETTER_ENABLED=false' NEWSLETTER_ENABLED=true
+expect 'newsletter désactivée acceptée' 2 'Répertoire de verrou inutilisable' env_restore "NEWSLETTER_ENABLED='false'"
+expect 'newsletter absente acceptée' 2 'Répertoire de verrou inutilisable' env_restore 'SMTP_URL='
+expect 'newsletter vide acceptée' 2 'Répertoire de verrou inutilisable' env_restore 'NEWSLETTER_ENABLED='
+expect 'variable du shell désactivée acceptée' 2 'Répertoire de verrou inutilisable' \
+  env_restore 'NEWSLETTER_ENABLED=true' NEWSLETTER_ENABLED=false
+
 # --- Destination de sauvegarde. -----------------------------------------------------------------------------
 mkdir -m 700 "$work/prive"
 mkdir -m 755 "$work/ouvert"

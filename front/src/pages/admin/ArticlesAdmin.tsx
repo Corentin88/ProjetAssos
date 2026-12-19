@@ -1,5 +1,6 @@
 import { ArticleListVisual } from '../../components/content/ArticleListVisual'
 import { CarouselSelection } from '../../components/admin/CarouselSelection'
+import { PageTextsForm } from '../../components/admin/PageTextsForm'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Eye, FileText, Pencil, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
@@ -59,6 +60,7 @@ export function ArticlesAdmin() {
   )
 
   const [aCorbeille, setACorbeille] = useState<AdminArticleRow | null>(null)
+  const [presentationOuverte, setPresentationOuverte] = useState(false)
   const [aSupprimer, setASupprimer] = useState<AdminArticleRow | null>(null)
   const [aRestaurer, setARestaurer] = useState<AdminArticleRow | null>(null)
   const [aRetirer, setARetirer] = useState<AdminArticleRow | null>(null)
@@ -238,6 +240,22 @@ export function ArticlesAdmin() {
       {carrouselOuvert ? <CarouselSelection onClose={() => setCarrouselOuvert(false)} /> : null}
 
       <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
+        {/* Textes de la page publique, repliés : la liste des articles reste au premier plan.
+            Le formulaire n'est chargé qu'à l'ouverture. */}
+        <details className="mb-6 rounded-2xl border border-line bg-white" open={presentationOuverte}
+          onToggle={event => setPresentationOuverte(event.currentTarget.open)}>
+          <summary className="flex min-h-12 cursor-pointer items-center px-4 font-bold text-forest sm:px-6">
+            Présentation de la page Actualités
+          </summary>
+          {presentationOuverte && <div className="border-t border-line p-2 sm:p-4">
+            <PageTextsForm page="NEWS" description="Titre et introduction affichés en haut de la page publique des actualités."
+              labels={{
+                title: { label: 'Titre de la page' },
+                introduction: { label: 'Introduction', hint: 'Texte affiché sous le titre. Laissez vide pour ne pas afficher d’introduction.' },
+              }} />
+          </div>}
+        </details>
+
         {/* Onglets de statut */}
         <div role="group" aria-label="Articles par statut" className="flex flex-wrap gap-2">
           {onglets.map((o) => (
