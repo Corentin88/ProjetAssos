@@ -60,7 +60,7 @@ Volumes persistants :
 
 Les conteneurs tournent en lecture seule, sans capacité Linux (sauf `NET_BIND_SERVICE` pour Caddy), avec `no-new-privileges`. Leurs journaux sont limités à trois fichiers de 10 Mio par service.
 
-Le traitement de la newsletter (file PostgreSQL, synchronisation des contacts, Broadcasts) s’exécute dans `back` : aucun service supplémentaire.
+Le traitement de la newsletter (file PostgreSQL, récapitulatif hebdomadaire, synchronisation des contacts, Broadcasts) s’exécute dans `back` : aucun service ni tâche planifiée supplémentaire.
 
 **Jamais sur le serveur de production** : Mailpit, les comptes et données de test, Playwright et le projet Compose `projetassos-e2e`. Ils servent uniquement au développement et à la recette locale ou en CI. Ne jamais lancer `npm run env:*` du dossier `e2e/`, ni `docker compose --profile mail`, sur le serveur, et ne jamais transmettre `NEWSLETTER_SIMULATION` ou `RESEND_API_URL` à la production : `compose.production.yaml` ne les transmet pas.
 
@@ -98,7 +98,7 @@ Ce fichier n’est jamais versionné. Les secrets ne doivent apparaître ni dans
 | `APP_DB_PASSWORD` | Oui | Compte de l’API. Hexadécimal, 32 caractères au moins, différent du précédent. |
 | `AUTH_JWT_SECRET` | Oui | Signature des jetons d’accès. |
 | `SMTP_URL`, `MAIL_FROM` | Pour les courriels | Invitations, liens de sécurité, réponses au contact, confirmations d’abonnement. Requis pour inviter le premier administrateur. |
-| `NEWSLETTER_ENABLED`, `RESEND_*`, `NEWSLETTER_*` | Non | Annonces des nouveaux articles, voir [Courriels et newsletter](#courriels-et-newsletter-resend). Sans elles, aucune inscription n’est proposée. |
+| `NEWSLETTER_ENABLED`, `RESEND_*`, `NEWSLETTER_*` | Non | Envoi des nouvelles publications, voir [Courriels et newsletter](#courriels-et-newsletter-resend). Sans elles, aucune inscription n’est proposée. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Non | Connexion Google. |
 | `PDF_MAX_MIB` | Non | Taille maximale des PDF, de 1 à 50 Mio (20 par défaut). |
 | `EDGE_SUBNET`, `EDGE_IP_RANGE`, `EDGE_IP` | Non | Réseau entre Caddy et l’API (défaut `172.30.72.0/24`). |
@@ -132,7 +132,7 @@ Deux usages distincts, deux clés distinctes :
 | Usage | Service | Clé Resend | Variables |
 |---|---|---|---|
 | Courriels transactionnels : invitations, mots de passe, changement d’adresse, réponses au contact, confirmation d’abonnement | Resend SMTP | « Sending access » **limitée au domaine du CAPSC** | `SMTP_URL=smtps://resend:<clé>@smtp.resend.com:465`, `MAIL_FROM` |
-| Annonce de la première publication d’un article | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `NEWSLETTER_FROM_NAME`, `RESEND_WEBHOOK_SECRET` ; facultatives : `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` (24 par défaut, 1 à 168), `RESEND_DEDICATED_ACCOUNT` (`true` seulement pour un compte réservé au CAPSC) |
+| Envoi des nouvelles publications (récapitulatif hebdomadaire ou annonce de chaque première publication) | Resend Broadcasts | « Full access » réservée à ProjetAssos | `NEWSLETTER_ENABLED=true`, `RESEND_API_KEY`, `RESEND_SEGMENT_ID`, `RESEND_TOPIC_ID`, `NEWSLETTER_FROM_EMAIL`, `NEWSLETTER_FROM_NAME`, `RESEND_WEBHOOK_SECRET` ; facultatives : `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` (24 par défaut, 1 à 168), `RESEND_DEDICATED_ACCOUNT` (`true` seulement pour un compte réservé au CAPSC) |
 
 Le compte Resend peut être partagé avec un autre projet (portfolio) :
 
@@ -141,6 +141,14 @@ Le compte Resend peut être partagé avec un autre projet (portfolio) :
 - **Limites d’un compte partagé** : un contact appartient à tout le compte ; un désabonnement global, d’un projet ou de l’autre, bloque toutes les diffusions (l’abonné apparaît « Synchronisation en échec »). Les quotas (contacts marketing, courriels transactionnels quotidiens et mensuels) sont communs ; l’offre gratuite n’a qu’**un** point de réception de webhooks : s’il est déjà utilisé par l’autre projet, les désabonnements faits chez Resend restent respectés à l’envoi mais ne remontent pas dans l’administration.
 - **Contacts désinscrits** : retirés du segment et du Topic, jamais supprimés automatiquement. Nettoyage manuel dans le tableau de bord Resend, uniquement pour des contacts dont on est sûr qu’ils ne servent pas à l’autre projet.
 - **Consommation** : Administration → Newsletter → Configuration → « Vérifier auprès de Resend » (lecture ponctuelle de `GET /usage`, compteurs du compte entier).
+
+Paramètres d’envoi (Administration → Newsletter → Configuration → « Paramètres d’envoi », enregistrés en base, aucune variable d’environnement) :
+
+- **Récapitulatif hebdomadaire** (par défaut, samedi 10 h 00, heure de Paris, changements d’heure gérés) : un seul Broadcast par échéance réunit les articles dont la première publication précède l’échéance (un article publié à l’instant exact de l’échéance part la semaine suivante). Aucun courriel sans nouvel article. Un article retiré ou supprimé avant l’envoi est écarté.
+- **Un e-mail à chaque publication** : comportement de la V1.1 initiale.
+- **Serveur arrêté à l’échéance** : au redémarrage, un seul récapitulatif est créé pour l’échéance la plus récente si elle date de moins de `NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS` ; sinon l’échéance est sautée et ses articles, conservés, partent à l’échéance suivante. Jamais de série d’anciens récapitulatifs.
+- **Changement de paramètres** : aucun envoi rétroactif ni doublon. Les articles en attente rejoignent le prochain récapitulatif ; au passage à l’envoi à chaque publication, ils partent aussitôt dans un récapitulatif unique. Une annonce déjà engagée chez Resend (Broadcast créé) termine son traitement.
+- **Garanties** : verrou de ligne PostgreSQL sur les paramètres (un seul récapitulatif par échéance, même avec deux instances), réconciliation par le préfixe du nom du Broadcast (identifiant du récapitulatif) et relecture de son état avant tout envoi. Comme pour les annonces, un envoi « au plus une fois » n’est pas garanti par Resend : un résultat inconnu est marqué « À vérifier », jamais renvoyé à l’aveugle.
 
 Checklist d’activation (domaine définitif disponible). Rien n’est configuré chez Resend tant que le domaine définitif n’est pas choisi ; les points marqués « réel » ne peuvent être validés qu’avec le service réel et restent des réserves jusque-là.
 
@@ -154,7 +162,7 @@ Checklist d’activation (domaine définitif disponible). Rien n’est configur�
 - [ ] **Archives** : avant d’activer la newsletter, vérifier qu’aucune campagne n’est en attente (`SELECT status, count(*) FROM newsletter_campaigns GROUP BY status;` ne doit renvoyer aucune ligne `PENDING`, `SENDING` ou `UNCERTAIN`). Les archives Overblog sont importées déjà publiées : seule une première publication dans l’application crée une campagne, et ni la migration newsletter ni l’opération de signature n’en créent.
 - [ ] Administration → Newsletter → Configuration : état « Configuration Resend complète », vérification Resend réussie, quotas lus et suffisants pour le nombre d’abonnés (contacts marketing, envois quotidiens et mensuels du compte entier).
 - [ ] Test réel de réinitialisation du mot de passe avec une adresse de recette autorisée.
-- [ ] Test réel avec une adresse de recette : abonnement, confirmation, publication d’un article de test, réception, désabonnement par le lien du courriel, mise à jour de l’administration par le webhook ; vérifier le champ `topic_id` du Broadcast dans Resend.
+- [ ] Test réel avec une adresse de recette : abonnement, confirmation, publication d’un article de test, réception (en envoi à chaque publication, puis d’un récapitulatif hebdomadaire réglé sur une échéance proche), désabonnement par le lien du courriel, mise à jour de l’administration par le webhook ; vérifier le champ `topic_id` du Broadcast dans Resend.
 - [ ] Vérifier le rendu des courriels dans Gmail et Outlook (ordinateur et mobile), images bloquées comprises.
 - [ ] Délivrabilité réelle : dans les en-têtes d’un courriel reçu, SPF, DKIM et DMARC à `pass` ; courriel hors du dossier indésirables chez Gmail et Outlook.
 - [ ] Après la recette, désabonner et retirer du segment les adresses de recette.
@@ -164,10 +172,10 @@ Checklist d’activation (domaine définitif disponible). Rien n’est configur�
 `restore-neutralize.sql` ne traite pas les tables de la newsletter : les jetons de confirmation, l’état des abonnés et l’historique des campagnes reviennent tels qu’au moment de la sauvegarde. Procédure :
 
 1. Mettre `NEWSLETTER_ENABLED=false` dans `.env.production` **avant** de restaurer.
-2. Restaurer, puis démarrer l’API newsletter désactivée : les campagnes sans Broadcast passent « non envoyées » ; celles qui ont déjà un Broadcast sont seulement reportées.
+2. Restaurer, puis démarrer l’API newsletter désactivée : les campagnes sans Broadcast (annonces en attente du récapitulatif et récapitulatifs non engagés compris) passent « non envoyées » ; celles qui ont déjà un Broadcast sont seulement reportées. Aucun récapitulatif n’est créé tant que la newsletter est désactivée.
 3. Comparer la liste des Broadcasts Resend à l’historique des campagnes de l’administration.
 4. Comparer les contacts du segment « CAPSC – newsletter » aux abonnés actifs de la base, et désabonner depuis l’administration toute adresse désabonnée chez Resend depuis la sauvegarde.
-5. Réactiver la newsletter. À la reprise, l’état de chaque Broadcast existant est relu avant toute action : un Broadcast déjà envoyé est marqué « envoyé » sans nouvel envoi. Une annonce de plus de 24 heures (`NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS`) n’est jamais envoyée.
+5. Réactiver la newsletter. À la reprise, l’état de chaque Broadcast existant est relu avant toute action : un Broadcast déjà envoyé est marqué « envoyé » sans nouvel envoi. Une annonce ou un récapitulatif de plus de 24 heures (`NEWSLETTER_CAMPAIGN_MAX_AGE_HOURS`) n’est jamais envoyé ; une échéance hebdomadaire plus ancienne que ce délai n’est jamais rattrapée. Les annonces rattachées à un récapitulatif (« regroupées ») ne sont jamais renvoyées isolément.
 
 La comparaison des étapes 3 et 4 est manuelle : aucune commande de réconciliation n’est fournie.
 

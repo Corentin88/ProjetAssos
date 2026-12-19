@@ -28,7 +28,7 @@ Ce document s’adresse aux développeurs qui installent, font évoluer ou maint
 ### Principales fonctionnalités
 
 - **Espace public** — accueil avec bannière, présentation de l’association, formulaire de contact, actualités avec recherche, filtres et pagination, lecture des commentaires. Les articles et la page « L’association » sont composés des mêmes blocs : texte, images, carrousels, cartes et randonnées (tracés GPX), PDF, documents bureautiques et vidéos.
-- **Newsletter** — abonnement public avec double confirmation par courriel, case facultative à l’inscription, gestion depuis le compte ; un courriel (Resend Broadcasts) annonce chaque première publication d’un article.
+- **Newsletter** — abonnement public avec double confirmation par courriel, case facultative à l’inscription, gestion depuis le compte ; les nouvelles publications sont envoyées par Resend Broadcasts, dans un récapitulatif hebdomadaire (par défaut le samedi à 10 h, heure de Paris) ou à chaque première publication, au choix de l’administration.
 - **Espace compte** — profil et avatar, commentaires et réponses, notifications, newsletter, gestion des sessions et de la sécurité du compte. Les profils des membres et les téléchargements GPX nécessitent une connexion.
 - **Administration** — éditeur d’articles par blocs, publication immédiate ou programmée, corbeille, signature institutionnelle « CAPSC d’Arches », catégories, médiathèque, éditeur de la page « L’association », textes des pages publiques, comptes, modération des commentaires, messages de contact, newsletter, décorations saisonnières et statistiques d’audience (avec consentement).
 - **Application installable (PWA)** — page de secours hors connexion pour les pages publiques et mises à jour proposées à l’utilisateur.
@@ -373,7 +373,7 @@ npm test                          # seed déterministe puis toute la recette
 | `npm run env:stop` | Arrêt, volumes conservés |
 | `npm run env:reset` | Suppression des volumes E2E, reconstruction d’une base vierge et seed |
 | `npm run env:clean` | Suppression des conteneurs, volumes et images du seul projet E2E |
-| `npm run env:mail-preview` | Dépose un exemplaire de chaque courriel dans le Mailpit de recette, pour contrôle visuel |
+| `npm run env:mail-preview` | Dépose un exemplaire de chaque courriel dans le Mailpit de recette, pour contrôle visuel (dont les récapitulatifs d’un et de plusieurs articles, avec et sans images) |
 
 Le site de recette est servi sur `https://localhost:18443` avec un certificat local de Caddy, et Mailpit sur `http://127.0.0.1:18025`. La newsletter y est simulée. Les tests s’exécutent séquentiellement, avec un seul worker, pour respecter les quotas de requêtes de l’API.
 
@@ -417,7 +417,7 @@ Résumé des mécanismes implémentés.
 - **Workers isolés** — aucun réseau, aucun accès aux médias, à la base ou aux secrets. Système de fichiers en lecture seule et ressources limitées.
 - **Médias** — fichiers servis uniquement par l’API, après contrôle des droits (GPX et profils réservés aux comptes connectés). Formats et contenus validés à l’import, refus des liens symboliques, tailles d’envoi bornées par Caddy et par l’API. Les documents ne font l’objet d’aucune analyse antivirus.
 - **En-têtes HTTP** — Caddy applique CSP, HSTS, `X-Frame-Options` et `X-Content-Type-Options`.
-- **Newsletter** — double confirmation, réponse publique identique quel que soit l’état de l’adresse, webhooks Resend vérifiés par signature (format Svix, 5 minutes de tolérance, identifiants déjà reçus ignorés), aucune annonce envoyée deux fois ni de façon rétroactive.
+- **Newsletter** — double confirmation, réponse publique identique quel que soit l’état de l’adresse, webhooks Resend vérifiés par signature (format Svix, 5 minutes de tolérance, identifiants déjà reçus ignorés), aucune annonce ni aucun récapitulatif envoyé deux fois ou de façon rétroactive.
 - **Courriels** — gabarit HTML commun sans script, pixel de suivi ni pièce jointe ; adresses des domaines réservés aux tests jamais confiées à un relais réel.
 - **Base de données** — en production, l’API utilise un compte sans droit de modifier la structure. Les migrations utilisent un compte distinct.
 - **Secrets** — uniquement dans `.env` (développement) ou `.env.production` (mode `0600`), exclus de Git. La CI génère des identifiants temporaires masqués dans les journaux ; les tests génèrent les leurs à l’exécution. La détection de secrets n’est ni désactivée ni contournée par des exclusions de fichiers de test.
