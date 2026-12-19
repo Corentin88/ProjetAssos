@@ -17,7 +17,8 @@ const isolatedUrl = process.env.PROJETASSOS_NOTIFICATIONS_TEST_DATABASE_URL;
 const apiPrefix = '/api/v1';
 const notifications = `${apiPrefix}/me/notifications`;
 const bearer = { type: 'bearer' as const };
-const password = 'Mot de passe de recette 2026';
+// Mot de passe de recette généré à chaque exécution : aucune valeur figée dans le dépôt.
+const password = randomBytes(24).toString('base64url');
 
 type Notification = { id: string; userId: string; type: string; titre: string; texte: string; lue: boolean; link?: string };
 type NotificationType = 'REPLY' | 'ACCOUNT' | 'MODERATION' | 'INTERACTION';

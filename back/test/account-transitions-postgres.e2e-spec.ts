@@ -19,7 +19,8 @@ const users = '/api/v1/users';
 const profile = '/api/v1/profiles/me';
 const frontOrigin = 'http://localhost:5173';
 const apiOrigin = 'http://localhost:3000';
-const password = 'Mot de passe de recette 2026';
+// Mot de passe de recette généré à chaque exécution : aucune valeur figée dans le dépôt.
+const password = randomBytes(24).toString('base64url');
 const trustProxyIp = '127.0.0.1';
 const mailbox = () => `${randomUUID()}@example.test`;
 type Session = { access: string; cookie: string };
@@ -278,7 +279,7 @@ describe.skipIf(!isolatedUrl)('Inscription et transitions de comptes sur Postgre
     await api().post(`${auth}/email/confirm`).send({ token }).expect(204);
     expect((await get(profile, before).expect(200)).body.email).toBe(otherEmail);
     await login(oldEmail).expect(401);
-    const newPassword = 'Mot de passe suivant 2026';
+    const newPassword = randomBytes(24).toString('base64url');
     await api().post(`${auth}/password/change`).auth(before.access, bearer)
       .send({ currentPassword: password, password: newPassword, passwordConfirmation: newPassword }).expect(204);
     await assertRevoked(before);

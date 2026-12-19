@@ -85,7 +85,7 @@ describe.skipIf(!isolatedUrl)('Récupération avec PostgreSQL isolé et SMTP sim
     const mail = sendMail.mock.calls.find(([message]) => message.to === user.email)?.[0];
     const token = /[?]token=([\w-]+)/.exec(mail?.text ?? '')?.[1];
     expect(token).toBeTruthy();
-    const password = 'Mot de passe de recette 2026';
+    const password = randomBytes(24).toString('base64url');
     await request(app.getHttpServer()).post('/api/v1/auth/password/reset')
       .send({ token, password, passwordConfirmation: password }).expect(204);
     expect((await links(user.id))[0].consumedAt).toBeInstanceOf(Date);
