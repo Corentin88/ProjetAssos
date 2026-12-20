@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useToast } from '../hooks/useToast'
-import type { Article, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder } from '../types'
+import type { Article, Category, CategoryNavigationGroup, CategoryVisual, LibraryDocument, LibraryImage, LibraryPdf, Media, MediaFolder, MediaReplacementPlan } from '../types'
 import type { CategoryArrangement } from './categoryOrganization'
 import { ApiError, authErrorMessage, protectedRequest } from './auth'
 import { invalidatePublicContent } from './publicContent'
@@ -180,6 +180,17 @@ export function replaceMedia(id: string, image: File) {
   const form = new FormData()
   form.set('image', image)
   return mutate(`/media/${id}/replace`, 'POST', form, imageTransferTimeoutMs)
+}
+
+/** Aperçu des références remplaçables et protégées avant un remplacement par une image existante. */
+export function mediaReplacementPlan(id: string, targetId: string) {
+  return protectedRequest<MediaReplacementPlan>(`/admin/content/media/${id}/replacement?target=${encodeURIComponent(targetId)}`)
+}
+
+/** Remplacement global confirmé : `expectedReferences` reprend le nombre affiché dans l'aperçu. */
+export function replaceMediaWithExisting(id: string, targetId: string, expectedReferences: number) {
+  return mutate<{ replaced: number; protectedCount: number }>(`/media/${id}/replace-with`, 'POST',
+    { targetId, expectedReferences, confirmed: true })
 }
 
 export function saveMediaMetadata(id: string, nom: string, alt: string, decorative?: boolean) {

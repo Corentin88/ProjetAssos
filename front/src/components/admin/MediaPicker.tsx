@@ -22,6 +22,10 @@ type Options = {
   onClose: () => void
   titre?: string
   selectionActive?: string | null
+  /** Média exclu des résultats (remplacement d'une image par une autre). */
+  excludeId?: string
+  /** false : médiathèque seule, sans onglet d'import (choix d'une image existante). */
+  importable?: boolean
 } & PickerSelection
 
 type Tab = 'library' | 'import'
@@ -40,7 +44,7 @@ export function MediaPicker(props: Options) {
 function PickerContent(props: Options) {
   const { onClose, selectionActive, titre = 'Choisir une image', type = 'IMAGE' } = props
   const id = useId()
-  const library = useMediaLibrary(type, true)
+  const library = useMediaLibrary(type, true, props.excludeId)
   const [tab, setTab] = useState<Tab>('library')
   const [choices, setChoices] = useState<LibraryItem[]>([])
   const [importing, setImporting] = useState(false)
@@ -51,6 +55,7 @@ function PickerContent(props: Options) {
   const locked = busy || importing
 
   function compatible(item: LibraryItem) {
+    if (item.id === props.excludeId) return false
     if (type === 'DOCUMENT') return item.type === 'DOCUMENT' && !item.blocked
     if (type === 'VISUAL') return item.type === 'IMAGE' || item.type === 'PDF'
     return item.type === type
@@ -122,23 +127,24 @@ function PickerContent(props: Options) {
     <Button variant="blanc" onClick={onClose} disabled={locked}>Annuler</Button>
     <Button disabled={locked || !count} onClick={() => void confirm()}>{confirmLabel}</Button>
   </>}>
-    <div role="tablist" aria-label="Source des médias" className="flex shrink-0 gap-1 border-b border-line" onKeyDown={onTabKey}>
+    {props.importable !== false && <div role="tablist" aria-label="Source des médias" className="flex shrink-0 gap-1 border-b border-line" onKeyDown={onTabKey}>
       {(['library', 'import'] as const).map(value => <button key={value} type="button" role="tab" id={`${id}-${value}-tab`}
         aria-selected={tab === value} aria-controls={`${id}-${value}`} tabIndex={tab === value ? 0 : -1}
         className={tabClass(value)} onClick={() => setTab(value)}>
         {value === 'library' ? 'Médiathèque' : 'Importer'}
       </button>)}
-    </div>
+    </div>}
     {error && <div className="mt-3"><Alert kind="erreur" title="Sélection indisponible">{error}</Alert></div>}
     {/* Les deux panneaux restent montés : changer d'onglet ne perd ni la recherche ni les fichiers en attente. */}
-    <div role="tabpanel" id={`${id}-library`} aria-labelledby={`${id}-library-tab`} hidden={tab !== 'library'}
+    <div role={props.importable === false ? undefined : 'tabpanel'} id={`${id}-library`}
+      aria-labelledby={props.importable === false ? undefined : `${id}-library-tab`} hidden={tab !== 'library'}
       className="mt-3 min-h-0 flex-1 flex-col [&:not([hidden])]:flex">
       <MediaLibrary library={library} variant="picker" activeId={props.multiple ? undefined : choices[0]?.id ?? selectionActive ?? undefined}
         selected={props.multiple ? selected : undefined} onOpen={toggle}
         itemDisabled={item => busy || !compatible(item)
           || Boolean(props.multiple && (props.excludedIds.includes(item.id) || (remaining <= 0 && !selected.has(item.id))))} />
     </div>
-    <div role="tabpanel" id={`${id}-import`} aria-labelledby={`${id}-import-tab`} hidden={tab !== 'import'}
+    {props.importable !== false && <div role="tabpanel" id={`${id}-import`} aria-labelledby={`${id}-import-tab`} hidden={tab !== 'import'}
       className="mt-3 min-h-0 flex-1 flex-col gap-3 [&:not([hidden])]:flex">
       {remaining <= 0 && <Alert kind="info" title="Sélection complète">
         Ce bloc accepte {props.multiple ? props.limit : 1} média{props.multiple && props.limit > 1 ? 's' : ''} au plus. Retirez un média de la sélection pour en importer un autre.
@@ -151,6 +157,6 @@ function PickerContent(props: Options) {
           await library.results.refresh()
           if (complete) setTab('library')
         }} />
-    </div>
+    </div>}
   </Modal>
 }
