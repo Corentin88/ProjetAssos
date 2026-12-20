@@ -1,5 +1,5 @@
 import type { Article, Block, Media } from '../types'
-import { db, publicContent, publicMedia, recalledMedia } from './contentStore'
+import { db, publicMedia, recalledMedia } from './contentStore'
 
 // ------------------------------------------------------------
 // Sélecteurs de lecture (helpers réutilisables). La recherche, les filtres et le tri des articles
@@ -26,16 +26,16 @@ export function getMedia(id: string | null | undefined): Media | undefined {
 
 /** Visuel d'un article : couverture choisie > première image de l'article >
  *  visuel par défaut (§22) */
-export function resolveArticleCover(
-  coverMediaId: string | null,
-  blocks: Block[],
-  defaultCoverId = publicContent.defaultArticleCoverId,
-) {
-  const articleMedia = getMedia(coverMediaId) ?? getMedia(firstArticleImage(blocks))
-  if (articleMedia) return { media: articleMedia, isDefaultCover: false }
-
-  const media = getMedia(defaultCoverId)
-  return { media, isDefaultCover: Boolean(media) }
+/**
+ * Couverture de la page détaillée (règle de présentation, rien n'est enregistré) : seule la couverture
+ * choisie manuellement est affichée, sauf si elle est aussi la première image du contenu (comparaison des
+ * identifiants de médias), pour ne pas la montrer deux fois. Sans couverture, aucune image n'est ajoutée :
+ * les images du contenu s'affichent dans leurs blocs. Une couverture indisponible n'est pas affichée.
+ * Les cartes d'articles suivent leur propre ordre de repli (resolveArticleListCover).
+ */
+export function resolveArticleCover(coverMediaId: string | null, blocks: Block[]) {
+  const cover = getMedia(coverMediaId)
+  return cover && cover.id !== firstArticleImage(blocks) ? cover : undefined
 }
 
 export function firstArticleImage(blocks: Block[]) {
