@@ -74,9 +74,11 @@ export function NewsletterSignup({ variant = 'clair', title = 'Newsletter' }: { 
         {sombre ? <>{NEWSLETTER_INVITATION_COURTE} {NEWSLETTER_DESABONNEMENT}</> : NEWSLETTER_INVITATION}{' '}
         <NewsletterPrivacyLink className={sombre ? 'text-white' : 'font-bold text-forest'} />
       </p>
+      {/* Champ et bouton de même hauteur, alignés sur leur bord inférieur (l'étiquette reste au-dessus du champ) ;
+          les messages sont hors du formulaire et ne décalent pas l'alignement. */}
       <form onSubmit={soumettre} noValidate aria-label={title} className={sombre
         ? 'mt-3 flex flex-wrap items-end gap-2'
-        : 'mt-4 flex flex-col gap-3 sm:flex-row sm:items-start'}>
+        : 'mt-4 flex flex-col gap-3 sm:flex-row sm:items-end'}>
         <div className={sombre ? 'min-w-0 flex-[1_1_12rem]' : 'flex-1'}>
           <label htmlFor={champ} className={`mb-1 block font-bold ${sombre ? 'text-white' : ''}`}>Votre adresse e-mail</label>
           <input
@@ -92,15 +94,15 @@ export function NewsletterSignup({ variant = 'clair', title = 'Newsletter' }: { 
             }}
             aria-invalid={erreur ? true : undefined}
             aria-describedby={`${id}-aide${erreur ? ` ${id}-erreur` : ''}`}
-            className={`w-full rounded-xl border bg-white px-4 text-[1.0625rem] text-bark ${sombre ? 'min-h-[44px] py-2' : 'min-h-[48px] py-3'} ${erreur ? 'border-brique' : 'border-controle focus:border-forest'}`}
+            className={`block w-full rounded-xl border bg-white px-4 py-0 text-[1.0625rem] text-bark ${sombre ? 'h-11' : 'h-12'} ${erreur ? 'border-brique' : 'border-controle focus:border-forest'}`}
           />
         </div>
         <button
           type="submit"
           disabled={enCours}
-          className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 font-bold disabled:opacity-60 ${sombre
-            ? 'min-h-[44px] shrink-0 border border-white/60 bg-forest text-white hover:bg-forest-light'
-            : 'min-h-[48px] bg-forest text-white hover:bg-forest-light sm:mt-7'}`}
+          className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-5 font-bold disabled:opacity-60 ${sombre
+            ? 'h-11 border border-white/60 bg-forest text-white hover:bg-forest-light'
+            : 'h-12 bg-forest text-white hover:bg-forest-light'}`}
         >
           <Send aria-hidden="true" className="h-5 w-5" />
           {enCours ? 'Envoi…' : 'M’abonner'}
