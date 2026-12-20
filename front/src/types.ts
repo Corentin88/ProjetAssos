@@ -313,7 +313,6 @@ export interface Media {
   largeur: number
   hauteur: number
   createdAt: string
-  usage?: { articles: string[]; avatars: number; association: boolean }
 }
 
 interface LibraryItemFields {
@@ -335,7 +334,32 @@ export type LibraryItem = LibraryImage | LibraryPdf | LibraryGpx | LibraryDocume
 export type LibraryDetails = LibraryItem & {
   categorieIds: string[]
   tagIds: string[]
-  usage: { articles: string[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[]; categoryDefaultCovers?: string[] }
+  usage: { articles: MediaArticleUsage[]; avatars: number; association: boolean; homeBanner?: boolean; defaultArticleCover?: boolean; trails: number; categoryVisuals?: string[]; categoryDefaultCovers?: string[] }
+}
+
+/** Article utilisant un média : une entrée par article, quels que soient le nombre de blocs et de versions. */
+export interface MediaArticleUsage {
+  id: string
+  titre: string
+  statut: 'brouillon' | 'programme' | 'publie' | 'corbeille'
+  versions: ('travail' | 'publiee')[]
+  /** L'article a une version de travail en plus de sa version publiée. */
+  brouillonEnCours: boolean
+}
+
+/** Aperçu d'un remplacement global par une image existante (GET /media/:id/replacement). */
+export interface MediaReplacementPlan {
+  replaceable: {
+    articles: { id: string; titre: string; statut: MediaArticleUsage['statut']; versions: MediaArticleUsage['versions']; references: number }[]
+    association: number
+    categoryVisuals: string[]
+    categoryDefaultCovers: string[]
+    homeBanner: number
+    defaultArticleCover: boolean
+  }
+  protected: { trashedArticles: { id: string; titre: string }[]; avatars: number; homeBannerDuplicate: boolean }
+  replaceableCount: number
+  protectedCount: number
 }
 
 export interface MediaFolder {

@@ -1,5 +1,4 @@
 import { ContentImage } from '../../components/content/ContentImage'
-import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -852,7 +851,8 @@ export function ArticlePreview() {
   if (!article) return <ArticleIntrouvable />
 
   const blocks = article.blocks
-  const { media: cover, isDefaultCover } = resolveArticleCover(article.coverMediaId, blocks, db.defaultArticleCoverId)
+  // Même règle que la page publique : couverture manuelle seulement, jamais répétée en tête du contenu.
+  const cover = resolveArticleCover(article.coverMediaId, blocks)
 
   return (
     <div>
@@ -890,15 +890,11 @@ export function ArticlePreview() {
         </div>
         <h1 className="mt-4 text-forest">{article.titre}</h1>
         <p className="mt-2 text-sm text-mist"><time dateTime={articleDate(article)}>{formatArticleDate(articleDate(article))}</time></p>
-        {cover ? (
-          <ContentImage
-            src={mediaUrl(cover.file)}
-            alt={cover.alt}
-            matchBackground={isDefaultCover}
-            className={`mt-6 w-full rounded-2xl border border-line ${isDefaultCover ? 'h-[clamp(11rem,55vw,18rem)]' : 'aspect-[16/8]'}
-              ${cover.fromPdf || isDefaultCover ? 'bg-sand object-contain' : 'object-cover'}`}
-          />
-        ) : <NeutralArticleVisual className="mt-6 h-24 w-full rounded-2xl border border-line sm:h-32" />}
+        {cover && <ContentImage
+          src={mediaUrl(cover.file)}
+          alt={cover.alt}
+          className={`mt-6 aspect-[16/8] w-full rounded-2xl border border-line ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
+        />}
         <div className="mt-8 rounded-2xl border border-line bg-white p-6 md:p-10">
           <div className="block-content">
             {blocks.length === 0 ? (

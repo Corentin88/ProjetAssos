@@ -4,7 +4,7 @@ import { Test } from '@nestjs/testing';
 import pg from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { RuntimeConfig } from '../src/config/runtime.module.js';
 import { ArticlesService } from '../src/content/articles.service.js';
@@ -617,6 +617,20 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
       return article;
     }
     const hoursBefore = (hours: number, from = slot) => new Date(from.getTime() - hours * 3_600_000);
+    /**
+     * Exécute un passage du worker à l'instant simulé du scénario. `processCampaigns` juge le délai
+     * maximal d'envoi d'après l'horloge réelle (`Date.now()`) : sans cela, une annonce datée par rapport
+     * à l'échéance fixe deviendrait « expirée » dès que la date réelle dépasse cette échéance de 24 h.
+     * Seul `Date` est simulé (minuteries réelles) ; PostgreSQL garde son horloge (baux, `next_attempt_at`).
+     */
+    async function workerAt<T>(instant: Date, pass: () => Promise<T>) {
+      vi.useFakeTimers({ toFake: ['Date'], now: instant });
+      try {
+        return await pass();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
 
     it('réglages par défaut, réservés aux administrateurs, validés et journalisés', async () => {
       await prisma.newsletterSettings.deleteMany();
@@ -912,7 +926,8 @@ describe.skipIf(!isolatedUrl)('Newsletter sur PostgreSQL isolé', () => {
       // Le passage en cours se termine : Broadcast créé et enregistré, puis envoyé par le passage suivant.
       const id = await provider.createBroadcast({ name: `${inFlight.id} · En cours`, subject: 's', html: 'h', text: 't' });
       await prisma.newsletterCampaign.updateMany({ where: { articleId: inFlight.id }, data: { status: 'SENDING', broadcastId: id, attempts: 1, lockedAt: null } });
-      await worker.processCampaigns(true);
+      // Passage suivant juste après l'échéance : l'annonce (créée 5 h avant) est dans le délai maximal d'envoi.
+      await workerAt(afterSlot, () => worker.processCampaigns(true));
       expect(await prisma.newsletterCampaign.findUnique({ where: { articleId: inFlight.id } })).toMatchObject({ status: 'SENT', broadcastId: id });
       // Échéance suivante : l'annonce déjà engagée n'entre jamais dans un récapitulatif.
       await worker.planDigest(new Date(nextDigestSlot(slot, { weekday: 6, sendMinute: 600 }).getTime() + 1000));

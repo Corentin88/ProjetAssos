@@ -24,7 +24,6 @@ import { ArticleNavigation, scrollToArticleAnchor } from '../../components/conte
 import { ArticleSuggestions } from '../../components/content/ArticleSuggestions'
 import { siteName } from '../../lib/siteIdentity'
 import { BlockRenderer } from '../../components/content/BlockRenderer'
-import { NeutralArticleVisual } from '../../components/content/NeutralArticleVisual'
 import { TrailDetails } from '../../components/content/TrailDetails'
 import { CommentsSection } from '../../components/content/Comments'
 import { Alert } from '../../components/ui/feedback'
@@ -94,7 +93,7 @@ export function ArticleDetail() {
     return detail.error ? <ContentUnavailable retry={detail.retry} /> : <ContentLoading label="Chargement de l’article…" />
   }
 
-  const { media: cover, isDefaultCover } = resolveArticleCover(article.coverMediaId, publicBlocks(article))
+  const cover = resolveArticleCover(article.coverMediaId, publicBlocks(article))
   const auteur = article.auteurId ? { id: article.auteurId } : undefined
   const compteActif = sessionUser?.statut === 'actif'
   const nbCommentaires = thread.data?.filter(comment => !isDeletedComment(comment)).length ?? 0
@@ -170,21 +169,18 @@ export function ArticleDetail() {
         </div>
       </header>
 
-      <div className="relative mt-5 flex flex-col rounded-2xl">
-        {/* Couverture : souvent l'élément le plus grand de la page (LCP), chargée immédiatement et en priorité. */}
-        {cover ? (
-          <PausableContentImage
-            {...responsiveImage(cover, imageSizes.couverture)}
-            fetchPriority="high"
-            alt={cover.alt}
-            animated={cover.animated}
-            matchBackground={isDefaultCover}
-            className={`w-full rounded-2xl border border-line ${isDefaultCover ? 'h-[clamp(11rem,55vw,18rem)]' : 'aspect-video sm:aspect-[2/1]'}
-              ${cover.fromPdf || isDefaultCover ? 'bg-sand object-contain' : 'object-cover'}`}
-          />
-        ) : <NeutralArticleVisual className="h-24 w-full rounded-2xl border border-line sm:h-32" />}
+      {/* Couverture manuelle uniquement (voir resolveArticleCover) : souvent l'élément le plus grand de la page
+          (LCP), chargée immédiatement et en priorité. Sans couverture, le contenu suit directement l'en-tête. */}
+      {cover && <div className="relative mt-5 flex flex-col rounded-2xl">
+        <PausableContentImage
+          {...responsiveImage(cover, imageSizes.couverture)}
+          fetchPriority="high"
+          alt={cover.alt}
+          animated={cover.animated}
+          className={`aspect-video w-full rounded-2xl border border-line sm:aspect-[2/1] ${cover.fromPdf ? 'bg-sand object-contain' : 'object-cover'}`}
+        />
         <DecorationFrame variant="featured" index={article.id.charCodeAt(article.id.length - 1)} />
-      </div>
+      </div>}
 
       <div className="mt-5 rounded-2xl border border-line bg-white p-4 sm:p-7 md:p-9">
         <BlockRenderer blocks={publicBlocks(article)} contentPath={`/articles/${article.id}`} />

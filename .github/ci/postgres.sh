@@ -84,6 +84,7 @@ newsletter-postgres NEWSLETTER projetassos_newsletter_test
 contact-reply-postgres CONTACT_REPLY projetassos_contact_reply_test
 decorations-postgres DECORATIONS projetassos_decorations_test
 media-names-postgres MEDIA_NAMES projetassos_media_names_test
+media-replace-postgres MEDIA_REPLACE projetassos_media_replace_test
 notifications-postgres NOTIFICATIONS projetassos_notifications_test
 password-reset-postgres PASSWORD_RESET projetassos_password_reset_test
 pdf-postgres PDF projetassos_pdf_diagnostic

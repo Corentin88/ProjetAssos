@@ -83,11 +83,36 @@ const adminUsed = {
 const pdfLibrary = { type: 'PDF', path: { startsWith: 'content/' } } satisfies Prisma.MediaWhereInput;
 const libraryByType = { IMAGE: { ...library, previewOfId: null }, GPX: gpxLibrary, PDF: pdfLibrary, DOCUMENT: documentMediaLibrary };
 export const libraryTypes = Object.values(libraryByType);
+// Version, titre et statut de l'article : la médiathèque liste chaque article une fois, avec un lien vers son éditeur.
+const usageVersion = {
+  select: { articleId: true, title: true, kind: true, article: { select: { status: true, _count: { select: { versions: true } } } } },
+} as const;
 const articleUsage = {
-  articleCovers: { select: { articleId: true, title: true } },
-  articleBlocks: { select: { version: { select: { articleId: true, title: true } } } },
-  articleBlockImages: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } },
+  articleCovers: usageVersion,
+  articleBlocks: { select: { version: usageVersion } },
+  articleBlockImages: { select: { block: { select: { version: usageVersion } } } },
 } satisfies Prisma.MediaInclude;
+const articleStatusLabels = { DRAFT: 'brouillon', SCHEDULED: 'programme', PUBLISHED: 'publie', TRASHED: 'corbeille' } as const;
+type UsageVersion = Prisma.ArticleVersionGetPayload<typeof usageVersion>;
+
+/**
+ * Articles utilisant un média, une entrée par article même si plusieurs blocs ou ses deux versions le
+ * référencent. Le titre de la version de travail est prioritaire (celui que montre l'éditeur).
+ */
+function usageArticles(versions: UsageVersion[]) {
+  // `brouillonEnCours` : l'article a deux versions ; une référence de la seule version publiée disparaîtra
+  // à la prochaine publication et n'est pas modifiable dans l'éditeur (qui montre la version de travail).
+  const articles = new Map<string, { id: string; titre: string; statut: string; versions: ('travail' | 'publiee')[]; brouillonEnCours: boolean }>();
+  for (const version of [...versions].sort((a, b) => Number(b.kind === 'WORKING') - Number(a.kind === 'WORKING'))) {
+    const entry = articles.get(version.articleId)
+      ?? { id: version.articleId, titre: version.title, statut: articleStatusLabels[version.article.status], versions: [],
+        brouillonEnCours: version.article._count.versions > 1 };
+    const kind = version.kind === 'WORKING' ? 'travail' : 'publiee';
+    if (!entry.versions.includes(kind)) entry.versions.push(kind);
+    articles.set(version.articleId, entry);
+  }
+  return [...articles.values()].sort((a, b) => a.titre.localeCompare(b.titre, 'fr') || a.id.localeCompare(b.id));
+}
 type LibraryMedia = Omit<Media, 'gpxElevations'> & { document?: Pick<DocumentMedia, 'extension' | 'previewStatus' | 'blockedAt'> | null };
 const pageSize = 24;
 // Miniatures récemment générées, réutilisées tant que la version du média (updatedAt) ne change pas.
@@ -162,6 +187,7 @@ export class MediaService {
         ] }] : []),
         ...(query.category ? [{ categories: { some: { id: query.category } } }] : []),
         ...(query.tag ? [{ tags: { some: { id: query.tag } } }] : []),
+        ...(query.exclude ? [{ id: { not: query.exclude } }] : []),
         ...(query.folder
           ? [{ folderId: query.folder === 'unfiled' ? null : query.folder }]
           : []),
@@ -199,7 +225,7 @@ export class MediaService {
       omit: { gpxElevations: true },
       include: {
         document: { select: { extension: true, previewStatus: true, blockedAt: true,
-          blocks: { select: { block: { select: { version: { select: { articleId: true, title: true } } } } } },
+          blocks: { select: { block: { select: { version: usageVersion } } } },
           _count: { select: { associationBlocks: true } } } },
         categories: { select: { id: true } },
         tags: { select: { id: true } },
@@ -235,11 +261,7 @@ export class MediaService {
       largeur: size?.width ?? 0,
       hauteur: size?.height ?? 0,
       usage: {
-        articles: [
-          ...new Map(
-            versions.map((version) => [version.articleId, version.title]),
-          ).values(),
-        ],
+        articles: usageArticles(versions),
         avatars: item._count.profiles + (item.preview?._count.profiles ?? 0),
         association,
         homeBanner: Boolean(item._count.homeBannerImages),

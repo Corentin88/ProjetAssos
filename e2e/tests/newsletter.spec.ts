@@ -117,6 +117,26 @@ test.describe('Newsletter', () => {
     await expect(main.getByText('Désabonné', { exact: true })).toBeVisible();
     await expect(main.getByRole('button', { name: 'M’abonner' })).toBeVisible();
   });
+  test('champ et bouton alignés dans les deux formulaires, y compris avec un message d’erreur', async ({ page }) => {
+    await page.goto('/#/');
+    for (const region of [page.getByRole('main').getByRole('region', { name: 'Recevoir les nouvelles publications' }),
+      page.getByRole('contentinfo').getByRole('region', { name: 'Newsletter' })]) {
+      await region.scrollIntoViewIfNeeded();
+      const field = region.getByRole('textbox', { name: 'Votre adresse e-mail' });
+      const button = region.getByRole('button', { name: 'M’abonner' });
+      for (const state of ['initial', 'erreur']) {
+        if (state === 'erreur') {
+          await field.fill('pas-une-adresse');
+          await button.click();
+          await expect(region.getByRole('alert')).toBeVisible();
+        }
+        const [input, action] = [(await field.boundingBox())!, (await button.boundingBox())!];
+        // Même hauteur et même ligne de base (écart d'un pixel toléré pour l'arrondi).
+        expect(Math.abs(input.height - action.height), state).toBeLessThanOrEqual(1);
+        expect(Math.abs(input.y + input.height - (action.y + action.height)), state).toBeLessThanOrEqual(1);
+      }
+    }
+  });
   test('formulaires lisibles sur mobile, sans défilement horizontal @mobile', async ({ page }, testInfo) => {
     await page.goto('/#/');
     // Audit en haut de page, comme la recette d'accessibilité : après défilement, l'en-tête collant

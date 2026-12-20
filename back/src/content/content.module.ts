@@ -9,6 +9,7 @@ import { ClassificationService } from './classification.service.js';
 import { ContentSnapshotService } from './content-snapshot.service.js';
 import { DocumentsService } from './documents.service.js';
 import { MediaService } from './media.service.js';
+import { MediaReplacementService } from './media-replacement.js';
 import { PageTextsController, PageTextsService } from './page-texts.js';
 import { PublicArticlesService } from './public-articles.service.js';
 import { PublicContentController } from './public-content.controller.js';
@@ -27,6 +28,7 @@ import { TrailsService } from './trails.js';
   providers: [
     ArticlesService,
     MediaService,
+    MediaReplacementService,
     TrailsService,
     ClassificationService,
     DocumentsService,

@@ -791,7 +791,7 @@ export const routeDocs: Record<string, RouteDoc> = {
   AdminMediaController_browseMedia: {
     tag: 'Médiathèque',
     summary: 'Parcourir la médiathèque',
-    description: 'Filtres par dossier, type, recherche et pagination.',
+    description: 'Filtres par dossier, type, recherche, média exclu (`exclude`) et pagination.',
     ok: json('Page de médias.', {
       type: 'object',
       required: ['total', 'pageSize', 'pdfMaxBytes', 'items'],
@@ -842,7 +842,7 @@ export const routeDocs: Record<string, RouteDoc> = {
     tag: 'Médiathèque',
     summary: 'Détail d’un média',
     params: { id: uuidOf('du média') },
-    ok: json('Métadonnées et usages du média.'),
+    ok: json('Métadonnées et usages du média ; `usage.articles` : une entrée par article (identifiant, titre, statut, versions concernées).'),
     errors: { 404: 'Média introuvable.' },
   },
   AdminMediaController_thumbnail: {
@@ -889,6 +889,35 @@ export const routeDocs: Record<string, RouteDoc> = {
       404: 'Média introuvable.',
       415: 'Format d’image non pris en charge.',
       422: 'Image illisible ou hors limites (dimensions, animation).',
+    },
+  },
+  AdminMediaController_replacementPlan: {
+    tag: 'Médiathèque',
+    summary: 'Aperçu du remplacement d’une image par une image existante',
+    description:
+      'Inventaire des références de l’image : remplaçables (versions de travail et publiées des articles hors corbeille, ' +
+      'page Association, catégories, bannière et image par défaut des articles) et protégées (articles dans la corbeille, ' +
+      'avatars, image déjà présente dans la bannière). `target` précise les conflits propres à l’image de remplacement.',
+    params: {
+      id: uuidOf('de l’image à remplacer'),
+      target: { description: 'Identifiant de l’image de remplacement.', required: false },
+    },
+    ok: json('Références remplaçables et protégées, avec leurs nombres (`replaceableCount`, `protectedCount`).'),
+    errors: { 400: 'Image de remplacement identique, indisponible ou incompatible.', 404: 'Image introuvable ou non remplaçable.' },
+  },
+  AdminMediaController_replaceWithMedia: {
+    tag: 'Médiathèque',
+    summary: 'Remplacer une image par une image existante',
+    description:
+      'Opération globale et atomique : les références remplaçables désignent l’image choisie, sans copie de fichier ni ' +
+      'nouveau média. L’image d’origine n’est jamais supprimée ; les références protégées la conservent. ' +
+      '`expectedReferences` reprend `replaceableCount` de l’aperçu et `confirmed` doit valoir `true`.',
+    params: { id: uuidOf('de l’image à remplacer') },
+    ok: json('Nombre de références remplacées et références protégées conservées.'),
+    errors: {
+      400: 'Image de remplacement identique, indisponible ou incompatible, ou aucune référence modifiable.',
+      404: 'Image introuvable ou non remplaçable.',
+      409: 'Les contenus ont changé depuis l’aperçu : rien n’a été modifié.',
     },
   },
   AdminMediaController_delete: {
