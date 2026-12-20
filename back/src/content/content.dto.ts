@@ -21,6 +21,7 @@ import {
   Max,
   Min,
   ArrayMinSize,
+  Equals,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -476,6 +477,11 @@ export class MediaLibraryQuery {
   @IsIn(['name', 'date', 'size'])
   sort?: 'name' | 'date' | 'size';
 
+  /** Média à exclure des résultats (sélection d'une image de remplacement). */
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  exclude?: string;
+
   @ValidateIf((_dto, value) => value !== undefined)
   @Type(() => Number)
   @IsInt()
@@ -502,6 +508,28 @@ export class MediaFolderDto extends NamedDto {
   @ValidateIf((_dto, value) => value !== undefined)
   @IsUUID()
   parentId?: string;
+}
+
+/** Aperçu du remplacement : image de remplacement facultative (conflits propres à la cible). */
+export class MediaReplacementQuery {
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsUUID()
+  target?: string;
+}
+
+/** Remplacement global confirmé par une image existante de la médiathèque. */
+export class ReplaceWithMediaDto {
+  @IsUUID()
+  targetId: string;
+
+  /** Nombre de références remplaçables présenté à l'administrateur dans l'aperçu. */
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  expectedReferences: number;
+
+  @Equals(true)
+  confirmed: true;
 }
 
 export class MoveMediaDto {

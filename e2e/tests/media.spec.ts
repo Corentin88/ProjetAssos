@@ -24,8 +24,11 @@ test.describe('Médiathèque', () => {
     await signIn(page, accounts.admin);
     await page.goto('/#/admin/medias');
 
-    // Création d'un dossier depuis la médiathèque.
-    await page.getByRole('main').getByRole('button', { name: 'Nouveau dossier' }).click();
+    // Création d'un dossier depuis la médiathèque : le bouton suit les filtres et les dossiers existants.
+    const newFolder = page.getByRole('main').getByRole('button', { name: 'Nouveau dossier', exact: true });
+    const filters = page.getByRole('main').getByRole('button', { name: 'Réinitialiser', exact: true });
+    expect((await newFolder.boundingBox())!.y).toBeGreaterThan((await filters.boundingBox())!.y);
+    await newFolder.click();
     const create = page.getByRole('dialog', { name: 'Créer un dossier' });
     await create.getByRole('textbox', { name: /^Nom du dossier/ }).fill(folder);
     await create.getByRole('button', { name: 'Enregistrer' }).click();
@@ -72,13 +75,43 @@ test.describe('Médiathèque', () => {
     await expect(libraryItem(page, imageName)).toHaveCount(0);
   });
 
-  test('un média utilisé indique ses articles et ne peut pas être supprimé', async ({ page }) => {
+  test('un média utilisé liste ses articles avec un lien vers l’éditeur et ne peut pas être supprimé', async ({ page }) => {
     await signIn(page, accounts.admin);
     await page.goto('/#/admin/medias');
     await libraryItem(page, media.cover.name).click();
-    await expect(page.getByText(`Articles : ${articles.trail.title}`)).toBeVisible();
+    const usage = page.getByRole('region', { name: 'Articles utilisant ce média (1)' });
+    await expect(usage.getByText('Publié', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Supprimer', exact: true })).toBeDisabled();
     await expect(page.getByText('Ce média est utilisé. Retirez ses références avant de le supprimer.')).toBeVisible();
+    // Lien construit avec l'identifiant de l'article : ouverture directe de son éditeur.
+    await usage.getByRole('link', { name: `${articles.trail.title} : ouvrir l’éditeur` }).click();
+    await expect(page).toHaveURL(/#\/admin\/articles\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole('textbox', { name: /^Titre de l'article/ })).toHaveValue(articles.trail.title);
+  });
+
+  test('le remplacement par une image existante présente ses conséquences avant toute modification', async ({ page }) => {
+    await signIn(page, accounts.admin);
+    await page.goto('/#/admin/medias');
+    await libraryItem(page, media.cover.name).click();
+    await page.getByRole('button', { name: 'Remplacer l’image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remplacer l’image' });
+    await dialog.getByRole('radio', { name: /Choisir une image existante de la médiathèque/ }).check();
+    await dialog.getByRole('button', { name: 'Choisir dans la médiathèque' }).click();
+    const picker = page.getByRole('dialog', { name: 'Choisir l’image de remplacement' });
+    // L'image remplacée est exclue du sélecteur, sans onglet d'import.
+    await picker.getByRole('searchbox').fill('recette');
+    await expect(picker.getByRole('button', { name: new RegExp(`^${media.illustration.name}`) })).toBeVisible();
+    await expect(picker.getByRole('button', { name: new RegExp(`^${media.cover.name}`) })).toHaveCount(0);
+    await expect(picker.getByRole('tab')).toHaveCount(0);
+    await picker.getByRole('button', { name: new RegExp(`^${media.illustration.name}`) }).click();
+    await picker.getByRole('button', { name: 'Choisir', exact: true }).click();
+    await expect(picker).toBeHidden();
+    await expect(dialog.getByText('1 référence sera remplacée :')).toBeVisible();
+    await expect(dialog.getByText('1 article (versions en ligne et brouillons)')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Remplacer partout' })).toBeDisabled();
+    // Jeu de données partagé : la fenêtre est fermée sans confirmer.
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialog).toBeHidden();
   });
 
   test('PDF et document bureautique : conversion asynchrone, aperçu et téléchargement', async ({ page }) => {

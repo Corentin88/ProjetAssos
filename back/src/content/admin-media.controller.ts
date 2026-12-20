@@ -12,11 +12,14 @@ import type { Principal } from '../auth/session.service.js';
 import { pdfMaxBytes } from '../config/runtime.module.js';
 import { ImageUploadLimit, imageLimits } from '../image-input.js';
 import { blockPdfResponse, mediaResponse, pdfResponse } from './content-responses.js';
-import { MediaClassificationDto, MediaDto, MediaFolderDto, MediaLibraryQuery, MoveMediaDto, NamedDto } from './content.dto.js';
+import {
+  MediaClassificationDto, MediaDto, MediaFolderDto, MediaLibraryQuery, MediaReplacementQuery, MoveMediaDto, NamedDto, ReplaceWithMediaDto,
+} from './content.dto.js';
 import { presentationMaxBytes } from './document-input.js';
 import type { DocumentUpload } from './document-input.js';
 import { DocumentsService } from './documents.service.js';
 import { MediaService } from './media.service.js';
+import { MediaReplacementService } from './media-replacement.js';
 import type { PdfUpload } from './pdf-document.js';
 import { InvalidatePublicContent } from './public-content-cache.js';
 
@@ -60,6 +63,7 @@ export class AdminMediaController {
   constructor(
     private readonly media: MediaService,
     private readonly documents: DocumentsService,
+    private readonly replacement: MediaReplacementService,
   ) {}
 
   @Get('media')
@@ -197,6 +201,17 @@ export class AdminMediaController {
     @UploadedFile() file: { buffer: Buffer },
   ) {
     return this.media.write(actor, file?.buffer, undefined, id);
+  }
+
+  @Get('media/:id/replacement')
+  replacementPlan(@Param('id', ParseUUIDPipe) id: string, @Query() query: MediaReplacementQuery) {
+    return this.replacement.plan(id, query.target);
+  }
+
+  @Post('media/:id/replace-with')
+  @HttpCode(200)
+  replaceWithMedia(@CurrentUser() actor: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReplaceWithMediaDto) {
+    return this.replacement.replace(actor, id, dto.targetId, dto.expectedReferences);
   }
 
   @Delete('media/:id')

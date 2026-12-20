@@ -1,6 +1,6 @@
 import { Link, useLocation, useMatch } from 'react-router-dom'
 import { ArrowRight, CalendarDays, User } from 'lucide-react'
-import type { Article, Tag as TagType } from '../../types'
+import type { Article, Category, Tag as TagType } from '../../types'
 import { articleAuthorLabel, getTag } from '../../lib/selectors'
 import { articleDate, formatArticleDate } from '../../lib/article-date'
 import { publicContent } from '../../lib/contentStore'
@@ -10,6 +10,7 @@ import { Badge } from '../ui/feedback'
 import type { BadgeVariant } from '../ui/feedback'
 import { articleCategoryLink } from './ArticleCategories'
 import { CategoryVisualMark } from './CategoryVisualMark'
+import { CategoryOverflow } from './CategoryOverflow'
 import { ArticleListVisual } from './ArticleListVisual'
 import { DecorationAction, DecorationFrame } from '../../decorations/Decorations'
 import { buttonClasses } from '../ui/form'
@@ -40,7 +41,12 @@ export function ArticleStatutBadge({ statut }: { statut: Article['statut'] }) {
  *  - les badges sont cliquables et appliquent le filtre correspondant ;
  *  - articles sans image : visuel de remplacement sobre aux couleurs du site. */
 export function ArticleCard({ article, decorationIndex }: { article: ArticleSummary; decorationIndex: number }) {
-  const categorie = publicContent.categories.find(category => category.id === article.categorieIds[0])
+  // Ordre fourni par l'API (nom puis identifiant), identique sur tous les écrans : la première catégorie est
+  // affichée, les suivantes sont regroupées dans un badge « +N » consultable.
+  const categories = article.categorieIds
+    .map(id => publicContent.categories.find(category => category.id === id))
+    .filter((category): category is Category => Boolean(category))
+  const [categorie, ...autresCategories] = categories
   const tags = article.tagIds
     .map((tid): TagType | undefined => getTag(tid))
     .filter((t): t is TagType => Boolean(t))
@@ -71,17 +77,22 @@ export function ArticleCard({ article, decorationIndex }: { article: ArticleSumm
           <ArticleListVisual article={article} className="h-full w-full" photoClassName="carte-article-image object-cover" />
           <DecorationFrame index={decorationIndex} />
 
-          {/* Badge de catégorie, haut à gauche, toujours lisible */}
+          {/* Badge de catégorie, haut à gauche, toujours lisible ; « +N » pour les catégories suivantes.
+              Le conteneur laisse passer les clics hors des badges vers le lien de l'article. */}
           {categorie ? (
-            <Link
-              to={articleCategoryLink(categorie.id, filtres)}
-              className="carte-article-badge absolute left-3 top-3 z-10 inline-flex min-h-8 max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full bg-white px-3 text-sm font-bold text-forest shadow-sm hover:bg-leaf-pale hover:underline"
-              title={categorie.nom}
-            >
-              <CategoryVisualMark visual={categorie.visual} size="h-4 w-4" publicOnly />
-              <span className="truncate">{categorie.nom}</span>
-              <span className="sr-only"> — filtrer les actualités par cette catégorie</span>
-            </Link>
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start gap-1.5">
+              <Link
+                to={articleCategoryLink(categorie.id, filtres)}
+                className="carte-article-badge pointer-events-auto inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-full bg-white px-3 text-sm font-bold text-forest shadow-sm hover:bg-leaf-pale hover:underline"
+                title={categorie.nom}
+              >
+                <CategoryVisualMark visual={categorie.visual} size="h-4 w-4" publicOnly />
+                <span className="truncate">{categorie.nom}</span>
+                <span className="sr-only"> — filtrer les actualités par cette catégorie</span>
+              </Link>
+              {autresCategories.length > 0 && <CategoryOverflow categories={autresCategories}
+                link={category => articleCategoryLink(category.id, filtres)} />}
+            </div>
           ) : null}
 
           {/* Tags superposés en bas de l'image, cliquables */}

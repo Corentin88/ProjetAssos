@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, FileText, Folder, Route, SlidersHorizontal } from 'lucide-react'
 import type { LibraryItem, MediaFolder } from '../../types'
 import { useResource } from '../../lib/community'
@@ -20,8 +21,9 @@ const initialFilters = { folder: '', type: '', sort: 'date', page: 1, category: 
  * État de consultation de la médiathèque.
  * explorer : navigation de dossier en dossier depuis la racine, comme un explorateur de fichiers
  * (sélecteur des blocs) ; une recherche porte alors sur toute la médiathèque.
+ * exclude : média absent des résultats (image en cours de remplacement), filtré par le serveur.
  */
-export function useMediaLibrary(type?: LibraryType, explorer = false) {
+export function useMediaLibrary(type?: LibraryType, explorer = false, exclude?: string) {
   const [filters, setFilters] = useState({ ...initialFilters, folder: explorer ? root : '' })
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -42,6 +44,7 @@ export function useMediaLibrary(type?: LibraryType, explorer = false) {
   if (effectiveType) params.set('type', effectiveType)
   if (category) params.set('category', category)
   if (tag) params.set('tag', tag)
+  if (exclude) params.set('exclude', exclude)
   const criteria = params.toString()
   params.set('page', String(page))
   const results = useResource<MediaPage>(`/admin/content/media?${params}`, true)
@@ -96,8 +99,11 @@ export function FolderOptions({ library }: { library: Pick<Library, 'byId'> }) {
   return <>{folders.map(folder => <option key={folder.id} value={folder.id}>{folder.label}</option>)}</>
 }
 
-/** Fil d'Ariane et sous-dossiers du dossier ouvert. */
-function FolderNavigation({ library, always }: { library: Library; always?: boolean }) {
+/**
+ * Fil d'Ariane et sous-dossiers du dossier ouvert. `action` (création d'un dossier) suit le dernier dossier,
+ * et reste affichée lorsque le dossier ouvert n'en contient aucun.
+ */
+function FolderNavigation({ library, always, action }: { library: Library; always?: boolean; action?: ReactNode }) {
   const { current, folders, setFolder } = library
   const children = folders.data?.filter(item => item.parentId === (current?.id ?? null))
   const path = current ? folderPath(library.byId, current.id) : []
@@ -118,6 +124,7 @@ function FolderNavigation({ library, always }: { library: Library; always?: bool
           : <button type="button" className="font-bold text-forest underline [overflow-wrap:anywhere]" onClick={() => setFolder(item.id)}>{item.name}</button>}
       </span>)}
     </nav>}
+    {!children?.length && action && <div className="flex flex-wrap gap-2">{action}</div>}
     {!!children?.length && <ul aria-label="Dossiers" className="flex flex-wrap gap-2">
       {children.map(item => <li key={item.id} className="max-w-full">
         <button type="button" className="flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-left font-bold text-forest hover:border-forest"
@@ -125,6 +132,7 @@ function FolderNavigation({ library, always }: { library: Library; always?: bool
           <Folder aria-hidden="true" className="h-5 w-5 shrink-0" /><span className="[overflow-wrap:anywhere]">{item.name}</span>
         </button>
       </li>)}
+      {action && <li className="max-w-full">{action}</li>}
     </ul>}
   </>
 }
@@ -247,8 +255,10 @@ function PickerLibrary({ library, activeId, selected, onOpen, itemDisabled }: Se
   </div>
 }
 
-export function MediaLibrary({ library, activeId, selected, onOpen, onToggle, itemDisabled, variant = 'admin' }: SelectionProps & {
+export function MediaLibrary({ library, activeId, selected, onOpen, onToggle, itemDisabled, folderAction, variant = 'admin' }: SelectionProps & {
   onToggle?: (id: string) => void
+  /** Action affichée après les dossiers (page d'administration : création d'un dossier). */
+  folderAction?: ReactNode
   /** picker : présentation allégée des sélecteurs de blocs ; admin : page complète de la médiathèque. */
   variant?: 'admin' | 'picker'
 }) {
@@ -299,7 +309,7 @@ export function MediaLibrary({ library, activeId, selected, onOpen, onToggle, it
         </div>
       </FilterBar>
 
-      <FolderNavigation library={library} />
+      <FolderNavigation library={library} action={folderAction} />
 
       {results.error ? <Alert kind="erreur" title="Médiathèque indisponible">
         <p>{results.error}</p><Button variant="secondaire" onClick={() => void results.refresh()}>Réessayer</Button>

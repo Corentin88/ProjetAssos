@@ -5,7 +5,8 @@ import type { LibraryDetails, LibraryItem } from '../../types'
 import { AdminPageHead } from '../../components/layout/AdminLayout'
 import { FolderOptions, folderPath, MediaLibrary, useMediaLibrary } from '../../components/admin/MediaLibrary'
 import { MediaImport } from '../../components/admin/MediaImport'
-import { imageAccept, imageFileError, imageMaxMiB } from '../../lib/imageFiles'
+import { MediaReplaceDialog } from '../../components/admin/MediaReplaceDialog'
+import { mediaIsUsed, MediaUsage } from '../../components/admin/MediaUsage'
 import { ImageAlternativeField } from '../../components/admin/ImageAlternativeField'
 import { QuickClassification } from '../../components/admin/QuickClassification'
 import { ContentImage } from '../../components/content/ContentImage'
@@ -16,7 +17,7 @@ import { Button, Field, Input, Select } from '../../components/ui/form'
 import { Modal } from '../../components/ui/overlay'
 import { ApiError, authErrorMessage, protectedRequest } from '../../lib/auth'
 import { useResource } from '../../lib/community'
-import { createMediaFolder, refreshAfterAdminChange, removeMedia, replaceMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
+import { createMediaFolder, refreshAfterAdminChange, removeMedia, saveMediaClassification, saveMediaMetadata } from '../../lib/content'
 import { deleteSequentially, deletionSummary } from '../../lib/mediaDeletion'
 import { useDb } from '../../lib/contentStore'
 import { formatDate, formatTaille } from '../../lib/format'
@@ -31,7 +32,7 @@ const titles: Record<Action, string> = {
   'delete-folder': 'Supprimer le dossier',
   move: 'Déplacer les médias',
   edit: 'Modifier les métadonnées',
-  replace: 'Remplacer le fichier image',
+  replace: 'Remplacer l’image',
   delete: 'Supprimer le média',
   'delete-selection': 'Supprimer la sélection',
   classify: 'Catégories et tags du média',
@@ -104,24 +105,17 @@ export function MediasAdmin() {
   }
 
   const item = details.data
-  const usage = item?.usage
-  const used = Boolean(usage && (usage.articles.length || usage.avatars || usage.association || usage.homeBanner
-    || usage.defaultArticleCover || usage.trails || usage.categoryVisuals?.length || usage.categoryDefaultCovers?.length))
+  const used = Boolean(item && mediaIsUsed(item.usage))
 
   return <>
     <AdminPageHead titre="Médiathèque" description="Rangez et réutilisez les images, PDF, traces GPX et documents du site.">
       <Button onClick={() => setOperation({ action: 'import' })}><Import aria-hidden="true" className="h-5 w-5" /> Importer</Button>
     </AdminPageHead>
     <div className="mx-auto grid max-w-6xl gap-5 px-4 pb-8 md:px-8">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondaire" onClick={() => setOperation({ action: 'create-folder' })}>
-          <FolderPlus aria-hidden="true" className="h-5 w-5" /> {current ? 'Nouveau sous-dossier' : 'Nouveau dossier'}
-        </Button>
-        {current && <>
-          <Button variant="secondaire" onClick={() => setOperation({ action: 'rename-folder' })}>Renommer le dossier</Button>
-          <Button variant="blanc" onClick={() => setOperation({ action: 'delete-folder' })}>Supprimer le dossier</Button>
-        </>}
-      </div>
+      {current && <div className="flex flex-wrap gap-2">
+        <Button variant="secondaire" onClick={() => setOperation({ action: 'rename-folder' })}>Renommer le dossier</Button>
+        <Button variant="blanc" onClick={() => setOperation({ action: 'delete-folder' })}>Supprimer le dossier</Button>
+      </div>}
       {selected.size > 0 && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3">
         <p role="status">{selected.size} média{selected.size > 1 ? 's sélectionnés' : ' sélectionné'}</p>
         {selected.size === 1000 && <p>Limite de 1 000 médias par déplacement atteinte.</p>}
@@ -161,17 +155,8 @@ export function MediasAdmin() {
                 <dt>Dimensions</dt><dd>{item.largeur} × {item.hauteur} px</dd>
               </>}
               {item.type === 'IMAGE' && (item.alt || item.decorative) && <><dt>Texte alternatif</dt><dd className="break-words">{item.decorative ? 'Image décorative' : item.alt}</dd></>}
-              <dt>Utilisation</dt><dd className="break-words">{!used ? 'Aucune référence détectée' : [
-                item.usage.articles.length ? `Articles : ${item.usage.articles.join(', ')}` : '',
-                item.usage.categoryVisuals?.length ? `Visuels de catégorie : ${item.usage.categoryVisuals.join(', ')}` : '',
-                item.usage.categoryDefaultCovers?.length ? `Couvertures de catégorie : ${item.usage.categoryDefaultCovers.join(', ')}` : '',
-                item.usage.association ? 'Page L’association' : '',
-                item.usage.homeBanner ? 'Bannière de la page d’accueil' : '',
-                item.usage.defaultArticleCover ? 'Image par défaut des articles' : '',
-                item.usage.avatars ? `${item.usage.avatars} avatar(s)` : '',
-                item.usage.trails ? `${item.usage.trails} référence(s) de randonnée` : '',
-              ].filter(Boolean).join(' · ')}</dd>
             </dl>
+            <MediaUsage key={item.id} usage={item.usage} />
             {item.type === 'PDF' && <div className="mt-4"><PdfActions title={item.nom} viewPath={`${libraryUrl}/media/${item.id}/pdf`} secure /></div>}
             {item.type === 'DOCUMENT' && <div className="mt-4">
               <DocumentActions key={item.id} path={`${libraryUrl}/documents/${item.id}`} title={item.nom}
@@ -184,18 +169,24 @@ export function MediasAdmin() {
               <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'edit' })}>Modifier</Button>
               <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'classify' })}>Catégories et tags</Button>
               <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'move', ids: [item.id] })}>Déplacer</Button>
-              {item.type === 'IMAGE' && <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'replace' })}>Remplacer le fichier</Button>}
+              {item.type === 'IMAGE' && <Button variant="secondaire" size="petit" onClick={() => setOperation({ action: 'replace' })}>Remplacer l’image</Button>}
               <Button variant="danger" size="petit" disabled={used} onClick={() => setOperation({ action: 'delete' })}>Supprimer</Button>
             </div>
             {used && <p className="mt-2 text-sm text-mist">Ce média est utilisé. Retirez ses références avant de le supprimer.</p>}
           </div>
         </div>}
       </section>}
-      <MediaLibrary library={library} activeId={activeId} selected={selected} onOpen={openItem} onToggle={toggle} />
+      <MediaLibrary library={library} activeId={activeId} selected={selected} onOpen={openItem} onToggle={toggle}
+        folderAction={<button type="button" onClick={() => setOperation({ action: 'create-folder' })}
+          className="flex min-h-11 max-w-full items-center gap-2 rounded-xl border-2 border-dashed border-forest bg-white px-3 py-2 font-bold text-forest hover:bg-leaf-pale">
+          <FolderPlus aria-hidden="true" className="h-5 w-5 shrink-0" /> {current ? 'Nouveau sous-dossier' : 'Nouveau dossier'}
+        </button>} />
     </div>
     {operation?.action === 'import' ? <MediaImport library={library} type="ALL"
       onClose={() => setOperation(undefined)} onFinished={complete => complete ? afterWrite('import') : results.refresh()} />
-      : operation && <MediaAction operation={operation} library={library} item={item} names={selectedNames.current}
+      : operation?.action === 'replace' && item?.type === 'IMAGE' ? <MediaReplaceDialog item={item}
+        onClose={() => setOperation(undefined)} onDone={message => afterWrite('replace', [], message)} />
+      : operation && operation.action !== 'replace' && <MediaAction operation={operation} library={library} item={item} names={selectedNames.current}
         onDone={afterWrite} onClose={() => setOperation(undefined)} />}
   </>
 }
@@ -217,7 +208,6 @@ function MediaAction({ operation, library, item, names, onClose, onDone }: {
   const [alt, setAlt] = useState(item?.type === 'IMAGE' ? imageAlternative(item).alt : '')
   const [decorative, setDecorative] = useState(item?.type === 'IMAGE' && item.decorative === true)
   const [destination, setDestination] = useState(item?.folderId && ids?.length === 1 ? item.folderId : '')
-  const [file, setFile] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
@@ -250,15 +240,6 @@ function MediaAction({ operation, library, item, names, onClose, onDone }: {
         case 'classify':
           if (item) await saveMediaClassification(item.id, categorieIds, tagIds)
           break
-        case 'replace': {
-          const invalid = file && imageFileError(file, imageMaxMiB.library)
-          if (invalid) {
-            setError(invalid)
-            return
-          }
-          if (item && file) await replaceMedia(item.id, file)
-          break
-        }
         case 'delete':
           if (item) await removeMedia(item.id)
           break
@@ -325,12 +306,6 @@ function MediaAction({ operation, library, item, names, onClose, onDone }: {
             <option value="">{folderName}</option><FolderOptions library={library} />
           </Select>
         </Field>}
-        {action === 'replace' && <>
-          <p>Le nouveau fichier remplacera l’image dans tous les contenus qui l’utilisent. Ses références seront conservées.</p>
-          <Field label="Nouveau fichier" htmlFor="media-replace" required hint={`JPEG, PNG, WebP, AVIF et GIF — ${imageMaxMiB.library} Mio maximum. GIF et WebP animés acceptés.`}>
-            <Input id="media-replace" required type="file" accept={imageAccept} onChange={event => setFile(event.target.files?.[0])} />
-          </Field>
-        </>}
         {action === 'delete-folder' && <p className="break-words">Les médias de « {folder?.name} » passeront dans « Non classés ». Ses sous-dossiers remonteront à la racine avec leur contenu.</p>}
         {action === 'delete' && <p className="break-words">Le fichier « {item?.nom} » sera effacé définitivement.</p>}
         {action === 'delete-selection' && <>
@@ -343,7 +318,7 @@ function MediaAction({ operation, library, item, names, onClose, onDone }: {
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="blanc" onClick={onClose}>Annuler</Button>
           <Button type="submit" variant={destructive ? 'danger' : 'primaire'}
-            disabled={busy || (action === 'replace' && !file)}>
+            disabled={busy}>
             {busy ? (action === 'delete-selection' ? 'Suppression…' : 'Enregistrement…') : destructive ? 'Confirmer la suppression'
               : action === 'move' ? 'Déplacer' : 'Enregistrer'}
           </Button>
